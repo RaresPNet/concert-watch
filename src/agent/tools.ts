@@ -40,6 +40,7 @@ import {
 	appendSubscriberPreference,
 	findWatchedArtistByName,
 	getAllOrigins,
+	getArtistById,
 	getArtistByMbid,
 	getReachabilityByCitySlug,
 	getToursForArtist,
@@ -48,6 +49,7 @@ import {
 	insertArtist,
 	recordUsage,
 	removeFromWatchlist,
+	setArtistTourUrl,
 	setWatchlistPriority,
 } from '../db/queries';
 import type { ArtistRow, Priority, ReachabilityTier, TourRow } from '../db/schema';
@@ -122,6 +124,10 @@ const listWatchlistTool: AgentToolDefinition<Record<string, never>, ListWatchlis
 
 export interface AddArtistInput {
 	name: string;
+	/** Free-text context from the subscriber's own message that narrows which act they mean (S7.2). */
+	hint?: string;
+	/** A candidate id returned by an earlier ambiguous result -- adds exactly that band, no second guess (S7.2). */
+	mbid?: string;
 	/** Optional; defaults to 'P3' (regional) -- DESIGN.md §11.5 doesn't specify a default, this is this step's own judgment call, flagged in PROGRESS.md. */
 	priority?: Priority;
 }
@@ -144,7 +150,8 @@ export type AddArtistOutput =
 	| {
 			resolved: false;
 			ambiguous: true;
-			candidates: Array<{ name: string; disambiguation: string | null; country: string | null }>;
+			/** Each carries the `mbid` to hand back as `add_artist`'s `mbid` once the subscriber says which one they meant -- without it the answer to the did-you-mean question could not be committed (S7.2). */
+			candidates: Array<{ mbid: string; name: string; disambiguation: string | null; country: string | null }>;
 			question: string;
 	  };
 
@@ -160,12 +167,19 @@ const MAX_AMBIGUOUS_CANDIDATES = 5;
  * call) so the per-band logic exists exactly once -- `add_artists` is just
  * this function called in a loop, with its own grouping of the results.
  */
-async function resolveAndAddOneArtist(name: string, priorityInput: Priority | undefined, ctx: AgentToolContext): Promise<AddArtistOutput> {
+async function resolveAndAddOneArtist(
+	name: string,
+	priorityInput: Priority | undefined,
+	ctx: AgentToolContext,
+	identity?: { hint?: string; mbid?: string },
+): Promise<AddArtistOutput> {
 	const resolveOpts: ResolveArtistOptions = {
 		anthropicApiKey: ctx.anthropicApiKey,
 		ticketmasterApiKey: ctx.ticketmasterApiKey,
 		fetchImpl: ctx.fetchImpl,
 		musicbrainzLookup: ctx.musicbrainzLookup,
+		hint: identity?.hint,
+		chooseMbid: identity?.mbid,
 	};
 	const result: ArtistResolutionResult = await resolveArtist(name, resolveOpts);
 
@@ -174,6 +188,7 @@ async function resolveAndAddOneArtist(name: string, priorityInput: Priority | un
 			resolved: false,
 			ambiguous: true,
 			candidates: result.candidates.slice(0, MAX_AMBIGUOUS_CANDIDATES).map((c) => ({
+				mbid: c.mbid,
 				name: c.name,
 				disambiguation: c.disambiguation,
 				country: c.country,
@@ -229,13 +244,15 @@ async function resolveAndAddOneArtist(name: string, priorityInput: Priority | un
 }
 
 async function handleAddArtist(input: AddArtistInput, ctx: AgentToolContext): Promise<AddArtistOutput> {
-	return resolveAndAddOneArtist(input.name, input.priority, ctx);
+	return resolveAndAddOneArtist(input.name, input.priority, ctx, { hint: input.hint, mbid: input.mbid });
 }
 
 const addArtistTool: AgentToolDefinition<AddArtistInput, AddArtistOutput> = {
 	name: 'add_artist',
 	description:
-		"Resolves a free-text band name and adds it to the acting subscriber's watchlist. Also immediately checks that band's known tour sources, so a resolved result comes back with a summary of what's already on: how many upcoming tours, how many dates total, and the single most reachable upcoming date, if any. Returns either that resolved artist (with its watchlist priority and summary) or, when the name is genuinely ambiguous, a short list of candidates plus a did-you-mean question -- never a guess.",
+		"Resolves a free-text band name and adds it to the acting subscriber's watchlist. Also immediately checks that band's known tour sources, so a resolved result comes back with a summary of what's already on: how many upcoming tours, how many dates total, and the single most reachable upcoming date, if any. Returns either that resolved artist (with its watchlist priority and summary) or, when the name is genuinely ambiguous, a short list of candidates plus a did-you-mean question -- never a guess. " +
+		'Two things decide whether the right band gets added. Pass a hint whenever the subscriber said anything that narrows which act they mean -- a country, a genre, an era -- because a bare name alone often matches several different bands. ' +
+		"And when an earlier call came back ambiguous and the subscriber has since said which candidate they meant, call this again with that candidate's id in mbid. Repeating the plain name instead does not carry their answer, and can add a different band than the one they just confirmed.",
 	input_schema: {
 		type: 'object',
 		properties: {
@@ -257,7 +274,7 @@ const addArtistTool: AgentToolDefinition<AddArtistInput, AddArtistOutput> = {
 // ---------------------------------------------------------------------------
 
 export interface AddArtistsInput {
-	bands: Array<{ name: string; priority?: Priority }>;
+	bands: Array<{ name: string; priority?: Priority; hint?: string; mbid?: string }>;
 }
 
 export interface AddArtistsResolvedEntry {
@@ -269,7 +286,7 @@ export interface AddArtistsResolvedEntry {
 
 export interface AddArtistsAmbiguousEntry {
 	input_name: string;
-	candidates: Array<{ name: string; disambiguation: string | null; country: string | null }>;
+	candidates: Array<{ mbid: string; name: string; disambiguation: string | null; country: string | null }>;
 	question: string;
 }
 
@@ -312,7 +329,7 @@ async function handleAddArtists(input: AddArtistsInput, ctx: AgentToolContext): 
 
 	for (const band of input.bands) {
 		try {
-			const result = await resolveAndAddOneArtist(band.name, band.priority, ctx);
+			const result = await resolveAndAddOneArtist(band.name, band.priority, ctx, { hint: band.hint, mbid: band.mbid });
 			if (result.resolved) {
 				resolved.push({
 					input_name: band.name,
@@ -347,7 +364,9 @@ const addArtistsTool: AgentToolDefinition<AddArtistsInput, AddArtistsOutput> = {
 		"resolved: how many tours and dates are already on, and the closest reachable date if there is one -- this may be the subscriber's " +
 		'first real answer from the system, so it should feel like a substantive reply, not just an acknowledgement. Returns three groups: ' +
 		'"resolved" (added, with a summary of what\'s already on for each), "ambiguous" (a name that matched more than one band -- each ' +
-		'comes with a short did-you-mean question to relay to the subscriber), and "not_found" (a band that could not be processed, with a ' +
+		'comes with a short did-you-mean question to relay to the subscriber, plus candidates that each carry an id; once the subscriber says ' +
+		'which one they meant, add that band by passing its id as mbid rather than re-sending the bare name, which resolves from scratch and can ' +
+		'pick a different band than the one just confirmed), and "not_found" (a band that could not be processed, with a ' +
 		'plain-text reason). A normal result often has entries in more than one group at once; that is not a failure.',
 	input_schema: {
 		type: 'object',
@@ -366,6 +385,16 @@ const addArtistsTool: AgentToolDefinition<AddArtistsInput, AddArtistsOutput> = {
 								'Optional. The priority inferred from how the subscriber phrased this particular band -- P1 for stated favourites or ' +
 								'"anywhere" enthusiasm, P2 for "worth travelling for", P3 for a casual/regional mention, P4 for local-only interest. ' +
 								'Leave unset when the wording gives no signal either way; P3 is applied automatically in that case.',
+						},
+						hint: {
+							type: 'string',
+							description:
+								'Anything the subscriber said around the name that narrows which act they mean -- a country, a language, a genre, an era, a related band, "the one from Bucharest". Copy it from their own message in a few words. Many band names are shared by several acts, and this is often the only thing that distinguishes them, so fill it in whenever the message gives you anything at all; leave it out only when the name arrived with no context whatsoever.',
+						},
+						mbid: {
+							type: 'string',
+							description:
+								'The id of a candidate from an earlier ambiguous result for this same name. Set it once the subscriber has said which of the candidates they meant, and that exact band is added with no second guess. Only ever use an id that came back from this system; never one you recall or construct.',
 						},
 					},
 					required: ['name'],
@@ -457,6 +486,8 @@ const setPriorityTool: AgentToolDefinition<SetPriorityInput, SetPriorityOutput> 
 
 export interface GetTourInput {
 	handle_or_name: string;
+	/** Off by default. When set, `all_dates` carries the tour's whole date list in date order (see MAX_ALL_DATES for the ceiling). */
+	include_all_dates?: boolean;
 }
 
 export interface CompactTourDate {
@@ -480,10 +511,29 @@ export type GetTourOutput =
 			date_count: number;
 			first_date: string | null;
 			last_date: string | null;
-			/** Never the full events array -- at most 3 rows, the same "most reachable dates" the digest itself prints (DESIGN.md §10.1). */
+			/** At most 3 rows, ranked by reachability -- the same "most reachable dates" the digest itself prints (DESIGN.md §10.1). Answers "where's the nearest show", not "what are all the dates". */
 			top_dates: CompactTourDate[];
+			/** Every date, in DATE order (not reachability order) -- present only when the caller asked for `include_all_dates`. Capped at MAX_ALL_DATES. */
+			all_dates?: CompactTourDate[];
+			/** How many date rows this result actually carries (`all_dates` when present, else `top_dates`). */
+			dates_returned: number;
+			/**
+			 * Set whenever `dates_returned` is less than `date_count`, and phrased
+			 * for the model to read and relay. Without this, a model holding three
+			 * dates and a count of five has to guess why -- and it will guess wrong
+			 * and state the guess as fact (S7.1). Never let the gap be silent.
+			 */
+			dates_note?: string;
 	  }
 	| { found: false };
+
+/**
+ * Ceiling on `all_dates`. A residency or a festival-season artist can carry a
+ * lot of rows; a compact date is small, so this is set well above any real
+ * tour rather than at a token budget. When it actually bites, `dates_note`
+ * says so -- a trimmed list must never look complete.
+ */
+const MAX_ALL_DATES = 60;
 
 /**
  * Reproduces `src/digest/payload.ts`'s `makeHandle` formula exactly (first
@@ -546,12 +596,16 @@ async function resolveHandleOrName(
 	return { artist_name: artist.name, tour, handle: deriveTourHandle(artist.name, tour.id) };
 }
 
-async function handleGetTour(input: GetTourInput, ctx: AgentToolContext): Promise<GetTourOutput> {
-	const match = await resolveHandleOrName(input.handle_or_name, ctx);
-	if (!match) return { found: false };
-
-	const reach = await attachReachabilityToTour(ctx.db, match.tour.id);
-	const top_dates: CompactTourDate[] = reach.top_three.map((e) => ({
+function toCompactDate(e: {
+	starts_at: string | null;
+	city: string | null;
+	country: string | null;
+	venue_name: string | null;
+	tier: string | null;
+	route_note: string | null;
+	onsale_at: string | null;
+}): CompactTourDate {
+	return {
 		starts_at: e.starts_at,
 		city: e.city,
 		country: e.country,
@@ -559,33 +613,235 @@ async function handleGetTour(input: GetTourInput, ctx: AgentToolContext): Promis
 		tier: e.tier,
 		route_note: e.route_note,
 		onsale_at: e.onsale_at,
-	}));
+	};
+}
 
-	return {
-		found: true,
+/** Sorts by start date ascending, undated rows last -- the order a subscriber asking "what are all the dates" expects, which is not the reachability ranking `top_three` uses. */
+function byDateAscending(a: { starts_at: string | null }, b: { starts_at: string | null }): number {
+	if (a.starts_at === null) return b.starts_at === null ? 0 : 1;
+	if (b.starts_at === null) return -1;
+	return a.starts_at < b.starts_at ? -1 : a.starts_at > b.starts_at ? 1 : 0;
+}
+
+async function handleGetTour(input: GetTourInput, ctx: AgentToolContext): Promise<GetTourOutput> {
+	const match = await resolveHandleOrName(input.handle_or_name, ctx);
+	if (!match) return { found: false };
+
+	const reach = await attachReachabilityToTour(ctx.db, match.tour.id);
+	const top_dates: CompactTourDate[] = reach.top_three.map(toCompactDate);
+
+	// `date_count` is the tour summary's stored count; `reach.events` is what
+	// actually came back from the join. They should agree, but the note below
+	// must describe the rows the model is really holding, so both are used:
+	// the larger for "how many exist", the array length for "how many I have".
+	const knownCount = Math.max(match.tour.date_count ?? 0, reach.events.length);
+
+	const base = {
+		found: true as const,
 		tour_id: match.tour.id,
 		handle: match.handle,
 		artist_name: match.artist_name,
 		label: match.tour.label,
 		official_url: match.tour.official_url,
-		date_count: match.tour.date_count ?? reach.events.length,
+		date_count: knownCount,
 		first_date: match.tour.first_date,
 		last_date: match.tour.last_date,
 		top_dates,
 	};
+
+	if (input.include_all_dates) {
+		const ordered = [...reach.events].sort(byDateAscending);
+		const all_dates = ordered.slice(0, MAX_ALL_DATES).map(toCompactDate);
+		const dates_note =
+			ordered.length > MAX_ALL_DATES
+				? `Showing the first ${MAX_ALL_DATES} of ${ordered.length} dates, earliest first. The remaining ${ordered.length - MAX_ALL_DATES} are on the official tour page.`
+				: undefined;
+		return { ...base, all_dates, dates_returned: all_dates.length, dates_note };
+	}
+
+	// Summary path. If dates are being held back, say so here, in words the
+	// model can relay -- and name the option that returns them. A model given
+	// three dates and a count of five, with no explanation, will invent one
+	// and state it to the subscriber as fact. That has already happened.
+	const withheld = knownCount - top_dates.length;
+	const dates_note =
+		withheld > 0
+			? `These are the ${top_dates.length} most reachable dates, not the full list -- this tour has ${knownCount} dates in total. To get all of them, call this tool again for the same tour with include_all_dates set to true. The other ${withheld} ${withheld === 1 ? 'date is' : 'dates are'} available; they were simply not requested.`
+			: undefined;
+	return { ...base, dates_returned: top_dates.length, dates_note };
 }
 
 const getTourTool: AgentToolDefinition<GetTourInput, GetTourOutput> = {
 	name: 'get_tour',
 	description:
-		'Looks up a tour by its short handle (e.g. "#I02", printed small and grey in digest emails) or by a band\'s free-text name, scoped to the acting subscriber\'s own watchlist. Returns a compact summary (date range, date count, official link, and the three most reachable dates) -- never the full list of event rows.',
+		'Looks up a tour by its short handle (e.g. "#I02", printed small and grey in digest emails) or by a band\'s free-text name, scoped to the acting subscriber\'s own watchlist. By default returns a compact summary: date range, total date count, official link, and the three most reachable dates. ' +
+		'Set include_all_dates to true whenever the subscriber wants the whole schedule -- "all the dates", "every show", "the full tour", or a follow-up saying dates were missing from an earlier answer. ' +
+		'Whenever this tool returns fewer dates than the tour has, it says so in a note explaining why and what to do about it. Read that note and act on it: if the subscriber asked for dates you are not holding, call this tool again with include_all_dates rather than telling them those dates are unavailable. Never describe a limit this tool has not actually reported.',
 	input_schema: {
 		type: 'object',
-		properties: { handle_or_name: { type: 'string', description: 'A "#XXX" handle from an email, or a band name/partial name.' } },
+		properties: {
+			handle_or_name: { type: 'string', description: 'A "#XXX" handle from an email, or a band name/partial name.' },
+			include_all_dates: {
+				type: 'boolean',
+				description:
+					'Set true to get every date on the tour, in date order, instead of only the three most reachable ones. Use it whenever the subscriber asks for the full list, or asks about dates beyond the nearest few.',
+			},
+		},
 		required: ['handle_or_name'],
 		additionalProperties: false,
 	},
 	handler: handleGetTour,
+};
+
+// ---------------------------------------------------------------------------
+// set_tour_source (S7.3 -- subscriber-supplied tour pages)
+// ---------------------------------------------------------------------------
+
+export interface SetTourSourceInput {
+	artist_id: number;
+	url?: string;
+}
+
+export type SetTourSourceOutput =
+	| {
+			ok: true;
+			action: 'set';
+			artist_name: string;
+			url: string;
+			/** Dates found on this page during the immediate check that followed saving it. */
+			dates_found: number;
+			tour_count: number;
+			/** True when the page saved fine but carried no machine-readable dates -- it is stored and queued for a slower read, not rejected. */
+			needs_model_parse: boolean;
+			note: string;
+	  }
+	| { ok: true; action: 'cleared'; artist_name: string; note: string }
+	| { ok: false; reason: 'not_watching' | 'bad_url' | 'unreachable'; note: string };
+
+/**
+ * Validates a subscriber-supplied tour-page URL before it is ever stored.
+ * `https` only: an `http` page is a downgrade this system fetches on a
+ * schedule forever, and the other schemes (`file:`, `data:`, `javascript:`)
+ * have no business reaching a fetch driven by email content at all.
+ */
+function parseTourSourceUrl(raw: string): URL | null {
+	let parsed: URL;
+	try {
+		parsed = new URL(raw.trim());
+	} catch {
+		return null;
+	}
+	if (parsed.protocol !== 'https:') return null;
+	if (!parsed.hostname.includes('.')) return null;
+	return parsed;
+}
+
+async function handleSetTourSource(input: SetTourSourceInput, ctx: AgentToolContext): Promise<SetTourSourceOutput> {
+	// Ownership: the caller may only touch a band on their OWN watchlist. This
+	// is checked before anything is fetched or written, so an artist id
+	// belonging to someone else never reaches the network or the UPDATE.
+	const entry = await getWatchlistEntry(ctx.db, ctx.subscriberId, input.artist_id);
+	if (!entry) {
+		return { ok: false, reason: 'not_watching', note: 'That band is not on your watchlist, so its sources cannot be changed here.' };
+	}
+	const artist = await getArtistById(ctx.db, input.artist_id);
+	if (!artist) {
+		return { ok: false, reason: 'not_watching', note: 'No such band.' };
+	}
+
+	if (input.url === undefined || input.url.trim() === '') {
+		await setArtistTourUrl(ctx.db, input.artist_id, null);
+		return {
+			ok: true,
+			action: 'cleared',
+			artist_name: artist.name,
+			note: `Removed the tour page for ${artist.name}. It will no longer be checked.`,
+		};
+	}
+
+	const parsed = parseTourSourceUrl(input.url);
+	if (!parsed) {
+		return {
+			ok: false,
+			reason: 'bad_url',
+			note: `"${input.url}" is not a usable tour-page address. It needs to be a full https:// web address, for example https://example.com/tour.`,
+		};
+	}
+
+	// Fetch once BEFORE storing. A URL that cannot be reached is reported and
+	// not saved -- storing a dead source buys a poll failure every day forever
+	// (S7.3), and the subscriber can correct a typo immediately if told now.
+	const fetchImpl = ctx.fetchImpl ?? fetch;
+	try {
+		const probe = await fetchImpl(parsed.toString(), { redirect: 'follow' });
+		if (!probe.ok) {
+			return {
+				ok: false,
+				reason: 'unreachable',
+				note: `${parsed.toString()} answered ${probe.status}. Nothing was saved -- check the address and try again.`,
+			};
+		}
+	} catch (err) {
+		return {
+			ok: false,
+			reason: 'unreachable',
+			note: `${parsed.toString()} could not be reached (${err instanceof Error ? err.message : String(err)}). Nothing was saved.`,
+		};
+	}
+
+	await setArtistTourUrl(ctx.db, input.artist_id, parsed.toString());
+
+	// Same acquisition the add path runs, so the subscriber learns in this
+	// reply whether their source was usable rather than tomorrow.
+	const acquired: AcquireArtistResult = await acquireArtist(input.artist_id, {
+		db: ctx.db,
+		ticketmasterAdapter: new TicketmasterAdapter({ apiKey: ctx.ticketmasterApiKey, db: ctx.db, fetchImpl: ctx.fetchImpl }),
+		tourPageFetchImpl: ctx.fetchImpl,
+		now: () => (ctx.now ?? (() => new Date()))().toISOString(),
+	});
+
+	const note = acquired.needs_model_parse
+		? `Saved ${parsed.toString()} as the tour page for ${artist.name}. The page loaded, but its dates are not published in a machine-readable form, so it has been queued to be read properly and anything on it will appear in a later digest rather than right now.`
+		: acquired.date_count > 0
+			? `Saved ${parsed.toString()} as the tour page for ${artist.name} and read it: ${acquired.date_count} date(s) found.`
+			: `Saved ${parsed.toString()} as the tour page for ${artist.name}. It loaded and was readable, but currently lists no upcoming dates. It will be re-checked on every poll from now on.`;
+
+	return {
+		ok: true,
+		action: 'set',
+		artist_name: artist.name,
+		url: parsed.toString(),
+		dates_found: acquired.date_count,
+		tour_count: acquired.tour_count,
+		needs_model_parse: acquired.needs_model_parse,
+		note,
+	};
+}
+
+const setTourSourceTool: AgentToolDefinition<SetTourSourceInput, SetTourSourceOutput> = {
+	name: 'set_tour_source',
+	description:
+		'Records the page where a band publishes its own tour dates -- its official site or tour page -- so that page is read on every check from then on. ' +
+		'Use it whenever the subscriber offers a link for a band they watch, and offer it yourself when a band has little or no tour data on file: ' +
+		'bands outside the big ticketing systems (smaller acts, and most acts outside the UK/US/Western Europe) are often only listed on their own site, ' +
+		'and this is how they get covered at all. Saving is not silent -- the address is fetched immediately and the result says what came of it: how ' +
+		'many dates were read, or that the page loaded but publishes its dates in a form that needs a slower read first, or that the address could not ' +
+		'be reached and so was not saved. Relay that outcome to the subscriber; it is the answer to whether their link was any use. ' +
+		"Leave the url out to remove a band's tour page when it turns out to be wrong or dead. Only works on bands the subscriber already watches, so add the band first if it is new.",
+	input_schema: {
+		type: 'object',
+		properties: {
+			artist_id: { type: 'integer', description: 'The band id, as returned by the watchlist listing or by adding a band. Not a name.' },
+			url: {
+				type: 'string',
+				description:
+					"The full https:// address of the page that lists the band's dates. Use the address the subscriber actually gave; never guess or construct one. Omit this to remove the band's current tour page instead of setting one.",
+			},
+		},
+		required: ['artist_id'],
+		additionalProperties: false,
+	},
+	handler: handleSetTourSource,
 };
 
 // ---------------------------------------------------------------------------
@@ -837,6 +1093,7 @@ export const AGENT_TOOLS: AgentToolDefinition[] = [
 	removeArtistTool,
 	setPriorityTool,
 	getTourTool,
+	setTourSourceTool,
 	getReachabilityTool,
 	savePreferenceTool,
 	webSearchTool,

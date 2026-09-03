@@ -74,6 +74,25 @@ export interface ResolveArtistOptions {
 	fetchImpl?: typeof fetch;
 	/** Injectable for tests; defaults to the real MusicBrainz lookup (S2.4). */
 	musicbrainzLookup?: (name: string) => Promise<MusicBrainzArtistCandidate[]>;
+	/**
+	 * Free-text context the subscriber gave around the name -- country, genre,
+	 * era, anything that narrows which act they mean ("the Romanian one",
+	 * "the 90s rap-metal band"). Passed to the model as subscriber-supplied
+	 * context, not as an assertion of fact: it steers the choice among the
+	 * candidates gathered, and never invents a candidate that isn't there.
+	 * S7.2 -- before this existed, everything said around the name was
+	 * dropped at the tool boundary and resolution ran on the bare name.
+	 */
+	hint?: string;
+	/**
+	 * Commit a specific MusicBrainz identity instead of asking the model to
+	 * choose -- how a subscriber's answer to a did-you-mean question actually
+	 * takes effect (S7.2). Candidates are still gathered, and the id must be
+	 * among them or this throws: a caller-supplied id is checked against the
+	 * real candidate set exactly as a model-supplied one is, never trusted on
+	 * its own. No model call is made on this path.
+	 */
+	chooseMbid?: string;
 }
 
 /**
@@ -113,7 +132,32 @@ export async function resolveArtist(name: string, opts: ResolveArtistOptions): P
 		};
 	}
 
-	const decision = await askModelToResolve(name, mbCandidates, tmCandidates, opts.anthropicApiKey, fetchImpl);
+	if (opts.chooseMbid) {
+		const picked = mbCandidates.find((c) => c.mbid === opts.chooseMbid);
+		if (!picked) {
+			throw new Error(
+				`resolveArtist: "${opts.chooseMbid}" is not one of the candidates for "${name}". Look the name up again and choose from the candidates that come back.`,
+			);
+		}
+		const tmForPicked = matchTicketmasterByName(picked.name, tmCandidates);
+		return {
+			resolved: {
+				mbid: picked.mbid,
+				name: picked.name,
+				sort_name: picked.sortName,
+				tm_attraction_id: tmForPicked?.tm_attraction_id ?? null,
+				bit_slug: null,
+				songkick_id: null,
+				official_url: null,
+				tour_url: null,
+				image_url: tmForPicked?.image_url ?? null,
+				coverage: tmForPicked ? 'api' : 'dark',
+				resolution_notes: `Chosen explicitly rather than by the resolver: ${picked.name}${picked.disambiguation ? ` (${picked.disambiguation})` : ''}${picked.country ? `, ${picked.country}` : ''}.`,
+			},
+		};
+	}
+
+	const decision = await askModelToResolve(name, mbCandidates, tmCandidates, opts.anthropicApiKey, fetchImpl, opts.hint);
 
 	if (decision.decision === 'ambiguous') {
 		return {
@@ -187,6 +231,12 @@ async function lookupTicketmasterAttractions(
 	}));
 }
 
+/** Exact-ish name match between a chosen MusicBrainz identity and the Ticketmaster attractions gathered alongside it. Used only on the explicit-choice path, where there is no model to judge the pairing. */
+function matchTicketmasterByName(name: string, candidates: TicketmasterAttractionCandidate[]): TicketmasterAttractionCandidate | undefined {
+	const wanted = name.trim().toLowerCase();
+	return candidates.find((c) => c.name.trim().toLowerCase() === wanted);
+}
+
 function pickAttractionImage(images: Array<{ url: string; ratio?: string; fallback?: boolean }> | undefined): string | null {
 	if (!images || images.length === 0) return null;
 	const wide = images.find((i) => i.ratio === '16_9' && !i.fallback);
@@ -216,9 +266,13 @@ async function askModelToResolve(
 	tmCandidates: TicketmasterAttractionCandidate[],
 	apiKey: string,
 	fetchImpl: typeof fetch,
+	hint?: string,
 ): Promise<ModelDecision> {
 	const prompt = [
 		`A subscriber wants to watch the band "${queryName}".`,
+		...(hint
+			? [`The subscriber also said this about the band, in their own words -- use it to decide which candidate they mean: "${hint}"`]
+			: []),
 		``,
 		`MusicBrainz candidates (ranked by relevance):`,
 		...mbCandidates.map(

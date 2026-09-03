@@ -167,6 +167,18 @@ export async function updateArtistTourPageHash(db: D1Database, id: number, hash:
 	await db.prepare(`UPDATE artists SET tour_page_hash = ? WHERE id = ?`).bind(hash, id).run();
 }
 
+/**
+ * S7.3: sets (or clears) the URL of the page an artist publishes its own dates
+ * on. Setting a new URL also clears `tour_page_hash` -- the stored hash
+ * describes the *old* page's content, and leaving it in place would make the
+ * next check of the new URL compare against an unrelated hash and, if they
+ * happened to differ in the usual way, skip straight past the first real read.
+ * Clearing it forces the next check to treat the new page as never-seen.
+ */
+export async function setArtistTourUrl(db: D1Database, id: number, tourUrl: string | null): Promise<void> {
+	await db.prepare(`UPDATE artists SET tour_url = ?, tour_page_hash = NULL WHERE id = ?`).bind(tourUrl, id).run();
+}
+
 /** S4.3: records the R2 key once an artist's image has been fetched and cached. */
 export async function updateArtistImageKey(db: D1Database, id: number, r2Key: string): Promise<void> {
 	await db.prepare(`UPDATE artists SET image_url = ? WHERE id = ?`).bind(r2Key, id).run();

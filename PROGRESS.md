@@ -5504,3 +5504,145 @@ list (payload.ts, fallback.ts only). Verified via a fixture harness:
 the warning/alert thresholds fire and clear correctly against a real
 D1 shim, and the rendered lines contain no internal identifiers.
 ```
+
+---
+
+## S7.1 — Full tour dates, and no invented limitations
+
+**Built.** `get_tour` gained `include_all_dates` (default off). When set, the
+result carries `all_dates`: every event on the tour in **date** order, capped
+at `MAX_ALL_DATES` (60). `top_dates` is unchanged and still carries the three
+most *reachable* dates — a different question, and the one the digest asks.
+
+The data was never missing. `attachReachabilityToTour` already returned both
+`events` (complete) and `top_three`, and `handleGetTour` mapped only
+`top_three` into its output, discarding the full list one line after fetching
+it. So this step is mostly a matter of not throwing away what was in hand.
+
+**The part that actually mattered.** Every result now carries `dates_returned`,
+and a `dates_note` whenever `dates_returned < date_count` spelling out how many
+dates exist, how many came back, and that `include_all_dates` returns the rest.
+This is the real fix. In the live exchange that prompted this phase, the model
+held three dates and a `date_count` of 5, and told the subscriber "the tour
+data I have access to only shows me the three closest dates to Cluj... the
+system doesn't provide the other two." Nothing in the tool output said that.
+It was invented to paper over a gap the model could see but not explain, and it
+was stated as fact about the system's own capabilities — the most convincing
+possible kind of wrong answer. A tool that silently truncates is asking for
+exactly this. Now the gap is never silent.
+
+Generalised in the system prompt: never invent a reason for something you could
+not do; if a tool returns less than was asked for it will say so and say what
+to do about it; an honest "I could not get that" beats a plausible cause.
+Also carved an exception into the "one screen or less" rule — when the
+subscriber asks for a full list, give all of it, because that instruction was
+mild pressure toward exactly the truncation being fixed.
+
+**Assumed.** 60 is above any real tour and is not a token-budget number; a
+compact date row is small. When the cap does bite, `dates_note` says so rather
+than letting a trimmed list look complete.
+
+**Not done.** `top_dates` is still returned alongside `all_dates` when both are
+present, which is a little redundant. Left as is — they answer different
+questions and the duplication is a few rows.
+
+**Commit.** `get_tour can return every date, and says so when it doesn't`
+
+---
+
+## S7.2 — Disambiguation that survives the round trip
+
+**Built.** Two defects with one symptom, both fixed.
+
+*Context was dropped at the tool boundary.* `add_artist`/`add_artists` took a
+name and a priority, so everything the subscriber said *around* the name never
+reached resolution. Both now take an optional `hint`, threaded through
+`ResolveArtistOptions.hint` into the resolver prompt as subscriber-supplied
+context. The schema description tells its reader to fill it from the email's
+own wording — country, genre, era — and to leave it empty only when the message
+gave nothing.
+
+*The answer could not be committed.* This was the root cause. On an ambiguous
+result the candidate list handed to the model kept name/disambiguation/country
+and **dropped the mbid**, and the add tools had no mbid input. So a subscriber
+confirming "yes, the Romanian one" left the model with no way to say *that one*
+— its only move was to re-call `add_artist` with the same bare name and take
+whatever came back. Candidates now carry `mbid`, and both add tools accept an
+optional `mbid` that goes to `resolveArtist` as `chooseMbid`.
+
+`chooseMbid` still gathers candidates and requires the id to be among them,
+throwing otherwise — a caller-supplied id gets the same check a model-supplied
+one already got, and the throw reaches the model as a recoverable tool error
+telling it to look the name up again. It skips the model call entirely, so
+committing a confirmed choice is also cheaper than re-resolving.
+
+**Live failure this fixes.** A subscriber named byron as a Romanian band they
+adore, was asked which byron, confirmed the Romanian one — and the system added
+a different byron anyway and reported its New York date as fact. The subscriber
+caught it from the geography ("if they were a Romanian band they would not be
+playing in New York"), which is the only reason it surfaced at all.
+
+**Assumed.** On the `chooseMbid` path there is no model to judge whether a
+Ticketmaster attraction is the same act, so pairing falls back to a
+case-insensitive exact name match (`matchTicketmasterByName`). A genuine
+attraction whose name differs in punctuation is missed and coverage stays
+`dark` — conservative in the right direction; a wrong attraction id would
+attach another band's events.
+
+Also assumed: `official_url`/`tour_url` are left null on that path rather than
+asking the model for them. S7.3's `set_tour_source` is the better route to a
+tour page anyway, since it verifies the URL instead of trusting a recollection.
+
+**Not done.** Ambiguity is answerable now, not skippable — the resolver still
+refuses to guess, by design.
+
+**Commit.** `carry disambiguation context in, and the subscriber's answer back`
+
+---
+
+## S7.3 — Subscriber-supplied tour sources
+
+**Built.** `set_tour_source(artist_id, url?)`. Validates https-only (an `http`
+page is a downgrade fetched on a schedule forever, and `file:`/`data:`/
+`javascript:` have no business reaching a fetch driven by email content),
+fetches once, stores to `artists.tour_url` via the new `setArtistTourUrl`, then
+runs the same `acquireArtist` the add path runs and reports the outcome: dates
+found, or page stored but not machine-readable and queued for a model read, or
+unreachable. Omitting `url` clears the source.
+
+`setArtistTourUrl` also nulls `tour_page_hash`. The stored hash describes the
+*old* page; leaving it would make the next check compare the new URL's content
+against an unrelated hash, and a first real read could be skipped.
+
+**Fetch before store, deliberately.** A URL that cannot be reached is reported
+and **not** saved — storing a dead source buys a poll failure every day forever,
+and the subscriber can fix a typo in the same exchange if told immediately.
+
+**Ownership.** Scoped through `getWatchlistEntry(subscriberId, artistId)`,
+checked *before* any fetch or write, so an artist id belonging to another
+subscriber reaches neither the network nor the UPDATE.
+
+**What this was really about.** The tour-page source has been fully built since
+S2.3 — stored URL, content hash, JSON-LD parse, `pending_page_parses` queue for
+pages needing a model read. Nothing ever wrote the URL. A subscriber handed over
+`https://byron.ro/` and was told adding sources was outside what the system
+could do; that was true of the tool surface and false of the system. This is
+precisely the case the tour-page source exists for: a band outside the big
+ticketing APIs resolves with `coverage: 'dark'` and its own site is the only
+place its dates are published.
+
+The tool description also tells its reader to *offer* this when a band has
+little or no tour data, rather than only accepting a link when pushed — the
+band most in need of a source is exactly the one that looks emptiest.
+
+**Assumed.** The probe fetch is a plain GET whose body is discarded, so the page
+is fetched twice on the set path (once to verify, once by `acquireArtist`).
+Accepted: it happens only when a source is being set by hand, and threading the
+probe body into acquisition would mean changing the acquire signature for one
+caller.
+
+**Not done.** No allow/deny list on hostnames beyond https + a dotted hostname.
+The URL comes from an authenticated subscriber, not an anonymous sender, and
+the fetch result is parsed for JSON-LD rather than executed.
+
+**Commit.** `let subscribers hand the system a band's own tour page`

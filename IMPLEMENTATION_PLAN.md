@@ -369,6 +369,131 @@ most of the reachable shows.
 
 ---
 
+## Phase 7 — Corrections from live use
+
+Three defects found in the first real email exchange with a subscriber, all in
+the agent tool surface rather than the pipeline underneath it. Each is written
+to stand alone, but all three edit `src/agent/tools.ts`, so they must run
+**sequentially**, not in parallel.
+
+### S7.1 `[A]` Full tour dates, and no invented limitations
+
+**Depends on.** S6.4
+
+**Goal.** A subscriber who asks for every date on a tour gets every date. A
+tool that holds anything back says so, in the tool result, in words the model
+can relay accurately.
+
+**Touches.** `src/agent/tools.ts`, `src/mail/conversation.ts`
+
+**Notes.**
+
+- The tour lookup already has the full event list in hand — the reachability
+  join returns both the complete set and the three best-ranked — and currently
+  maps only the ranked three into its result. The other dates are discarded one
+  line after being fetched. There is no token argument for this: a compact date
+  row is a handful of tokens and a tour is rarely more than forty dates.
+- Add an opt-in boolean to the tour lookup that returns the whole date list in
+  **date order** (not reachability order). Default off. The ranked three stay
+  as their own field — the digest and the "nearest show" answer still want them,
+  and they are a different question from "what are all the dates".
+- **The important half of this step.** When the flag is off and there are more
+  dates than were returned, the result must carry that fact explicitly — how
+  many were returned, how many exist, and a plain-language note naming the
+  option that returns the rest. A model that can see only three dates and a
+  count of five will otherwise invent a reason for the gap. It already did:
+  it told a subscriber "the system doesn't provide the other two" when nothing
+  in the tool output said any such thing.
+- Cap the full list at a sane ceiling anyway, and when the cap actually bites,
+  say so truthfully in the result rather than silently trimming.
+- In the system prompt, add the general rule this is a specific case of: never
+  explain a limitation you have not been told about. If a tool result is
+  missing something the subscriber asked for, either call the tool again in a
+  way that gets it, or say plainly that you couldn't get it — never invent a
+  cause.
+
+**Done when.** Asking for every date on a five-date tour returns five dates in
+date order, and a summary-only lookup of the same tour reports that it returned
+three of five and how to get the rest.
+
+### S7.2 `[A]` Disambiguation that survives the round trip
+
+**Depends on.** S7.1
+
+**Goal.** The subscriber's answer to a did-you-mean question actually decides
+which band gets added.
+
+**Touches.** `src/agent/tools.ts`, `src/core/resolve.ts`
+
+**Notes.**
+
+- Two defects, one symptom. A subscriber said their favourite Romanian band was
+  Byron, was asked which Byron, confirmed the Romanian one — and the system
+  added a different band anyway, then reported the wrong band's tour as fact.
+- **First defect: the context is dropped at the tool boundary.** The add tools
+  take a band name and a priority and nothing else, so everything the
+  subscriber said *around* the name — the country, the genre, the era, "the one
+  my brother likes" — never reaches resolution. Add an optional free-text hint
+  per band, carrying whatever the subscriber said that narrows the identity,
+  and thread it into the resolution prompt as subscriber-supplied context.
+  Describe it in the schema so its reader knows to fill it from the email's own
+  wording rather than leaving it empty.
+- **Second defect: the answer cannot be committed.** When resolution comes back
+  ambiguous, the candidate list handed to the model keeps name, disambiguation
+  and country, and drops the identifier. The add tool has no identifier input
+  either. So there is no way to say "that one" — the only thing the model can
+  do with a confirmation is call the add tool again with the same bare name and
+  hope. Carry the identifier out with each candidate, and accept it as an
+  optional input that skips resolution entirely and adds exactly that band.
+- An identifier that isn't among the candidates offered must be refused, not
+  trusted — resolution already refuses a hallucinated identifier from the model
+  and this path needs the same guard.
+- Ambiguity is still never resolved by guessing. This step makes the question
+  answerable; it does not make it skippable.
+
+**Done when.** An ambiguous name returns candidates each carrying an
+identifier, and adding by that identifier adds that exact band without a second
+resolution pass. A band added with a hint naming its country resolves to the
+band from that country.
+
+### S7.3 `[A]` Subscriber-supplied tour sources
+
+**Depends on.** S7.2
+
+**Goal.** When a subscriber knows where a band publishes its dates, they can
+say so and have it used.
+
+**Touches.** `src/agent/tools.ts`, `src/db/queries.ts`
+
+**Notes.**
+
+- The tour-page source is fully built: a stored page URL per artist, a content
+  hash so an unchanged page costs nothing, a structured-data parse, and a
+  queue for pages that need a model to read them. Nothing writes the URL.
+- This is the case the tour-page source exists for. A band outside the big
+  ticketing APIs resolves with no structured coverage at all, and its own site
+  is the only place its dates are published. A subscriber handed one over and
+  was told adding sources was outside what the system could do — which was true
+  of the tools and false of the system.
+- Add a tool taking a watched band and a URL that: rejects anything that isn't
+  an `https` URL, fetches it once, stores it as that band's tour page, runs the
+  same acquisition the add path runs, and reports back what came of it — dates
+  found, or page stored but carrying no machine-readable dates and queued for a
+  later read. The subscriber finds out in the reply whether their source was
+  usable, not tomorrow.
+- Scope the write to the acting subscriber's own watched bands, the same way
+  every other band-touching tool does. Do not add a way to set a source on a
+  band the caller doesn't watch.
+- A URL that cannot be fetched is reported as such and **not** stored — storing
+  a dead source means a poll failure every day forever.
+- Also add the removal path, for a URL that turns out to be wrong or goes dead.
+
+**Done when.** Handing the system a band's official site stores it, fetches it
+immediately, and answers with either the dates found or an honest "stored, but
+nothing machine-readable on it yet".
+
+---
+
 ## Dependency summary
 
 ```
