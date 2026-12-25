@@ -55,6 +55,8 @@ Spotify logins expire after 6 months. This only affects syncing. Watching contin
 - other pages worth watching, such as a promoter or venue
 - photos and a logo
 
+An official site or tour page that Claude knows of but cannot open is suggested too, marked as such. The app tries to open it and says when it links to the band's Spotify artist. Such a band always needs a look, and only a press on that one page approves it.
+
 **An artist is not watched until someone approves its sources.** Either person can approve for a shared artist, once for both.
 
 **[proposed]** To keep 50 reviews quick, results are split in two:

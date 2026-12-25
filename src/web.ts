@@ -29,9 +29,13 @@ export function publicUrl(text: string): string | null {
 
 /**
  * Whether the page at a public address can be opened. `refused` means that it sends on to an address
- * that is not public. Cloudflare itself refuses names that resolve to a private address.
+ * that is not public. Cloudflare itself refuses names that resolve to a private address. `read` is
+ * given the start of a page that opened.
  */
-export async function openPage(address: string): Promise<'opened' | 'unopened' | 'refused'> {
+export async function openPage(
+	address: string,
+	read?: (text: string) => void,
+): Promise<'opened' | 'unopened' | 'refused'> {
 	const signal = AbortSignal.timeout(TIMEOUT_MS);
 	let next = address;
 	try {
@@ -53,7 +57,7 @@ export async function openPage(address: string): Promise<'opened' | 'unopened' |
 				await response.body?.cancel();
 				return 'unopened';
 			}
-			await readStart(response);
+			await readStart(response, read);
 			return 'opened';
 		}
 	} catch {
@@ -63,13 +67,19 @@ export async function openPage(address: string): Promise<'opened' | 'unopened' |
 }
 
 /** Reads the page up to the size limit, so that one that stops half way counts as not opened. */
-async function readStart(response: Response): Promise<void> {
+async function readStart(response: Response, read?: (text: string) => void): Promise<void> {
 	const reader = response.body?.getReader();
 	if (!reader) return;
-	for (let size = 0; size < MAX_BYTES; ) {
+	const decoder = new TextDecoder();
+	let text = '';
+	let size = 0;
+	while (size < MAX_BYTES) {
 		const { done, value } = await reader.read();
-		if (done) return;
+		if (done) break;
 		size += value.byteLength;
+		if (read) text += decoder.decode(value, { stream: true });
 	}
+	// Does nothing when the page has ended.
 	await reader.cancel();
+	read?.(text);
 }

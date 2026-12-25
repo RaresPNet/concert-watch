@@ -496,3 +496,127 @@ describe('a public web address', () => {
 		'https://anything.someone.workers.dev/mcp/x',
 	])('is refused: %s', (url) => expect(publicUrl(url)).toBeNull());
 });
+
+describe('a page that Claude could not open', () => {
+	// Its Spotify ID, unlike those of `pick`, can stand in an address.
+	const artist = 'InventedArtist0000001';
+	const newSite = 'https://quietcircuit.example.net/';
+	const foundOn = 'https://encyclopedia.example.net/wiki/1';
+	const unopened = { kind: 'official_site', url: newSite, reason: 'The newer site.', could_not_open: { found_on: foundOn } };
+	const withUnopened = () => ({ ...found(), pages: [found().pages[1], unopened] });
+	const html = (body: string) => () => new Response(body, { headers: { 'content-type': 'text/html' } });
+	const link = (address: string) => html(`<footer><a class="icon" href="${address}">Listen</a></footer>`);
+	const MARK = 'Claude could not open this page';
+	const MATCH = 'It links to this band on Spotify';
+
+	beforeEach(async () => {
+		const form = new FormData();
+		form.append('pick', artist);
+		for (const [key, value] of [['name', 'Quiet Circuit'], ['volume', '90'], ['was', '90']]) form.set(`${key}:${artist}`, value);
+		await watch(env, 'listener', form);
+	});
+
+	it('is shown, marked, with where the address was found', async () => {
+		await answer(withUnopened());
+		const shown = await row('Quiet Circuit');
+		expect(shown).toContain(`href="${newSite}"`);
+		expect(shown).toContain(MARK);
+		expect(shown).toContain(`href="${foundOn}"`);
+		expect(shown).not.toContain(MATCH);
+	});
+
+	it('never makes a band look right, so "Approve all" leaves the band out', async () => {
+		await answer(withUnopened());
+		expect(await row('Quiet Circuit')).toContain('Needs a look');
+		expect(await show('?show=review')).not.toContain('action="/concerts/bands/approve-all"');
+		const { id, job } = (await env.DB.prepare("SELECT input ->> 'artist_id' AS id, id AS job FROM jobs").first())!;
+		await post('approve-all', [['seen', `${id}:${job}`]]);
+		expect(await approved()).toEqual([]);
+	});
+
+	it('is left out by "Approve", and can be approved on its own', async () => {
+		await answer(withUnopened());
+		await press('Quiet Circuit', 'approve');
+		expect(await approved()).toEqual([tour]);
+		await press('Quiet Circuit', 'approve-page', newSite);
+		expect(await approved()).toEqual([tour, newSite]);
+		expect(await row('Quiet Circuit')).toContain(MARK);
+	});
+
+	it('gets no "Approve" for the row when there is nothing else', async () => {
+		await answer({ ...found(), pages: [unopened] });
+		const shown = await row('Quiet Circuit');
+		expect(shown).not.toContain('value="approve"');
+		expect(shown).toContain('value="approve-page"');
+		expect(shown).not.toContain('No official site was found.');
+	});
+
+	it('stays marked when the result also lists the address as opened', async () => {
+		await answer({ ...found(), pages: [unopened, { kind: 'official_site', url: newSite, reason: 'Opened.' }] });
+		expect(await row('Quiet Circuit')).toContain(MARK);
+		expect(await row('Quiet Circuit')).not.toContain('value="approve"');
+	});
+
+	it.each([
+		['a link', `https://open.spotify.com/artist/${artist}`],
+		['a link with a query', `https://open.spotify.com/artist/${artist}?si=abc`],
+		['a link for one country', `https://open.spotify.com/intl-de/artist/${artist}/`],
+	])('is said to link to the band when it has %s', async (_what, address) => {
+		web = link(address);
+		await answer(withUnopened());
+		expect(await row('Quiet Circuit')).toContain(MATCH);
+		expect(await row('Quiet Circuit')).toContain(MARK);
+		expect(await row('Quiet Circuit')).toContain('Needs a look');
+		// Only the page that Claude could not open, and only when the result arrives.
+		expect(fetched).toEqual([newSite]);
+	});
+
+	it.each([
+		['another artist', link('https://open.spotify.com/artist/InventedArtist0000002')],
+		['a longer ID that starts the same', link(`https://open.spotify.com/artist/${artist}x`)],
+		['the ID in other capitals', link(`https://open.spotify.com/artist/${artist.toLowerCase()}`)],
+		['an album', link(`https://open.spotify.com/album/${artist}`)],
+		['another host', link(`https://open.spotify.com.example.com/artist/${artist}`)],
+		['the address as text only', html(`<p>https://open.spotify.com/artist/${artist}</p>`)],
+		['a browser check', () => new Response('<p>Checking your browser</p>', { status: 403 })],
+		['a redirect to a private address', () => new Response(null, { status: 302, headers: { location: 'http://127.0.0.1/' } })],
+	])('is not said to match with %s', async (_what, respond) => {
+		web = respond;
+		await answer(withUnopened());
+		expect(await row('Quiet Circuit')).toContain(MARK);
+		expect(await row('Quiet Circuit')).not.toContain(MATCH);
+		expect(fetched).toEqual([newSite]);
+	});
+
+	it('is followed through a redirect to another public page', async () => {
+		web = (url) =>
+			url === newSite
+				? new Response(null, { status: 301, headers: { location: 'https://www.quietcircuit.example.net/' } })
+				: link(`https://open.spotify.com/artist/${artist}`)();
+		await answer(withUnopened());
+		expect(await row('Quiet Circuit')).toContain(MATCH);
+	});
+
+	it('is not fetched when its address is not public', async () => {
+		await answer({ ...found(), pages: [{ ...unopened, url: 'https://quietcircuit.example.net:8443/' }] });
+		expect(fetched).toEqual([]);
+		expect(await row('Quiet Circuit')).toContain('Needs a look');
+	});
+
+	it.each([
+		['is not an official site or tour page', [{ ...unopened, kind: 'tickets' }]],
+		['is one of three', [1, 2, 3].map((n) => ({ ...unopened, url: `${newSite}${n}` }))],
+		['says for itself that it links to the band', [{ ...unopened, could_not_open: { found_on: foundOn, links_to_artist: true } }]],
+		['does not say where the address was found', [{ ...unopened, could_not_open: {} }]],
+	])('is refused when it %s', async (_what, pages) => {
+		const job = (await nextJob(env))!;
+		expect(await finishJob(env, job.job_id, { ...found(), pages })).toEqual(expect.any(String));
+	});
+
+	it('is asked for, and Claude is told to look for a newer official site', async () => {
+		const job = (await nextJob(env))!;
+		expect(job.instructions).toContain('could_not_open');
+		expect(job.instructions).toMatch(/out of date/);
+		expect(JSON.stringify(job.result_format)).toContain('found_on');
+	});
+});

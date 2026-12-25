@@ -45,12 +45,17 @@ export function reviewOf(band: Band, research: Research | undefined, others: Res
 	const result = research?.result?.outcome === 'found' ? research.result : null;
 	const decided = new Set(sources.map((source) => source.url));
 	const unusable: string[] = [];
+	const pages = (result?.pages ?? []).flatMap((page) => {
+		const url = publicUrl(page.url);
+		if (!url) unusable.push(page.url);
+		return url ? [{ ...page, url }] : [];
+	});
+	// An address that Claude could not open stays so, also when the result lists it a second time.
+	const unopened = new Map(pages.flatMap((page) => (page.could_not_open ? [[page.url, page.could_not_open]] : [])));
 	const suggestions = new Map(
-		(result?.pages ?? []).flatMap((page) => {
-			const url = publicUrl(page.url);
-			if (!url) unusable.push(page.url);
-			return url && !decided.has(url) ? [[url, { ...page, url }] as const] : [];
-		}),
+		pages
+			.filter((page) => !decided.has(page.url))
+			.map((page) => [page.url, { ...page, could_not_open: unopened.get(page.url) }]),
 	);
 	const approved = sources.filter((source) => source.approved && readable(source));
 	unusable.push(...sources.filter((source) => source.approved && !readable(source)).map((source) => source.url));
@@ -71,6 +76,9 @@ export function reviewOf(band: Band, research: Research | undefined, others: Res
 		approved,
 		removed: sources.filter((source) => !source.approved),
 		suggestions: [...suggestions.values()],
+		/** What one press approves: never a page that Claude could not open. */
+		approvable: [...suggestions.values()].filter((page) => !page.could_not_open),
+		unopened,
 		unusable,
 		reasons,
 	};
@@ -100,7 +108,7 @@ export async function approveAll(env: Env, userId: string, form: FormData): Prom
 		const job = research.get(band.id)?.job;
 		if (!job || !seen.has(`${band.id}:${job}`)) return [];
 		const review = reviewOf(band, research.get(band.id), others, sources.get(band.id) ?? []);
-		return review.status === 'Looks right' ? [decide(env, band.id, job, review.suggestions, 1, true)] : [];
+		return review.status === 'Looks right' ? [decide(env, band.id, job, review.approvable, 1, true)] : [];
 	});
 	if (!statements.length) return 0;
 	return (await env.DB.batch(statements)).filter((done) => done.meta.changes).length;
@@ -119,7 +127,7 @@ export async function changeSources(env: Env, userId: string, form: FormData): P
 	const research = (await researchJobs(env)).get(id);
 	const job = Number(form.get('job'));
 	const sources = (await allSources(env)).get(id) ?? [];
-	const { suggestions } = reviewOf(band, research, [], sources);
+	const { suggestions, approvable } = reviewOf(band, research, [], sources);
 
 	if (action === 'approve-page' || action === 'remove-page') {
 		const approved = action === 'approve-page' ? 1 : 0;
@@ -132,7 +140,7 @@ export async function changeSources(env: Env, userId: string, form: FormData): P
 		return meta.changes ? (approved ? 'approved' : 'removed') : 'changed';
 	}
 	if (action === 'approve') {
-		const { meta } = await decide(env, id, job, suggestions, 1).run();
+		const { meta } = await decide(env, id, job, approvable, 1).run();
 		return meta.changes ? 'approved' : 'changed';
 	}
 	if (action === 'search' && research && research.state !== 'waiting') return searchAgain(env, id, job, research, sources);

@@ -3,10 +3,12 @@
 import { suggestions, watched, type Band, type Suggestion } from './bands';
 import { importOf, type Import } from './import';
 import { researchJobs, type Research } from './jobs';
+import type { Unopened } from './research';
 import { header, page, progressText, shell } from './page';
 import { BANDS_SCRIPT, CHOOSE_SCRIPT, PROGRESS_SCRIPT, VOLUME_SCRIPT } from './scripts';
 import { allSources, reviewOf, type Said, type Source } from './sources';
 import { checkedText } from './volume';
+import { publicUrl } from './web';
 
 const ENTITIES: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 const escape = (text: string) => text.replace(/[&<>"']/g, (sign) => ENTITIES[sign]);
@@ -166,6 +168,15 @@ function sourceItem(source: { url: string; kind: Source['kind'] }, note: string,
 	return `<li><span>${link(source.url, name)} <span class="muted">${note}</span></span>${form({ ...fields, url: source.url }, buttons.join(''))}</li>`;
 }
 
+/** What a page in a list says when Claude could not open it. */
+function unopenedNote(page: Unopened | undefined): string {
+	if (!page) return '';
+	const address = publicUrl(page.found_on);
+	const where = address ? link(address, host(address)) : escape(page.found_on);
+	const match = page.links_to_artist ? ' It links to this band on Spotify.' : '';
+	return ` <strong>Claude could not open this page.</strong>${match} Address found on: ${where}`;
+}
+
 const sourceList = (title: string, items: string[]) =>
 	items.length ? `<h2>${title}</h2>\n<ul class="sources">\n${items.join('\n')}\n</ul>\n` : '';
 
@@ -199,17 +210,21 @@ function panel(
 	];
 	const watching = review.approved.map((source) => {
 		const notes = [source.kind !== 'added' && host(source.url), source.added_by === userId && 'Added by you', source.reachable === 0 && 'Could not be opened'];
-		return sourceItem(source, escape(notes.filter(Boolean).join('. ')), ['remove-page'], fields);
+		const note = escape(notes.filter(Boolean).join('. ')) + unopenedNote(review.unopened.get(source.url));
+		return sourceItem(source, note, ['remove-page'], fields);
 	});
-	const suggested = review.suggestions.map((source) =>
-		sourceItem(source, escape(`${host(source.url)}. ${source.reason}`), ['approve-page', 'remove-page'], fields),
-	);
-	const removed = review.removed.map((source) =>
-		sourceItem(source, source.kind === 'added' ? '' : escape(host(source.url)), ['approve-page'], fields),
-	);
+	const suggested = review.suggestions.map((source) => {
+		const note = escape(`${host(source.url)}. ${source.reason}`) + unopenedNote(source.could_not_open);
+		return sourceItem(source, note, ['approve-page', 'remove-page'], fields);
+	});
+	const removed = review.removed.map((source) => {
+		const note = source.kind === 'added' ? '' : escape(host(source.url));
+		return sourceItem(source, note + unopenedNote(review.unopened.get(source.url)), ['approve-page'], fields);
+	});
+	const leftOut = review.approvable.length > 0 && review.approvable.length < review.suggestions.length;
 	const again = found ? 'Not this band' : 'Search again';
 	const decide = [
-		suggested.length ? button('approve', 'Approve', 'button') : '',
+		review.approvable.length ? button('approve', 'Approve', 'button') : '',
 		review.searching ? '' : button('search', again, 'plain'),
 	].join('');
 	const address = `<input type="url" name="url" placeholder="Paste a source URL" aria-label="Source URL for ${escape(band.name)}" autocomplete="off" required>`;
@@ -218,7 +233,7 @@ ${about.filter(Boolean).join('\n')}
 </div>
 <div>
 ${message ? `<p role="status">${message}</p>\n` : ''}${sourceList('Watched pages', watching)}${sourceList('Suggested sources', suggested)}${sourceList('Removed', removed)}${form(fields, `${address}${button('add', '+ Add source', 'plain')}`)}
-${decide ? form(fields, decide) : ''}
+${leftOut ? '<p class="muted">"Approve" leaves out pages that Claude could not open. Open such a page yourself, then approve it on its own.</p>\n' : ''}${decide ? form(fields, decide) : ''}
 </div>`;
 }
 
