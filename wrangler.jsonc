@@ -3,6 +3,12 @@
 	"name": "concert-watch",
 	"main": "src/index.ts",
 	"compatibility_date": "2026-08-25",
+	// The app lives under this path. The rest of the domain stays free.
+	"routes": [
+		{ "pattern": "raresp.net/concerts*", "zone_name": "raresp.net" },
+	],
+	// Adding a route turns the workers.dev address off unless this is set. The Claude connector needs it.
+	"workers_dev": true,
 	"observability": {
 		"enabled": true,
 	},
