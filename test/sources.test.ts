@@ -727,7 +727,7 @@ describe('several pasted links', () => {
 		await add('Quiet Circuit', link(1));
 		await press('Quiet Circuit', 'approve-page', site);
 		expect(await approved()).toEqual([site]);
-		expect(await show('?show=review')).toContain('>Quiet Circuit</span>');
+		expect(await show()).toContain('To review <span id="waiting">1</span>');
 		expect(await row('Quiet Circuit')).toContain('Link to approve');
 		await press('Quiet Circuit', 'approve-page', link(1));
 		expect(await approved()).toEqual([link(1), site]);
@@ -738,7 +738,7 @@ describe('several pasted links', () => {
 		await press('Quiet Circuit', 'approve');
 		await add('Quiet Circuit', link(1));
 		expect(await approved()).toEqual([site, tour]);
-		expect(await show('?show=review')).toContain('>Quiet Circuit</span>');
+		expect(await show()).toContain('To review <span id="waiting">1</span>');
 		expect(await show('?show=review')).not.toContain('action="/concerts/bands/approve-all"');
 		await press('Quiet Circuit', 'approve');
 		expect(await approved()).toEqual([site, tour, link(1)]);
@@ -761,6 +761,7 @@ describe('several pasted links', () => {
 		await add('Quiet Circuit', tour);
 		expect((await listed()).split(`aria-label="Approve ${tour}"`)).toHaveLength(2);
 		expect(await listed()).toContain('Added by you');
+		expect(await row('Quiet Circuit')).not.toContain('<h2>Removed</h2>');
 		expect(await approved()).toEqual([]);
 	});
 

@@ -306,7 +306,7 @@ An email arrives, the user taps a date, and the app opens with that concert in t
 
 There is no separate concert page. Concerts are shown on the main page, as a player with a queue. Previous and next switch between concerts. A date in Bands or in an email opens the player with that concert selected, showing venue, price, tickets and source.
 
-**Adding a source:** a URL pasted by a user joins the band's list of suggested sources, marked "Added by you". The app fetches it at once and says whether it could open it, and later whether it found dates. The row stays open for the next one. The link is not read until the person approves it, on its own or with "Approve", which includes a pasted link that could not be opened. A band with a waiting link is under "To review". A band has at most 10 approved and waiting pages together.
+**Adding a source:** a URL pasted by a user joins the band's list of suggested sources, marked "Added by you". The app fetches it at once and says whether it could open it, and, once it reads concerts, whether it found dates. The row stays open for the next one. The link is not read until the person approves it, on its own or with "Approve", which includes a pasted link that could not be opened. A band with a waiting link is under "To review"; one that is watched already shows "Link to approve" there. A band has at most 10 approved and waiting pages together.
 
 **[proposed]** Player controls:
 
