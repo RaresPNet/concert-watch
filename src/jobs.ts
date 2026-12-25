@@ -23,14 +23,21 @@ type Kind = {
 	result: z.ZodType;
 	/** Why a result of the right shape is still not saved, or null to save it. */
 	refuse: (input: Input, result: unknown) => string | null;
+	/** What the app adds to a saved result by its own checks, or null to leave it as it is. */
+	check?: (input: Input, result: unknown) => Promise<unknown>;
 };
 
-function kind<T>(instructions: string, result: z.ZodType<T>, refuse: (input: Input, result: T) => string | null): Kind {
-	return { instructions, result, refuse: refuse as Kind['refuse'] };
+function kind<T>(
+	instructions: string,
+	result: z.ZodType<T>,
+	refuse: (input: Input, result: T) => string | null,
+	check?: (input: Input, result: T) => Promise<unknown>,
+): Kind {
+	return { instructions, result, refuse: refuse as Kind['refuse'], check: check as Kind['check'] };
 }
 
 const KINDS: Record<string, Kind> = {
-	research: kind(research.INSTRUCTIONS, research.RESULT, research.refuse),
+	research: kind(research.INSTRUCTIONS, research.RESULT, research.refuse, research.lookAtUnopened),
 	test: kind(
 		'This job only checks that jobs get through. Send back the word from the input, unchanged, as "word".',
 		z.strictObject({ word: z.string() }),
@@ -100,16 +107,26 @@ export async function finishJob(env: Env, id: number, result: unknown): Promise<
 	const row = await env.DB.prepare(`SELECT id, type, input FROM jobs WHERE ${open}`).bind(Date.now(), id).first<Row>();
 	if (!row) return gone;
 
-	const { result: format, refuse } = KINDS[row.type];
+	const { result: format, refuse, check } = KINDS[row.type];
 	const parsed = format.safeParse(result);
 	if (!parsed.success) return `The result does not have the format asked for.\n${z.prettifyError(parsed.error)}`;
-	const reason = refuse(JSON.parse(row.input) as Input, parsed.data);
+	const input = JSON.parse(row.input) as Input;
+	const reason = refuse(input, parsed.data);
 	if (reason) return reason;
 
 	const saved = await env.DB.prepare(`UPDATE jobs SET finished_at = ?1, result = ?3 WHERE ${open}`)
 		.bind(Date.now(), id, JSON.stringify(parsed.data))
 		.run();
-	return saved.meta.changes ? null : gone;
+	if (!saved.meta.changes) return gone;
+
+	// After saving, so that a slow page cannot lose the result.
+	try {
+		const checked = await check?.(input, parsed.data);
+		if (checked) await env.DB.prepare('UPDATE jobs SET result = ? WHERE id = ?').bind(JSON.stringify(checked), id).run();
+	} catch {
+		// The result is saved, so Claude is told so. Only what the check would have added is lost.
+	}
+	return null;
 }
 
 /**
