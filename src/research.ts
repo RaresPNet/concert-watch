@@ -72,6 +72,22 @@ export type Result = Found | Exclude<Sent, { outcome: 'found' }>;
 
 type Input = { spotify_id?: string; rejected?: { musicbrainz_ids: string[]; pages: string[] } };
 
+/** The pages of one search that can be used, with their addresses as they are stored. */
+export function pagesOf(result: Result | null) {
+	const found = result?.outcome === 'found' ? result : null;
+	return (found?.pages ?? []).flatMap((page) => {
+		const url = publicUrl(page.url);
+		return url ? [{ ...page, url }] : [];
+	});
+}
+
+/** Whether a later search lists something of this result as wrong, so that it no longer counts. */
+export function turnedDown({ rejected }: Input, result: Found): boolean {
+	const pages = new Set(rejected?.pages);
+	const mbid = result.mbid && rejected?.musicbrainz_ids.includes(result.mbid);
+	return !!mbid || pagesOf(result).some((page) => pages.has(page.url));
+}
+
 export function refuse({ rejected }: Input, result: Result): string | null {
 	if (result.outcome !== 'found') return null;
 	const wrong = new Set(rejected?.pages.map(samePage));

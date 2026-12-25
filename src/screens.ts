@@ -208,14 +208,14 @@ function panel(
 	added: boolean,
 ): string {
 	const result = research?.result;
-	const found = result?.outcome === 'found' ? result : null;
+	const found = research?.found;
 	const fields = { id: band.id, job: research?.job ?? 0, show };
 	const about = [
 		found && `<p>${escape(found.summary)}</p>`,
 		research?.state === 'failed' && '<p>The research did not finish.</p>',
 		result &&
 			result.outcome !== 'found' &&
-			`<p>${result.outcome === 'nothing_found' ? 'No sources were found.' : 'The research could not be completed.'}</p>\n<p class="muted">${escape(result.note)}</p>`,
+			`<p>${result.outcome !== 'nothing_found' ? 'The research could not be completed.' : found ? 'The latest search found no sources.' : 'No sources were found.'}</p>\n<p class="muted">${escape(result.note)}</p>`,
 		...review.unusable.map((url) => `<p>Not a public web page, so it cannot be used: ${escape(url)}</p>`),
 		review.searching && '<p>Claude is looking for the sources. Reload this page in a few minutes.</p>',
 		!review.approved.length && review.reasons.length &&
@@ -250,7 +250,7 @@ function panel(
 	].join('');
 	const explained =
 		!review.searching && found
-			? '<p class="muted">"Search again" looks once more and keeps what you decided. Suggestions you have not decided are replaced.<br>"Not this band" is for a wrong artist: it removes the pages that Claude found and searches for another.</p>\n'
+			? '<p class="muted">"Search again" looks once more and keeps what you decided. Pages it finds replace the suggestions you have not decided.<br>"Not this band" is for a wrong artist: it removes the pages that Claude found and searches for another.</p>\n'
 			: '';
 	// After a link was added, the field is ready for the next one, and the message is beside it.
 	const address = `<input type="url" name="url" placeholder="Paste a source URL" aria-label="Source URL for ${escape(band.name)}" autocomplete="off" required${added ? ' autofocus' : ''}>`;

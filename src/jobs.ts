@@ -61,10 +61,19 @@ export function queueResearch(env: Env): D1PreparedStatement {
 	);
 }
 
-/** How far the research of one band has come. `failed` is a job that will not be handed out again. */
-export type Research = research.Researched & { job: number; input: string; state: 'waiting' | 'done' | 'failed' };
+/**
+ * How far the research of one band has come. `failed` is a job that will not be handed out again.
+ * `found` is what the screen suggests from: the result of the latest job, or, when that one ended
+ * without finding anything, the latest result before it that nobody has turned down.
+ */
+export type Research = research.Researched & {
+	job: number;
+	input: string;
+	state: 'waiting' | 'done' | 'failed';
+	found: research.Found | null;
+};
 
-/** The latest research job of each band, by the band. An earlier one no longer counts. */
+/** The latest research job of each band, by the band. */
 export async function researchJobs(env: Env): Promise<Map<number, Research>> {
 	const { results } = await env.DB.prepare(
 		`SELECT input ->> 'artist_id' AS id, input ->> 'name' AS name, id AS job, input, result,
@@ -74,8 +83,17 @@ export async function researchJobs(env: Env): Promise<Map<number, Research>> {
 		FROM jobs WHERE type = 'research' ORDER BY jobs.id`,
 	)
 		.bind(Date.now())
-		.all<Omit<Research, 'result'> & { result: string | null }>();
-	return new Map(results.map((row) => [row.id, { ...row, result: row.result && JSON.parse(row.result) }]));
+		.all<Omit<Research, 'result' | 'found'> & { result: string | null }>();
+	const jobs = new Map<number, Research>();
+	const finds = new Map<number, research.Found>();
+	for (const row of results) {
+		const result = row.result ? (JSON.parse(row.result) as research.Result) : null;
+		if (result?.outcome === 'found') finds.set(row.id, result);
+		const earlier = finds.get(row.id);
+		if (earlier && result?.outcome !== 'found' && research.turnedDown(JSON.parse(row.input), earlier)) finds.delete(row.id);
+		jobs.set(row.id, { ...row, result, found: row.state === 'waiting' ? null : (finds.get(row.id) ?? null) });
+	}
+	return jobs;
 }
 
 type Row = { id: number; type: string; input: string };

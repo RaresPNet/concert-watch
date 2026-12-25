@@ -26,7 +26,8 @@ afterAll(() => dispose());
 beforeEach(async () => {
 	now = 1_800_000_000_000;
 	vi.spyOn(Date, 'now').mockImplementation(() => now);
-	for (const table of ['jobs', 'artists', 'watches', 'sessions', 'sources']) await env.DB.prepare(`DELETE FROM ${table}`).run();
+	// In one call: each call to the local database takes about 50 ms.
+	await env.DB.batch(['jobs', 'artists', 'watches', 'sessions', 'sources'].map((table) => env.DB.prepare(`DELETE FROM ${table}`)));
 	await env.DB.prepare('INSERT INTO sessions VALUES (?, ?, ?)').bind(await hash(COOKIE), 'listener', now + 1e10).run();
 	fetched = [];
 	web = () => new Response('<p>Invented page</p>', { headers: { 'content-type': 'text/html' } });
@@ -817,8 +818,10 @@ describe('the limit of pages for a band', { timeout: 30_000 }, () => {
 		await answer();
 	});
 
+	// The form is read once: a page load for every link would double the time of these tests.
 	const paste = async (count: number) => {
-		for (let n = 1; n <= count; n++) expect(await add('Quiet Circuit', link(n))).toBe('opened');
+		const fields = await formOf('Quiet Circuit', 'add');
+		for (let n = 1; n <= count; n++) expect(await said(post('sources', [...fields, ['url', link(n)]]))).toBe('opened');
 	};
 
 	it('is 10, and refuses the next link without opening it', async () => {
@@ -976,6 +979,79 @@ describe('"Search again"', { timeout: 30_000 }, () => {
 		await answer(found('fourth', '55555555-2222-4333-8444-555555555555'));
 		await press('Quiet Circuit', 'not-this-band');
 		expect(await approved()).toEqual([tour]);
+	});
+
+	const elsewhere = found('other', '33333333-2222-4333-8444-555555555555');
+
+	it.each([
+		['the same pages, directly', found(), false],
+		['other pages, directly', elsewhere, false],
+		['the same pages, after "Search again"', found(), true],
+		['other pages, after "Search again"', elsewhere, true],
+	])('"Not this band" removes what nobody turned down when a job copied by hand found %s', async (_what, second, again) => {
+		await answer();
+		await press('Quiet Circuit', 'approve');
+		await env.DB.prepare('INSERT INTO jobs (type, input) SELECT type, input FROM jobs').run();
+		await answer(second);
+		if (again) {
+			await press('Quiet Circuit', 'search-again');
+			await answer(second);
+		}
+		await press('Quiet Circuit', 'not-this-band');
+		expect(await approved()).toEqual([]);
+		const rejected = (await nextJob(env))!.input.rejected as { pages: string[] };
+		expect(rejected.pages).toEqual(expect.arrayContaining([site, tour, ...second.pages.map((page) => page.url)]));
+	});
+
+	it('"Not this band" removes a page that was removed and approved again, which no search had turned down', async () => {
+		await answer();
+		await press('Quiet Circuit', 'remove-page', tour);
+		await press('Quiet Circuit', 'approve-page', tour);
+		await press('Quiet Circuit', 'not-this-band');
+		expect(await approved()).toEqual([]);
+	});
+
+	it.each([
+		['finds nothing', { outcome: 'nothing_found', note: 'Nothing else.' }, 'The latest search found no sources.'],
+		['cannot be completed', { outcome: 'could_not_complete', note: 'Nothing loaded.' }, 'The research could not be completed.'],
+		['never finishes', null, 'The research did not finish.'],
+	])('keeps the suggestions that nobody decided on when the new search %s', async (_what, result, line) => {
+		await answer();
+		await press('Quiet Circuit', 'remove-page', tour);
+		await press('Quiet Circuit', 'search-again');
+		if (result) await answer(result);
+		else {
+			for (let attempt = 0; attempt < 3; attempt++) {
+				await nextJob(env);
+				now += JOB_MS;
+			}
+		}
+		const shown = await row('Quiet Circuit');
+		expect(shown).toContain(line);
+		expect(shown).toContain(`aria-label="Approve ${site}"`);
+		expect(shown.split('<h2>Removed</h2>')[0]).not.toContain(`href="${tour}"`);
+		expect(shown).toContain('value="not-this-band"');
+		await press('Quiet Circuit', 'approve');
+		expect(await approved()).toEqual([site]);
+	});
+
+	it('brings back nothing that "Not this band" turned down', async () => {
+		await answer();
+		await press('Quiet Circuit', 'not-this-band');
+		await answer({ outcome: 'nothing_found', note: 'Nothing else.' });
+		const shown = await row('Quiet Circuit');
+		expect(shown).toContain('No sources were found.');
+		expect(shown).not.toContain('Invented synth trio.');
+		expect(shown).not.toContain('value="not-this-band"');
+	});
+
+	it('still compares another band with what an earlier search of this one found', async () => {
+		await pick('Soft Relay');
+		await answer();
+		await answer(found('softrelay'));
+		await press('Quiet Circuit', 'search-again');
+		await answer({ outcome: 'nothing_found', note: 'Nothing else.' });
+		expect(await row('Soft Relay')).toContain('Quiet Circuit was given the same MusicBrainz ID.');
 	});
 });
 

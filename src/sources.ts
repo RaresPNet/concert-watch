@@ -4,7 +4,7 @@
 
 import { watched, type Band } from './bands';
 import { researchJobs, type Research } from './jobs';
-import { doubts, type Found, type Result } from './research';
+import { doubts, pagesOf, type Found, type Result } from './research';
 import { openPage, publicUrl } from './web';
 
 export type Source = {
@@ -54,21 +54,12 @@ export async function allSources(env: Env): Promise<Map<number, Source[]>> {
 	return Map.groupBy(results, (source) => source.artist_id);
 }
 
-/** The pages of one search that can be used, with their addresses as they are stored. */
-function pagesOf(result: Result | null) {
-	const found = result?.outcome === 'found' ? result : null;
-	return (found?.pages ?? []).flatMap((page) => {
-		const url = publicUrl(page.url);
-		return url ? [{ ...page, url }] : [];
-	});
-}
-
 /**
  * Where the review of one band stands. The screen and "Approve all" both ask this, so they cannot
  * disagree about what looks right.
  */
 export function reviewOf(band: Band, research: Research | undefined, others: Research[], sources: Source[]) {
-	const result = research?.result?.outcome === 'found' ? research.result : null;
+	const result = research?.found ?? null;
 	const decided = new Set(sources.map((source) => source.url));
 	const unusable = (result?.pages ?? []).map((page) => page.url).filter((url) => !publicUrl(url));
 	const pages = pagesOf(result);
@@ -84,7 +75,8 @@ export function reviewOf(band: Band, research: Research | undefined, others: Res
 	const approved = sources.filter((source) => source.approved && readable(source));
 	const pasted = sources.filter((source) => source.waiting && readable(source));
 	unusable.push(...sources.filter((source) => counts(source) && !readable(source)).map((source) => source.url));
-	const reasons = result ? doubts(band, result, others) : [];
+	const identities = others.map(({ id, name, found }) => ({ id, name, result: found }));
+	const reasons = result ? doubts(band, result, identities) : [];
 	const searching = !research || research.state === 'waiting';
 	// What one press adds: never a page that Claude could not open, unless a person pasted it.
 	const openable = suggestions.filter((page) => !page.could_not_open);
@@ -224,49 +216,42 @@ export async function changeSources(env: Env, userId: string, form: FormData): P
 
 /**
  * "Search again": a new research job with the same input, so nothing is removed and nothing more is
- * called wrong. The job it follows is marked, so that "Not this band" can still tell that nobody
- * has turned its pages down. Once: after it, the job that was seen is not the latest.
+ * called wrong. Once: after it, the job that was seen is not the latest.
  */
 async function searchAgain(env: Env, id: number, job: number): Promise<Said> {
-	// The new job comes last: from then on, the condition of these statements is false.
-	const done = await env.DB.batch([
-		env.DB.prepare(`UPDATE jobs SET input = json_set(input, '$.searched_again', 1) WHERE id = ?2 AND ${LATEST}`).bind(id, job),
-		env.DB.prepare(
-			`INSERT INTO jobs (type, input)
-			SELECT type, json_remove(input, '$.searched_again') FROM jobs WHERE id = ?2 AND ${LATEST}`,
-		).bind(id, job),
-	]);
-	return done[1].meta.changes ? 'searching' : 'changed';
+	const { meta } = await env.DB.prepare(`INSERT INTO jobs (type, input) SELECT type, input FROM jobs WHERE id = ?2 AND ${LATEST}`)
+		.bind(id, job)
+		.run();
+	return meta.changes ? 'searching' : 'changed';
 }
 
+type Input = { rejected?: { musicbrainz_ids: string[]; pages: string[] } };
+
 /**
- * "Not this band": the pages of every search since the last time are removed, those the person added
- * or approved again after an earlier "Not this band" stay, and a new research job says what was
- * wrong. All or nothing, and once: after it, the job that was seen is not the latest.
+ * "Not this band": the pages of every search are removed, and a new research job says what was
+ * wrong. Pages that a person added stay, and so do those approved again after "Not this band" had
+ * turned them down. All or nothing, and once: after it, the job that was seen is not the latest.
  */
 async function notThisBand(env: Env, id: number, job: number, research: Research, sources: Source[]): Promise<Said> {
-	const input = JSON.parse(research.input) as { rejected?: { musicbrainz_ids: string[]; pages: string[] } };
+	const input = JSON.parse(research.input) as Input;
 	const { results } = await env.DB.prepare(
-		`SELECT input ->> 'searched_again' AS again, result FROM jobs
-		WHERE type = 'research' AND input ->> 'artist_id' = ? AND id < ? ORDER BY id`,
+		`SELECT input, result FROM jobs WHERE type = 'research' AND input ->> 'artist_id' = ? ORDER BY id`,
 	)
-		.bind(id, job)
-		.all<{ again: number | null; result: string | null }>();
-	const before = results.map((row) => ({ again: row.again, result: row.result ? (JSON.parse(row.result) as Result) : null }));
-	const searches = [...before.filter((search) => search.again).map((search) => search.result), research.result];
+		.bind(id)
+		.all<{ input: string; result: string | null }>();
+	const searches = results.flatMap((row) => (row.result ? [JSON.parse(row.result) as Result] : []));
 	const suggested = searches.flatMap(pagesOf);
 	const wrong = new Set(suggested.map((page) => page.url));
-	const earlier = new Set(before.filter((search) => !search.again).flatMap((search) => pagesOf(search.result).map((page) => page.url)));
-	// The person's own choice: a pasted link, or a page approved again after "Not this band" had
-	// removed it. It stays that when a later search suggests the page too.
-	const own = (source: Source) => source.added_by !== null || earlier.has(source.url);
+	// "Not this band" lists every page it removes in the input of the job it adds.
+	const turnedDown = new Set(results.flatMap((row) => (JSON.parse(row.input) as Input).rejected?.pages ?? []));
+	const own = (source: Source) => source.added_by !== null || turnedDown.has(source.url);
 	const kept = new Set(sources.filter((source) => counts(source) && own(source)).map((source) => source.url));
 	const pages = [
 		...(input.rejected?.pages ?? []),
 		...wrong,
 		...sources.filter((source) => !counts(source)).map((source) => source.url),
 	];
-	const mbids = searches.flatMap((result) => (result?.outcome === 'found' && result.mbid ? [result.mbid] : []));
+	const mbids = searches.flatMap((result) => (result.outcome === 'found' && result.mbid ? [result.mbid] : []));
 	const rejected = {
 		musicbrainz_ids: [...new Set([...(input.rejected?.musicbrainz_ids ?? []), ...mbids])],
 		pages: [...new Set(pages)].filter((url) => !kept.has(url)),
@@ -278,17 +263,13 @@ async function notThisBand(env: Env, id: number, job: number, research: Research
 			WHERE artist_id = ?1 AND added_by IS NULL AND url IN (SELECT value FROM json_each(?3)) AND ${LATEST}`,
 		).bind(id, job, JSON.stringify([...wrong].filter((url) => !kept.has(url)))),
 		decide(env, id, job, suggested, 0),
-		env.DB.prepare(
-			`UPDATE jobs SET input = json_remove(input, '$.searched_again')
-			WHERE type = 'research' AND input ->> 'artist_id' = ?1 AND ${LATEST}`,
-		).bind(id, job),
 		env.DB.prepare(`INSERT INTO jobs (type, input) SELECT type, ?3 FROM jobs WHERE id = ?2 AND ${LATEST}`).bind(
 			id,
 			job,
 			JSON.stringify({ ...input, rejected }),
 		),
 	]);
-	return done[3].meta.changes ? 'wrong' : 'changed';
+	return done[2].meta.changes ? 'wrong' : 'changed';
 }
 
 /**
