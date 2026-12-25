@@ -69,12 +69,12 @@ export type Researched = { id: number; name: string; result: Result | null };
  * `others` are the other bands, watched or researched: two of them must not end up as one artist.
  */
 export function doubts(band: { id: number; name: string }, result: Found, others: Researched[]): string[] {
-	const site_ = official(result);
-	const witnesses = result.identity_sources.filter((source) => !site_ || site(source.url) !== site(site_));
+	const home = official(result);
+	const witnesses = result.identity_sources.filter((source) => !home || site(source.url) !== site(home));
 	const found = [
 		result.similar_names && 'Other artists have a similar name.',
 		result.sources_disagree && 'The sources disagree.',
-		!site_ && 'No official site was found.',
+		!home && 'No official site was found.',
 		!result.mbid && 'No MusicBrainz ID was found.',
 		new Set(witnesses.map((source) => site(source.url))).size < 2 &&
 			'Fewer than two independent sources agree on who this is.',
@@ -89,7 +89,7 @@ export function doubts(band: { id: number; name: string }, result: Found, others
 		if (result.mbid && other.result.mbid?.toLowerCase() === result.mbid.toLowerCase()) {
 			found.push(`${other.name} was given the same MusicBrainz ID.`);
 		}
-		if (site_ && theirs && sameAddress(site_) === sameAddress(theirs)) {
+		if (home && theirs && sameAddress(home) === sameAddress(theirs)) {
 			found.push(`${other.name} was given the same official site.`);
 		}
 	}

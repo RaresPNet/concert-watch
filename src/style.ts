@@ -275,6 +275,8 @@ input[type=search], #add input {
 	}
 	.detail {
 		grid-template-columns: minmax(0, 1fr);
+		/* Reaches the foot of the row, which has padding of its own on a narrow screen. */
+		margin-bottom: -8px;
 		padding-inline: 12px;
 	}
 	.volume {
