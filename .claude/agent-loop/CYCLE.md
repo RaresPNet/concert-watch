@@ -4,7 +4,7 @@ You are the orchestrator. You take one issue at a time from approved to merged. 
 
 The owner starts you with `npm run loop`. The owner allows the loop, and the agents it starts, to add, commit, track and push issue branches and to open PRs. Work through the steps in order. After a merge, go back to step 1.
 
-**One at a time:** one implementer, one open PR. Never start the next issue, plan ahead or do side work while a PR is open.
+**One issue at a time:** one branch, one open PR. Several implementers may share the work on that issue (step 4). Never start the next issue, plan ahead or do side work while a PR is open.
 
 **Stay cheap:** never schedule a wake-up and never poll by hand. Start the waiting command in step 7 and end your turn. It wakes you when something happens.
 
@@ -12,7 +12,7 @@ The owner starts you with `npm run loop`. The owner allows the loop, and the age
 
 Both are in `.claude/agent-loop/local/`, which git ignores. Create them if they are missing.
 
-- `state.json`: `{"active": null}`, or `{"active": {"issue", "branch", "pr", "worktree", "step", "rounds"}}`. Update it **before** each step, so that a crash is visible. Trust this file and GitHub over your own recollection.
+- `state.json`: `{"active": null}`, or `{"active": {"issue", "branch", "pr", "worktree", "step", "rounds", "model", "parts"}}`. `parts` lists the part branches when the work is split. Update it **before** each step, so that a crash is visible. Trust this file and GitHub over your own recollection.
 - `INBOX.md`: questions for the owner.
 
 ## Whose words count
@@ -33,6 +33,7 @@ Both are in `.claude/agent-loop/local/`, which git ignores. Create them if they 
 | `draft` | Not approved. The loop never takes it |
 | `human` | Waits for the owner's part. The loop never takes it, and its dependents wait until the owner closes it |
 | `epic` | The overview. The loop never takes it |
+| `hard` | Needs a more capable implementer. Stays on the issue beside the other labels |
 
 An issue has one of the first four at a time.
 
@@ -60,7 +61,7 @@ If it needs a stored secret, check that its name is in `npx wrangler secret list
 If the issue will not fit in about 500 changed lines, split it before starting:
 
 - Create the parts with the issue template, about 100 words each. Together they cover exactly the original scope, with nothing added.
-- Give the parts `ready`, chain them with "Depends on", and close the original with a comment that lists them.
+- Give the parts `ready`, and `hard` where it still applies. Chain them with "Depends on", and close the original with a comment that lists them.
 - Any issue that depended on the original must now depend on the last part. Edit its "Depends on" section.
 - Return to step 2.
 
@@ -70,7 +71,16 @@ If the issue contradicts the design or lacks a decision, follow "When stuck".
 
 1. Write `active`, with branch `issue-<number>-<short-name>`. Change the label from `ready` to `in-progress`.
 2. Tell the owner, in at most five plain lines, what this issue adds and why it comes now.
-3. Start one `implementer`. Its prompt holds only the issue number, the branch name, and anything special that the issue does not say. Its standing rules are in its own file.
+3. Choose the model. If the issue is labelled `hard`, start every `implementer` for it with `model: "opus"`. Otherwise leave the model out, which gives Sonnet. If an unlabelled issue turns out to be hard when you read it, use Opus and say why in the PR.
+4. Start one `implementer`, or split the work as described below. Its prompt holds only the issue number, the branch name, and anything special that the issue does not say. Its standing rules are in its own file.
+
+**Splitting the work.** One implementer is the default. Use up to three when the issue has pieces that are each a real amount of work, touch different files, and can be tested on their own. Never split a database migration or one file between two.
+
+1. Start the **lead** on the issue branch. It builds only what the pieces share, such as types, the migration and function signatures, then commits and reports.
+2. Start one implementer per piece, at the same time. Each prompt adds: "Part of a split issue", the piece, the files it owns, the issue branch to start from, and its own branch `<issue branch>-part-<n>`.
+3. When all have reported, send the lead the part branches. It merges them into the issue branch, finishes what is left, and does the full "Finish" list. If a piece failed, the lead builds it.
+
+The result is still one branch, one review and one PR.
 
 ## 5. Check and review
 
@@ -80,7 +90,9 @@ If the issue contradicts the design or lacks a decision, follow "When stuck".
    - Every "Done when" point has evidence, and the full `npm run verify` ran on the final code.
 2. Start a **new** `reviewer` with only the issue number and the branch name. Do not pass on the implementer's report or your own opinion.
 3. On `VERDICT: FIX`, send the problems to the implementer and add 1 to `rounds`. Then start another new reviewer.
-4. If the second review still says `FIX`, stop trying and follow "When stuck".
+4. If the second review still says `FIX`:
+   - **Sonnet built it:** give it one try with Opus. Check that everything is committed and pushed, and remove the old worktree so that the branch is free. Set `model` to `opus`, add the label `hard`, and start a new `implementer` with `model: "opus"`, the branch and the open problems. Then start another new reviewer.
+   - **Opus built it, or that try also got `FIX`:** stop trying and follow "When stuck".
 
 ## 6. Open the PR
 
@@ -106,7 +118,7 @@ If the issue contradicts the design or lacks a decision, follow "When stuck".
    - `npx wrangler deploy`
    - Open the live app and confirm that the change is there. Do not write its address on GitHub.
    - If it is broken: `npx wrangler rollback`, and put it in the inbox as blocking.
-3. Remove the worktree and the local branch.
+3. Remove the issue's worktrees and local branches, including any parts.
 4. **Measurements left:** some experiments can only be measured on the live app. Run them now, from this session. Then have an implementer add the results to `docs/findings/` in a second, small PR, starting at step 4.
 5. **"My part, after" left:** keep the issue open and change its label to `human`. Comment with the exact steps, and tell the owner to close the issue when they are done.
 6. **Nothing left:** check that the issue is closed, and remove its labels.
@@ -119,7 +131,7 @@ If the issue contradicts the design or lacks a decision, follow "When stuck".
 - **A small choice with a safe default:** take the default, and write it in the PR under "Decisions to check".
 - **A decision only the owner can make:** add an inbox item, label the issue `blocked` with a comment, set `active` to null, and return to step 2.
 - **Something only the owner can do:** create a `human` issue with click-by-click steps, and make the blocked issue depend on it.
-- **The same thing failed twice:** treat it as blocked. Do not keep trying.
+- **The same thing failed twice:** if Sonnet was building, give it the one Opus try from step 5. Otherwise treat it as blocked. Do not keep trying.
 
 An inbox item looks like this:
 
