@@ -31,10 +31,6 @@ describe('the app at raresp.net/concerts', () => {
 			expect(get(`https://raresp.net${path}`).status).toBe(404);
 		},
 	);
-
-	it.each(['http://127.0.0.1:8787/concerts', 'http://localhost:8787/concerts'])('also runs on this computer at %s', (address) => {
-		expect(get(address).status).toBe(200);
-	});
 });
 
 describe('every other host, such as workers.dev', () => {

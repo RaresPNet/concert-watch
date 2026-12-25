@@ -1,8 +1,8 @@
 import { page, type View } from './page';
 
 // Every other host, the workers.dev address among them, gets "not found".
-// `wrangler dev` presents requests as raresp.net because of the route; the other two cover other local tools.
-const APP_HOSTS = new Set(['raresp.net', '127.0.0.1', 'localhost']);
+// On a developer's computer, `wrangler dev` presents requests as this host because of the route.
+const APP_HOST = 'raresp.net';
 
 const VIEWS = new Map<string, View>([
 	['/concerts', 'Home'],
@@ -12,7 +12,7 @@ const VIEWS = new Map<string, View>([
 export default {
 	fetch(request: Request): Response {
 		const url = new URL(request.url);
-		if (!APP_HOSTS.has(url.hostname)) return notFound();
+		if (url.hostname !== APP_HOST) return notFound();
 
 		if (url.pathname === '/concerts/') {
 			url.pathname = '/concerts';
