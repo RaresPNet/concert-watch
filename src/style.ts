@@ -192,6 +192,10 @@ input[type=search], input[type=url], #add input {
 .sources form {
 	display: flex;
 	gap: 16px;
+	white-space: nowrap;
+}
+[action$=approve-all] {
+	margin-bottom: 12px;
 }
 .detail form:not(.sources form) {
 	display: flex;

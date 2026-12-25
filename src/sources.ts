@@ -125,7 +125,7 @@ export async function changeSources(env: Env, userId: string, form: FormData): P
 		const { meta } = await decide(env, id, job, suggestions, 1).run();
 		return meta.changes ? 'approved' : 'changed';
 	}
-	if (action === 'search' && research) return searchAgain(env, id, job, research, sources);
+	if (action === 'search' && research && research.state !== 'waiting') return searchAgain(env, id, job, research, sources);
 	return 'changed';
 }
 
@@ -154,10 +154,11 @@ async function searchAgain(env: Env, id: number, job: number, research: Research
 	const done = await env.DB.batch([
 		env.DB.prepare(`UPDATE sources SET approved = 0 WHERE artist_id = ?1 AND added_by IS NULL AND ${LATEST}`).bind(id, job),
 		decide(env, id, job, suggested, 0),
-		env.DB.prepare(
-			`INSERT INTO jobs (type, input) SELECT type, ?3 FROM jobs
-			WHERE id = ?2 AND ${LATEST} AND (finished_at IS NOT NULL OR ?4)`,
-		).bind(id, job, JSON.stringify({ ...input, rejected }), Number(research.state === 'failed')),
+		env.DB.prepare(`INSERT INTO jobs (type, input) SELECT type, ?3 FROM jobs WHERE id = ?2 AND ${LATEST}`).bind(
+			id,
+			job,
+			JSON.stringify({ ...input, rejected }),
+		),
 	]);
 	return done[2].meta.changes ? 'searching' : 'changed';
 }

@@ -263,6 +263,15 @@ describe('"Not this band"', () => {
 		expect(await approved()).toEqual([]);
 	});
 
+	it('removes nothing while the new search is still running', async () => {
+		await answer();
+		await press('Quiet Circuit', 'search');
+		await press('Quiet Circuit', 'approve-page', tour);
+		const { id, job } = (await env.DB.prepare("SELECT input ->> 'artist_id' AS id, max(id) AS job FROM jobs").first())!;
+		await post('sources', [['id', String(id)], ['job', String(job)], ['do', 'search']]);
+		expect(await approved()).toEqual([tour]);
+	});
+
 	it('is not undone by an older result that arrives afterwards', async () => {
 		const old = (await nextJob(env))!;
 		await env.DB.prepare("INSERT INTO jobs (type, input) SELECT type, input FROM jobs").run();

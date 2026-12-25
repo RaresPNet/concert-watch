@@ -157,7 +157,8 @@ const button = (action: string, text: string, kind: string, label = text) =>
 
 /** One page in a list, with the buttons that decide about it. */
 function sourceItem(source: { url: string; kind: Source['kind'] }, note: string, actions: string[], fields: Fields): string {
-	const name = source.kind === 'added' ? host(source.url) : PAGE_KINDS[source.kind];
+	// A pasted link has only its address to go by.
+	const name = source.kind === 'added' ? source.url.replace(/^https?:\/\/|\/$/g, '') : PAGE_KINDS[source.kind];
 	const buttons = actions.map((action) => {
 		const verb = action === 'approve-page' ? 'Approve' : 'Remove';
 		return button(action, verb, 'link', `${verb} ${source.url}`);
@@ -189,13 +190,15 @@ function panel(band: Band, research: Research | undefined, review: ReturnType<ty
 			`<p class="muted">Identity checked against ${found.identity_sources.map(({ url }) => link(url, host(url))).join(', ')}</p>`,
 	];
 	const watching = review.approved.map((source) => {
-		const notes = [host(source.url), source.added_by && 'Added by you', source.reachable === 0 && 'Could not be opened'];
+		const notes = [source.kind !== 'added' && host(source.url), source.added_by && 'Added by you', source.reachable === 0 && 'Could not be opened'];
 		return sourceItem(source, escape(notes.filter(Boolean).join('. ')), ['remove-page'], fields);
 	});
 	const suggested = review.suggestions.map((source) =>
 		sourceItem(source, escape(`${host(source.url)}. ${source.reason}`), ['approve-page', 'remove-page'], fields),
 	);
-	const removed = review.removed.map((source) => sourceItem(source, escape(host(source.url)), ['approve-page'], fields));
+	const removed = review.removed.map((source) =>
+		sourceItem(source, source.kind === 'added' ? '' : escape(host(source.url)), ['approve-page'], fields),
+	);
 	const again = found ? 'Not this band' : 'Search again';
 	const decide = [
 		suggested.length ? button('approve', 'Approve', 'button') : '',
@@ -228,6 +231,9 @@ export async function bandsPage(env: Env, userId: string, query: URLSearchParams
 	const listed = show ? waiting : reviewed;
 	const message = said(query);
 	const inRow = listed.some(({ band }) => band.id === open);
+	// A band that has left the list is named with its message.
+	const name = bands.find((band) => band.id === open)?.name;
+	const above = inRow || !message ? '' : name ? `${escape(name)}: ${message}` : message;
 	const rows = listed.map(({ band, research, review }) => {
 		const { id, name, volume } = band;
 		const opened = id === open;
@@ -254,7 +260,7 @@ ${filter('/concerts/bands', !show, `All <span id="total">${bands.length}</span>`
 ${waiting.length ? `${filter('/concerts/bands?show=review', !!show, `To review <span id="waiting">${waiting.length}</span>`)}\n` : ''}<input type="search" id="find" placeholder="Find a band" aria-label="Find a band" autocomplete="off">
 <a href="/concerts/choose">+ Add band</a>
 </div>
-<p id="saved" role="status">${inRow ? '' : message}</p>
+<p id="saved" role="status">${above}</p>
 ${approveAll}<div class="columns removable" aria-hidden="true"><span>Artist</span><span>Next concert</span><span>Volume</span></div>
 <ul class="bands removable">
 ${rows.join('\n')}
