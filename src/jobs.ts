@@ -2,12 +2,15 @@
 // and when the Claude task is started. A job is added by inserting a row; the next minute's run sees it.
 
 import * as z from 'zod';
+import * as research from './research';
 
 /** Once, and at most two retries. */
 const MAX_ATTEMPTS = 3;
 export const JOB_MS = 15 * 60 * 1000;
 /** A start that nothing followed is sent again after this long. */
 const START_AGAIN_MS = 24 * 60 * 60 * 1000;
+/** This long after the last job was taken or finished, with none held, a run has ended. */
+const RUN_ENDED_MS = 2 * 60 * 1000;
 
 // ?1 is the time now.
 const WAITING = `finished_at IS NULL AND attempts < ${MAX_ATTEMPTS} AND (expires_at IS NULL OR expires_at <= ?1)`;
@@ -27,12 +30,46 @@ function kind<T>(instructions: string, result: z.ZodType<T>, refuse: (input: Inp
 }
 
 const KINDS: Record<string, Kind> = {
+	research: kind(research.INSTRUCTIONS, research.RESULT, research.refuse),
 	test: kind(
 		'This job only checks that jobs get through. Send back the word from the input, unchanged, as "word".',
 		z.strictObject({ word: z.string() }),
 		(input, { word }) => (word === input.word ? null : 'The word is not the one in the input.'),
 	),
 };
+
+/**
+ * Creates the research job of each watched band that has none, loudest first. One statement, so
+ * that a band gets one job however often this runs.
+ */
+export function queueResearch(env: Env): D1PreparedStatement {
+	const spotify = "'https://open.spotify.com/artist/' || spotify_id";
+	return env.DB.prepare(
+		`INSERT INTO jobs (type, input)
+		SELECT 'research', json_object('artist_id', id, 'name', name, 'spotify_id', spotify_id, 'spotify_url', ${spotify},
+			'musicbrainz_lookup', 'https://musicbrainz.org/ws/2/url?inc=artist-rels&fmt=json&resource=' || ${spotify})
+		FROM artists JOIN (SELECT artist_id, max(volume) AS volume FROM watches GROUP BY artist_id) ON artist_id = id
+		WHERE NOT EXISTS (SELECT 1 FROM jobs WHERE type = 'research' AND input ->> 'artist_id' = artists.id)
+		ORDER BY volume DESC, id`,
+	);
+}
+
+/** How far the research of one band has come. `failed` is a job that will not be handed out again. */
+export type Research = research.Researched & { state: 'waiting' | 'done' | 'failed' };
+
+/** Every research job, by the band it is for. */
+export async function researchJobs(env: Env): Promise<Map<number, Research>> {
+	const { results } = await env.DB.prepare(
+		`SELECT input ->> 'artist_id' AS id, input ->> 'name' AS name, result,
+			CASE WHEN finished_at IS NOT NULL THEN 'done'
+				WHEN attempts >= ${MAX_ATTEMPTS} AND expires_at <= ? THEN 'failed'
+				ELSE 'waiting' END AS state
+		FROM jobs WHERE type = 'research' ORDER BY jobs.id`,
+	)
+		.bind(Date.now())
+		.all<{ id: number; name: string; result: string | null; state: Research['state'] }>();
+	return new Map(results.map((row) => [row.id, { ...row, result: row.result && JSON.parse(row.result) }]));
+}
 
 type Row = { id: number; type: string; input: string };
 
@@ -77,15 +114,22 @@ export async function finishJob(env: Env, id: number, result: unknown): Promise<
 
 /**
  * Starts the Claude task when a waiting job has had no start yet: it is new, it timed out since
- * the last one, or that one is a day old. The start carries no job data.
+ * the last one, or that one is a day old. A run takes only so many jobs, so it also starts again
+ * for those left over once a run has ended. A start that nothing followed is not repeated that
+ * way. The start carries no job data.
  */
 export async function startClaude(env: Env): Promise<void> {
 	if (!env.CLAUDE_TASK_URL || !env.CLAUDE_TASK_TOKEN) return;
 	const now = Date.now();
 	// Marked first, so that two runs at once send one start.
 	const { results } = await env.DB.prepare(
-		`UPDATE jobs SET fired_at = ?1, start_status = NULL
-		WHERE ${WAITING} AND (fired_at IS NULL OR fired_at <= taken_at OR fired_at <= ?1 - ${START_AGAIN_MS})
+		`WITH last AS (
+			SELECT max(coalesce(finished_at, taken_at)) AS active,
+				max(finished_at IS NULL AND expires_at > ?1) AS held FROM jobs
+		)
+		UPDATE jobs SET fired_at = ?1, start_status = NULL
+		WHERE ${WAITING} AND (fired_at IS NULL OR fired_at <= taken_at OR fired_at <= ?1 - ${START_AGAIN_MS}
+			OR (SELECT NOT held AND active <= ?1 - ${RUN_ENDED_MS} AND jobs.fired_at <= active FROM last))
 		RETURNING id`,
 	)
 		.bind(now)

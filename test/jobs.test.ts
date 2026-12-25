@@ -255,6 +255,54 @@ describe('starting Claude', () => {
 		expect(console.log).toHaveBeenCalledWith(`Starting Claude failed with status ${status}`);
 	});
 
+	/** Claude takes and finishes this many jobs, as one run does. */
+	async function run(jobs: number) {
+		for (let done = 0; done < jobs; done++) {
+			now += 10_000;
+			const job = await nextJob();
+			await finishJob(job.job_id, { word: job.input.word });
+		}
+	}
+
+	it('starts again soon for the jobs that a run of 20 left over', async () => {
+		for (let job = 0; job < 45; job++) await addJob();
+		await tick();
+		for (const left of [25, 5]) {
+			await run(20);
+			await tick();
+			now += 2 * MINUTE - 1;
+			await tick();
+			expect(fired).toHaveLength(left === 25 ? 1 : 2);
+			now += 1;
+			await tick();
+			await tick();
+			expect(fired).toHaveLength(left === 25 ? 2 : 3);
+		}
+	}, 60_000);
+
+	it('does not start again while a job is being worked on', async () => {
+		await addJob();
+		await addJob();
+		await tick();
+		now += 1000;
+		await nextJob();
+		now += 10 * MINUTE;
+		await tick();
+		expect(fired).toHaveLength(1);
+	});
+
+	it('does not start over and over when a new start takes nothing', async () => {
+		await addJob();
+		await addJob();
+		await tick();
+		await run(1);
+		for (let minute = 0; minute < 30; minute++) {
+			now += MINUTE;
+			await tick();
+		}
+		expect(fired).toHaveLength(2);
+	});
+
 	it('leaves the jobs alone while the task is not set up', async () => {
 		const id = await addJob();
 		await app.scheduled({} as ScheduledController, { ...env, CLAUDE_TASK_URL: '' });
