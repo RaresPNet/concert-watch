@@ -159,6 +159,12 @@ list.addEventListener('change', (event) => {
 	send('/concerts/bands/volume', { id: row.dataset.id, volume: event.target.value }, () => 'Saved the volume of ' + name + '.');
 });
 list.addEventListener('click', (event) => {
+	if (event.target.matches('.open')) {
+		const open = event.target.getAttribute('aria-expanded') !== 'true';
+		event.target.setAttribute('aria-expanded', open);
+		document.getElementById(event.target.getAttribute('aria-controls')).hidden = !open;
+		return;
+	}
 	if (!event.target.matches('.remove')) return;
 	const row = event.target.closest('.row');
 	const name = row.querySelector('.name').textContent;

@@ -2,7 +2,9 @@
 
 import { suggestions, watched, type Band, type Suggestion } from './bands';
 import { importOf, type Import } from './import';
+import { researchJobs, type Research } from './jobs';
 import { header, page, progressText, shell } from './page';
+import { doubts } from './research';
 import { BANDS_SCRIPT, CHOOSE_SCRIPT, PROGRESS_SCRIPT, VOLUME_SCRIPT } from './scripts';
 import { checkedText } from './volume';
 
@@ -102,17 +104,89 @@ ${volumeScript()}
 	);
 }
 
-function bandRow({ id, name, volume }: Band): string {
+/** A link out of the app. Only an http or https address becomes one, whatever was stored. */
+function link(url: string, text: string): string {
+	const parsed = URL.canParse(url) ? new URL(url) : null;
+	if (parsed?.protocol !== 'https:' && parsed?.protocol !== 'http:') return escape(text);
+	return `<a href="${escape(parsed.href)}" target="_blank" rel="noopener noreferrer">${escape(text)} ↗</a>`;
+}
+
+const host = (url: string) => new URL(url).hostname;
+
+const PAGE_KINDS = {
+	official_site: 'Official site',
+	tour_page: 'Tour page',
+	tickets: 'Tickets',
+	promoter_or_venue: 'Promoter or venue',
+	other: 'Other page',
+};
+
+/** How far the research of a band has come, in a few words and in the panel that its row opens. */
+function review(band: Band, research: Research | undefined, others: Research[]): { status: string; detail: string } {
+	const spotify = band.spotify_id
+		? `<p>${link(`https://open.spotify.com/artist/${encodeURIComponent(band.spotify_id)}`, 'The artist on Spotify')}</p>\n`
+		: '';
+	const needsALook = (text: string) => ({ status: 'Needs a look', detail: `<div>\n${spotify}<p>${text}</p>\n</div>` });
+	if (research?.state === 'failed') return needsALook('The research did not finish.');
+	const result = research?.result;
+	if (!result) {
+		return {
+			status: 'Researching',
+			detail: `<div>\n${spotify}<p>Claude is looking for the sources. Reload this page in a few minutes.</p>\n</div>`,
+		};
+	}
+	if (result.outcome !== 'found') {
+		const what = result.outcome === 'nothing_found' ? 'No sources were found.' : 'The research could not be completed.';
+		return needsALook(`${what}</p>\n<p class="muted">${escape(result.note)}`);
+	}
+
+	const reasons = doubts(band, result, others);
+	const status = reasons.length ? 'Needs a look' : 'Looks right';
+	const why = reasons.length ? `<ul class="doubts">${reasons.map((reason) => `<li>${escape(reason)}</li>`).join('')}</ul>\n` : '';
+	const musicbrainz = result.mbid
+		? `<p>${link(`https://musicbrainz.org/artist/${encodeURIComponent(result.mbid)}`, 'The artist on MusicBrainz')}</p>\n`
+		: '';
+	const ticketmaster = result.ticketmaster_id ? `<p>Ticketmaster ID ${escape(result.ticketmaster_id)}</p>\n` : '';
+	const pages = result.pages
+		.map(
+			({ kind, url, reason }) =>
+				`<li>${link(url, PAGE_KINDS[kind])} <span class="muted">${escape(host(url))}. ${escape(reason)}</span></li>`,
+		)
+		.join('\n');
+	const witnesses = result.identity_sources.map(({ url }) => link(url, host(url))).join(', ');
+	return {
+		status,
+		detail: `<div>
+<p>${escape(result.summary)}</p>
+${why}${spotify}${musicbrainz}${ticketmaster}</div>
+<div>
+<h2>Suggested sources</h2>
+<ul class="sources">
+${pages}
+</ul>
+${witnesses ? `<p class="muted">Identity checked against ${witnesses}</p>\n` : ''}<p class="muted">Suggestions only: none of them is watched yet.</p>
+</div>`,
+	};
+}
+
+function bandRow(band: Band, research: Research | undefined, others: Research[]): string {
+	const { id, name, volume } = band;
+	const { status, detail } = review(band, research, others);
 	return `<li class="row" data-id="${id}">
-<span class="name">${escape(name)}</span>
-<span class="why">No dates yet</span>
+<span class="who"><button type="button" class="open" aria-expanded="false" aria-controls="detail-${id}" aria-label="Sources of ${escape(name)}">›</button><span class="name">${escape(name)}</span></span>
+<span class="why">${status}</span>
 ${slider('', name, volume)}
 <button type="button" class="link remove" aria-label="Remove ${escape(name)}">Remove</button>
+<div class="detail" id="detail-${id}" hidden>
+${detail}
+</div>
 </li>`;
 }
 
 export async function bandsPage(env: Env, userId: string): Promise<string> {
 	const bands = await watched(env, userId);
+	const research = await researchJobs(env);
+	const others = [...research.values()];
 	const list = bands.length
 		? `<div class="tools">
 <span>All <span id="total">${bands.length}</span></span>
@@ -122,7 +196,7 @@ export async function bandsPage(env: Env, userId: string): Promise<string> {
 <p id="saved" role="status"></p>
 <div class="columns removable" aria-hidden="true"><span>Artist</span><span>Next concert</span><span>Volume</span></div>
 <ul class="bands removable">
-${bands.map(bandRow).join('\n')}
+${bands.map((band) => bandRow(band, research.get(band.id), others)).join('\n')}
 </ul>
 ${volumeScript()}
 <script>${BANDS_SCRIPT}</script>

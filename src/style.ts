@@ -101,10 +101,10 @@ input[type=search], #add input {
 	/* Keeps a row that is scrolled to clear of the bottom bar. */
 	scroll-margin-block: 100px;
 }
-.row[hidden], button[hidden] {
+.row[hidden], .detail[hidden], button[hidden] {
 	display: none;
 }
-.row:has(:checked) {
+.row:has(:checked), .row:has([aria-expanded=true]) {
 	background: var(--selected);
 }
 .pick {
@@ -137,6 +137,53 @@ input[type=search], #add input {
 }
 .why {
 	font: 13px var(--mono);
+}
+.who {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+}
+.open {
+	flex: none;
+	width: 32px;
+	height: 32px;
+	padding: 0;
+	border: 0;
+	background: none;
+	font-size: 26px;
+	line-height: 1;
+}
+.open[aria-expanded=true] {
+	transform: rotate(90deg);
+}
+.detail {
+	grid-column: 1 / -1;
+	display: grid;
+	grid-template-columns: minmax(0, 4fr) minmax(0, 7fr);
+	align-content: start;
+	gap: 0 32px;
+	margin: 0 -12px;
+	padding: 4px 24px 8px;
+	border-left: 4px solid var(--accent);
+	background: var(--raised);
+	overflow-wrap: anywhere;
+}
+.detail h2 {
+	margin: 12px 0 0;
+	font-size: 16px;
+}
+.detail p {
+	margin: 8px 0;
+}
+.sources, .doubts {
+	margin: 8px 0;
+	padding: 0;
+	list-style: none;
+}
+.sources li {
+	padding: 6px 0;
+	border-bottom: 1px solid var(--divider);
 }
 .remove {
 	justify-self: end;
@@ -225,6 +272,12 @@ input[type=search], #add input {
 	}
 	.why {
 		grid-column: 1;
+	}
+	.detail {
+		grid-template-columns: minmax(0, 1fr);
+		/* Reaches the foot of the row, which has padding of its own on a narrow screen. */
+		margin-bottom: -8px;
+		padding-inline: 12px;
 	}
 	.volume {
 		grid-column: 1 / -1;

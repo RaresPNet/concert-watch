@@ -1,6 +1,7 @@
 // The bands people watch, and the artists they can choose from.
 
 import { accessToken } from './import';
+import { queueResearch } from './jobs';
 import { read } from './spotify';
 import { ADDED_VOLUME, startingVolume } from './volume';
 
@@ -52,7 +53,8 @@ export function volumeOf(value: unknown): number | null {
 
 /**
  * Starts watching the ticked bands. Each comes with the volume it was offered at (`was`), so that a
- * moved slider is known. A band that is already watched stays as it is.
+ * moved slider is known. A band that is already watched stays as it is. Each new band gets a
+ * research job.
  */
 export async function watch(env: Env, userId: string, form: FormData): Promise<void> {
 	const picked = form.getAll('pick').flatMap((id) => {
@@ -73,6 +75,7 @@ export async function watch(env: Env, userId: string, form: FormData): Promise<v
 			FROM json_each(?2) JOIN artists ON artists.spotify_id = value ->> 'id'
 			WHERE true ON CONFLICT DO NOTHING`,
 		).bind(userId, json),
+		queueResearch(env),
 	]);
 }
 

@@ -1,5 +1,5 @@
 import { findArtist, setVolume, unwatch, volumeOf, watch, watched } from './bands';
-import { startClaude } from './jobs';
+import { queueResearch, startClaude } from './jobs';
 import { connector } from './mcp';
 import { importStep, restartImport, type Import } from './import';
 import { connectPage, page, progressText } from './page';
@@ -100,6 +100,8 @@ export default {
 
 	// Every minute: see `crons` in wrangler.jsonc.
 	async scheduled(_controller: ScheduledController, env: Env): Promise<void> {
+		// Bands can be watched without a job: those chosen before research existed.
+		await queueResearch(env).run();
 		await startClaude(env);
 	},
 } satisfies ExportedHandler<Env>;
