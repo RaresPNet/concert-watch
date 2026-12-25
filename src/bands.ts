@@ -1,0 +1,112 @@
+// The bands people watch, and the artists they can choose from.
+
+import { accessToken } from './import';
+import { read } from './spotify';
+import { ADDED_VOLUME, startingVolume } from './volume';
+
+export type Suggestion = {
+	spotify_id: string;
+	name: string;
+	followed: number;
+	year_rank: number | null;
+	half_rank: number | null;
+	saved_songs: number;
+	volume: number;
+};
+export type Band = { id: number; name: string; volume: number };
+export type Candidate = { id: string; name: string; volume: number };
+
+const byLoudness = (a: { volume: number; name: string }, b: { volume: number; name: string }) =>
+	b.volume - a.volume || a.name.localeCompare(b.name);
+
+/** Followed and most played artists that are not watched yet, loudest first. */
+export async function suggestions(env: Env, userId: string): Promise<Suggestion[]> {
+	const { results } = await env.DB.prepare(
+		`SELECT artist_id AS spotify_id, name, followed, year_rank, half_rank, saved_songs FROM spotify_artists
+		WHERE user_id = ?1 AND (followed = 1 OR year_rank IS NOT NULL OR half_rank IS NOT NULL)
+			AND artist_id NOT IN (
+				SELECT spotify_id FROM artists JOIN watches ON watches.artist_id = artists.id
+				WHERE watches.user_id = ?1 AND spotify_id IS NOT NULL
+			)`,
+	)
+		.bind(userId)
+		.all<Omit<Suggestion, 'volume'>>();
+	return results
+		.map((row) => ({ ...row, volume: startingVolume(row.saved_songs, row.year_rank, row.half_rank) }))
+		.sort(byLoudness);
+}
+
+export async function watched(env: Env, userId: string): Promise<Band[]> {
+	const { results } = await env.DB.prepare(
+		'SELECT id, name, volume FROM watches JOIN artists ON id = artist_id WHERE user_id = ?',
+	)
+		.bind(userId)
+		.all<Band>();
+	return results.sort(byLoudness);
+}
+
+/** A volume from a form, or null when it is not a whole number from 0 to 100. */
+export function volumeOf(value: unknown): number | null {
+	return typeof value === 'string' && /^\d{1,3}$/.test(value) && Number(value) <= 100 ? Number(value) : null;
+}
+
+/**
+ * Starts watching the ticked bands. Each comes with the volume it was offered at (`was`), so that a
+ * moved slider is known. A band that is already watched stays as it is.
+ */
+export async function watch(env: Env, userId: string, form: FormData): Promise<void> {
+	const picked = form.getAll('pick').flatMap((id) => {
+		const name = String(form.get(`name:${id}`) ?? '').trim().slice(0, 200);
+		const volume = volumeOf(form.get(`volume:${id}`));
+		if (!name || volume === null) return [];
+		return [{ id: String(id), name, volume, hand: Number(volume !== volumeOf(form.get(`was:${id}`))) }];
+	});
+	const json = JSON.stringify(picked);
+	await env.DB.batch([
+		env.DB.prepare(
+			`INSERT INTO artists (spotify_id, name) SELECT value ->> 'id', value ->> 'name' FROM json_each(?)
+			WHERE true ON CONFLICT (spotify_id) DO NOTHING`,
+		).bind(json),
+		env.DB.prepare(
+			`INSERT INTO watches (user_id, artist_id, volume, set_by_hand)
+			SELECT ?1, artists.id, value ->> 'volume', value ->> 'hand'
+			FROM json_each(?2) JOIN artists ON artists.spotify_id = value ->> 'id'
+			WHERE true ON CONFLICT DO NOTHING`,
+		).bind(userId, json),
+	]);
+}
+
+export async function setVolume(env: Env, userId: string, id: string, volume: number): Promise<void> {
+	await env.DB.prepare('UPDATE watches SET volume = ?, set_by_hand = 1 WHERE user_id = ? AND artist_id = ?')
+		.bind(volume, userId, id)
+		.run();
+}
+
+export async function unwatch(env: Env, userId: string, id: string): Promise<void> {
+	await env.DB.prepare('DELETE FROM watches WHERE user_id = ? AND artist_id = ?').bind(userId, id).run();
+}
+
+const same = (a: string, b: string) => a.localeCompare(b, undefined, { sensitivity: 'accent' }) === 0;
+
+/** What to do about a typed name: add one artist, choose among several, or say why not. */
+export async function findArtist(
+	env: Env,
+	userId: string,
+	typed: string,
+): Promise<{ add: Candidate } | { choices: Candidate[] } | { message: string }> {
+	const name = typed.trim().slice(0, 100);
+	if (!name) return { message: 'Type the name of a band.' };
+	const bands = await watched(env, userId);
+	const known = bands.find((band) => same(band.name, name));
+	if (known) return { message: `You already watch ${known.name}.` };
+
+	const token = await accessToken(env, userId);
+	// Spotify gives at most 10 results for a search.
+	const query = new URLSearchParams({ q: name, type: 'artist', limit: '10' });
+	const { artists } = await read<{ artists: { items: { id: string; name: string }[] } }>(token, `/search?${query}`);
+	const candidates = artists.items.map((artist) => ({ id: artist.id, name: artist.name, volume: ADDED_VOLUME }));
+	const exact = candidates.find((candidate) => same(candidate.name, name));
+	if (exact) return { add: exact };
+	if (candidates.length) return { choices: candidates.slice(0, 5) };
+	return { message: 'Spotify knows no artist by that name.' };
+}

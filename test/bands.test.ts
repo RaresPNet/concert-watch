@@ -1,0 +1,219 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import app from '../src/index';
+import { testDatabase } from './database';
+
+const SITE = 'https://raresp.net/concerts';
+let env: Env;
+let dispose: () => Promise<void>;
+
+beforeAll(async () => {
+	const database = await testDatabase();
+	env = { DB: database.DB, SPOTIFY_CLIENT_ID: 'test-client', SPOTIFY_CLIENT_SECRET: 'test-secret' } as Env;
+	dispose = database.dispose;
+}, 60_000);
+
+afterAll(() => dispose());
+
+// Invented artists behind a faked Spotify: one followed, one in each top list, one only saved.
+const followed = { id: 'follow1', name: 'Quiet Circuit' };
+const year = { id: 'year1', name: 'Soft Relay' };
+const half = { id: 'half1', name: 'Glass <Choir>' };
+const saved = { id: 'saved1', name: 'Night Atlas' };
+let searches: URL[];
+let searchAnswer: () => Response;
+const found = (...items: { id: string; name: string }[]) => () => Response.json({ artists: { items } });
+
+beforeEach(async () => {
+	searches = [];
+	searchAnswer = found();
+	for (const table of ['users', 'sessions', 'imports', 'spotify_artists', 'artists', 'watches']) {
+		await env.DB.prepare(`DELETE FROM ${table}`).run();
+	}
+	vi.stubGlobal('fetch', async (input: string) => {
+		const url = new URL(input);
+		if (url.hostname === 'accounts.spotify.com') return Response.json({ access_token: 'a', refresh_token: 'r', expires_in: 3600 });
+		if (url.pathname === '/v1/me') return Response.json({ id: 'listener' });
+		if (url.pathname === '/v1/me/following') return Response.json({ artists: { items: [followed], cursors: { after: null } } });
+		if (url.pathname === '/v1/me/top/artists') {
+			const items = url.searchParams.get('offset') === '0' ? [url.searchParams.get('time_range') === 'long_term' ? year : half] : [];
+			return Response.json({ items, total: 1 });
+		}
+		if (url.pathname === '/v1/search') {
+			searches.push(url);
+			return searchAnswer();
+		}
+		return Response.json({ items: [{ track: { artists: [saved, followed] } }], total: 1, next: null });
+	});
+});
+
+const send = (address: string, init?: RequestInit) => app.fetch(new Request(address, init), env);
+
+/** Connects a new browser and returns what it sends along. */
+async function connect() {
+	const login = await send(`${SITE}/spotify/login`);
+	const state = new URL(login.headers.get('location')!).searchParams.get('state');
+	const back = await send(`${SITE}/spotify/callback?code=c&state=${state}`, {
+		headers: { cookie: login.headers.get('set-cookie')!.split(';')[0] },
+	});
+	const session = back.headers.getSetCookie().find((value) => value.startsWith('session='))!;
+	return { cookie: session.split(';')[0], origin: 'https://raresp.net' };
+}
+
+type Browser = Awaited<ReturnType<typeof connect>>;
+
+async function read(headers: Browser) {
+	let goto: string | undefined;
+	while (!goto) ({ goto } = await (await send(`${SITE}/spotify/import`, { method: 'POST', headers })).json<{ goto?: string }>());
+	return goto;
+}
+
+async function connected() {
+	const headers = await connect();
+	await read(headers);
+	return headers;
+}
+
+const show = async (path: string, headers: Browser) => (await send(SITE + path, { headers })).text();
+
+const post = (path: string, headers: Record<string, string>, fields: [string, string | number][]) =>
+	send(SITE + path, { method: 'POST', headers, body: new URLSearchParams(fields.map(([k, v]) => [k, String(v)])) });
+
+/** What the choose screen sends for one ticked band. */
+const pick = (artist: { id: string; name: string }, volume: number, was = volume): [string, string | number][] => [
+	['pick', artist.id],
+	[`name:${artist.id}`, artist.name],
+	[`volume:${artist.id}`, volume],
+	[`was:${artist.id}`, was],
+];
+
+const watches = async () =>
+	(
+		await env.DB.prepare(
+			'SELECT spotify_id, name, volume, set_by_hand FROM watches JOIN artists ON id = artist_id ORDER BY volume DESC',
+		).all()
+	).results;
+
+const rows = (html: string) => [...html.matchAll(/<li class="row" data-id="(\w+)"[\s\S]*?<\/li>/g)];
+
+describe('choosing bands', () => {
+	it('comes right after the first reading', async () => {
+		expect(await read(await connect())).toBe('/concerts/choose');
+	});
+
+	it('lists followed and most played artists once each, loudest first, nothing ticked', async () => {
+		const html = await show('/choose', await connected());
+		// follow1: 1 saved song. year1: rank 1 for the year. half1: rank 1 for six months.
+		expect(rows(html).map((row) => row[1])).toEqual(['year1', 'half1', 'follow1']);
+		expect(html).not.toContain('Night Atlas');
+		expect(html).not.toMatch(/type="checkbox"[^>]* checked/);
+		expect(html).toContain('Glass &lt;Choir&gt;');
+		expect(html).not.toContain('<Choir>');
+		expect(html).toContain('#1 this year');
+		expect(html).toContain('#1 in six months');
+		expect(html).toContain('1 saved song<');
+	});
+
+	it('tags only the followed artists', async () => {
+		const html = await show('/choose', await connected());
+		expect(rows(html).map((row) => [row[1], row[0].includes('>Followed</span>')])).toEqual([
+			['year1', false],
+			['half1', false],
+			['follow1', true],
+		]);
+	});
+
+	it('saves the ticked bands, and says which volumes the person set', async () => {
+		const headers = await connected();
+		const response = await post('/choose', headers, [...pick(year, 68), ...pick(followed, 80, 38), ['volume:half1', 59]]);
+		expect(response.headers.get('location')).toBe('/concerts/bands');
+		expect(await watches()).toEqual([
+			{ spotify_id: 'follow1', name: 'Quiet Circuit', volume: 80, set_by_hand: 1 },
+			{ spotify_id: 'year1', name: 'Soft Relay', volume: 68, set_by_hand: 0 },
+		]);
+		expect(rows(await show('/choose', headers)).map((row) => row[1])).toEqual(['half1']);
+	});
+
+	it('never changes the volume of a band that is already watched', async () => {
+		const headers = await connected();
+		await post('/choose', headers, pick(year, 90, 68));
+		await post('/choose', headers, pick(year, 10, 68));
+		expect(await watches()).toMatchObject([{ volume: 90 }]);
+	});
+
+	it('leaves out a volume that is not from 0 to 100', async () => {
+		const headers = await connected();
+		await post('/choose', headers, [...pick(year, 101), ...pick(half, -1), ['pick', 'follow1']]);
+		expect(await watches()).toEqual([]);
+	});
+
+	it('takes no change from another site or without a connection', async () => {
+		const headers = await connected();
+		expect((await post('/choose', { ...headers, origin: 'https://other.example.com' }, pick(year, 68))).status).toBe(404);
+		expect((await post('/choose', { origin: headers.origin }, pick(year, 68))).status).toBe(401);
+		expect(await watches()).toEqual([]);
+	});
+});
+
+describe('the Bands page', () => {
+	it('keeps the bands for another browser, also while the library is read again', async () => {
+		const first = await connected();
+		await post('/choose', first, [...pick(year, 68), ...pick(followed, 80, 38)]);
+		const second = await connect();
+		const during = await show('/bands', second);
+		expect(rows(during).map((row) => row[0].match(/value="(\d+)"/)![1])).toEqual(['80', '68']);
+		expect(during).toContain('Checked every 2 days');
+		expect(await read(second)).toBe('/concerts');
+		expect(await show('/bands', second)).toContain('Soft Relay');
+	});
+
+	it('changes a volume and removes a band', async () => {
+		const headers = await connected();
+		await post('/choose', headers, [...pick(year, 68), ...pick(followed, 38)]);
+		const { id } = (await env.DB.prepare("SELECT id FROM artists WHERE spotify_id = 'year1'").first<{ id: number }>())!;
+		expect((await post('/bands/volume', headers, [['id', id], ['volume', 5]])).status).toBe(204);
+		expect(await watches()).toMatchObject([{ volume: 38 }, { spotify_id: 'year1', volume: 5, set_by_hand: 1 }]);
+		expect((await post('/bands/volume', headers, [['id', id], ['volume', 'loud']])).status).toBe(400);
+		expect((await post('/bands/remove', headers, [['id', id]])).status).toBe(204);
+		expect(await watches()).toMatchObject([{ spotify_id: 'follow1' }]);
+	});
+});
+
+describe('adding a band by name', () => {
+	const add = async (headers: Browser, name: string) => (await post('/choose/add', headers, [['name', name]])).json();
+
+	it('takes the artist Spotify knows by exactly that name, to start at 50', async () => {
+		const headers = await connected();
+		searchAnswer = found({ id: 'other', name: 'Paper Satellites Tribute' }, { id: 'paper', name: 'Paper Satellites' });
+		expect(await add(headers, '  paper satellites ')).toEqual({ add: { id: 'paper', name: 'Paper Satellites', volume: 50 } });
+		expect(Object.fromEntries(searches[0].searchParams)).toEqual({ q: 'paper satellites', type: 'artist', limit: '10' });
+		// Nothing is watched before "Start watching".
+		expect(await watches()).toEqual([]);
+	});
+
+	it('offers what Spotify found when no name is the same', async () => {
+		const headers = await connected();
+		searchAnswer = found({ id: 'a', name: 'Low Lanterns' }, { id: 'b', name: 'Lower Lantern' });
+		expect(await add(headers, 'lanterns')).toEqual({
+			choices: [
+				{ id: 'a', name: 'Low Lanterns', volume: 50 },
+				{ id: 'b', name: 'Lower Lantern', volume: 50 },
+			],
+		});
+	});
+
+	it('says when there is nothing to add', async () => {
+		const headers = await connected();
+		expect(await add(headers, 'Nobody At All')).toEqual({ message: 'Spotify knows no artist by that name.' });
+		await post('/choose', headers, pick(year, 68));
+		expect(await add(headers, 'soft relay')).toEqual({ message: 'You already watch Soft Relay.' });
+	});
+
+	it('says when Spotify cannot be asked, and ends a refused connection', async () => {
+		const headers = await connected();
+		searchAnswer = () => new Response('', { status: 429, headers: { 'retry-after': '7' } });
+		expect(await add(headers, 'Anything')).toEqual({ message: 'Spotify is busy. Try again in a moment.' });
+		searchAnswer = () => new Response('', { status: 401 });
+		expect(await add(headers, 'Anything')).toEqual({ goto: '/concerts?problem=expired' });
+		expect((await post('/choose/add', headers, [['name', 'Anything']])).status).toBe(401);
+	});
+});
