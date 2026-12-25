@@ -49,7 +49,7 @@ export const RESULT = z.discriminatedUnion('outcome', [
 					url: address,
 					reason: short,
 					could_not_open: z
-						.strictObject({ found_on: short.describe('Where you saw this address.') })
+						.strictObject({ found_on: short.trim().min(1).describe('Where you saw this address.') })
 						.optional()
 						.describe('Only for an official site or a tour page that you could not open.'),
 				}),

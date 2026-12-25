@@ -500,7 +500,7 @@ describe('a public web address', () => {
 describe('a page that Claude could not open', () => {
 	// Its Spotify ID, unlike those of `pick`, can stand in an address.
 	const artist = 'InventedArtist0000001';
-	const newSite = 'https://quietcircuit.example.net/';
+	const newSite = 'https://quietcircuit-new.example.com/';
 	const foundOn = 'https://encyclopedia.example.net/wiki/1';
 	const unopened = { kind: 'official_site', url: newSite, reason: 'The newer site.', could_not_open: { found_on: foundOn } };
 	const withUnopened = () => ({ ...found(), pages: [found().pages[1], unopened] });
@@ -508,6 +508,9 @@ describe('a page that Claude could not open', () => {
 	const link = (address: string) => html(`<footer><a class="icon" href="${address}">Listen</a></footer>`);
 	const MARK = 'Claude could not open this page';
 	const MATCH = 'It links to this band on Spotify';
+	/** Why the row says that the band needs a look. */
+	const reasons = async () => [...(await row('Quiet Circuit')).matchAll(/<li>([^<]*)<\/li>/g)].map((item) => item[1]);
+	const ONLY_UNOPENED = ['Claude could not open a suggested page.'];
 
 	beforeEach(async () => {
 		const form = new FormData();
@@ -528,6 +531,7 @@ describe('a page that Claude could not open', () => {
 	it('never makes a band look right, so "Approve all" leaves the band out', async () => {
 		await answer(withUnopened());
 		expect(await row('Quiet Circuit')).toContain('Needs a look');
+		expect(await reasons()).toEqual(ONLY_UNOPENED);
 		expect(await show('?show=review')).not.toContain('action="/concerts/bands/approve-all"');
 		const { id, job } = (await env.DB.prepare("SELECT input ->> 'artist_id' AS id, id AS job FROM jobs").first())!;
 		await post('approve-all', [['seen', `${id}:${job}`]]);
@@ -566,7 +570,7 @@ describe('a page that Claude could not open', () => {
 		await answer(withUnopened());
 		expect(await row('Quiet Circuit')).toContain(MATCH);
 		expect(await row('Quiet Circuit')).toContain(MARK);
-		expect(await row('Quiet Circuit')).toContain('Needs a look');
+		expect(await reasons()).toEqual(ONLY_UNOPENED);
 		// Only the page that Claude could not open, and only when the result arrives.
 		expect(fetched).toEqual([newSite]);
 	});
@@ -591,16 +595,16 @@ describe('a page that Claude could not open', () => {
 	it('is followed through a redirect to another public page', async () => {
 		web = (url) =>
 			url === newSite
-				? new Response(null, { status: 301, headers: { location: 'https://www.quietcircuit.example.net/' } })
+				? new Response(null, { status: 301, headers: { location: 'https://www.quietcircuit-new.example.com/' } })
 				: link(`https://open.spotify.com/artist/${artist}`)();
 		await answer(withUnopened());
 		expect(await row('Quiet Circuit')).toContain(MATCH);
 	});
 
 	it('is not fetched when its address is not public', async () => {
-		await answer({ ...found(), pages: [{ ...unopened, url: 'https://quietcircuit.example.net:8443/' }] });
+		await answer({ ...found(), pages: [{ ...unopened, url: 'https://quietcircuit-new.example.com:8443/' }] });
 		expect(fetched).toEqual([]);
-		expect(await row('Quiet Circuit')).toContain('Needs a look');
+		expect(await reasons()).toEqual(ONLY_UNOPENED);
 	});
 
 	it.each([
@@ -608,9 +612,44 @@ describe('a page that Claude could not open', () => {
 		['is one of three', [1, 2, 3].map((n) => ({ ...unopened, url: `${newSite}${n}` }))],
 		['says for itself that it links to the band', [{ ...unopened, could_not_open: { found_on: foundOn, links_to_artist: true } }]],
 		['does not say where the address was found', [{ ...unopened, could_not_open: {} }]],
+		['gives an empty place where it was found', [{ ...unopened, could_not_open: { found_on: '' } }]],
+		['gives only spaces as the place', [{ ...unopened, could_not_open: { found_on: '  \n ' } }]],
 	])('is refused when it %s', async (_what, pages) => {
 		const job = (await nextJob(env))!;
 		expect(await finishJob(env, job.job_id, { ...found(), pages })).toEqual(expect.any(String));
+	});
+
+	it.each([
+		[
+			'the look at the page',
+			() => {
+				const spy = vi.spyOn(AbortSignal, 'timeout').mockImplementation(() => {
+					throw new Error('invented');
+				});
+				return { used: env, restore: () => spy.mockRestore() };
+			},
+		],
+		[
+			'saving what was seen',
+			() => {
+				const prepare = (sql: string) => {
+					if (sql.startsWith('UPDATE jobs SET result')) throw new Error('invented');
+					return env.DB.prepare(sql);
+				};
+				return { used: { DB: { prepare } } as unknown as Env, restore: () => {} };
+			},
+		],
+	])('is saved, and Claude is told so, when %s fails', async (_what, broken) => {
+		web = link(`https://open.spotify.com/artist/${artist}`);
+		const job = (await nextJob(env))!;
+		const { used, restore } = broken();
+		try {
+			expect(await finishJob(used, job.job_id, withUnopened())).toBeNull();
+		} finally {
+			restore();
+		}
+		expect(await row('Quiet Circuit')).toContain(MARK);
+		expect(await row('Quiet Circuit')).not.toContain(MATCH);
 	});
 
 	it('is asked for, and Claude is told to look for a newer official site', async () => {

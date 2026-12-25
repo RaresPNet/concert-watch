@@ -120,8 +120,12 @@ export async function finishJob(env: Env, id: number, result: unknown): Promise<
 	if (!saved.meta.changes) return gone;
 
 	// After saving, so that a slow page cannot lose the result.
-	const checked = await check?.(input, parsed.data);
-	if (checked) await env.DB.prepare('UPDATE jobs SET result = ? WHERE id = ?').bind(JSON.stringify(checked), id).run();
+	try {
+		const checked = await check?.(input, parsed.data);
+		if (checked) await env.DB.prepare('UPDATE jobs SET result = ? WHERE id = ?').bind(JSON.stringify(checked), id).run();
+	} catch {
+		// The result is saved, so Claude is told so. Only what the check would have added is lost.
+	}
 	return null;
 }
 
