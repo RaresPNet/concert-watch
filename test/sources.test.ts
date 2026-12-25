@@ -3,7 +3,7 @@ import { watch } from '../src/bands';
 import app from '../src/index';
 import { finishJob, JOB_MS, nextJob } from '../src/jobs';
 import { hash } from '../src/session';
-import { approvedPages } from '../src/sources';
+import { approveAll, approvedPages } from '../src/sources';
 import { publicUrl } from '../src/web';
 import { testDatabase } from './database';
 
@@ -199,6 +199,27 @@ describe('the review', () => {
 		expect(await approved()).toEqual([site, tour]);
 	});
 
+	it('approves nothing more of a band that was decided while "Approve all" ran', async () => {
+		await pick('Quiet Circuit');
+		await answer();
+		const form = new FormData();
+		for (const [key, value] of await seen()) form.append(key, value);
+		// Another request approves one page between the reading and the writing.
+		const batch = async (statements: D1PreparedStatement[]) => {
+			await press('Quiet Circuit', 'approve-page', tour);
+			return env.DB.batch(statements);
+		};
+		await approveAll({ DB: { prepare: env.DB.prepare.bind(env.DB), batch } } as unknown as Env, 'listener', form);
+		expect(await approved()).toEqual([tour]);
+	});
+
+	it('says in the row when a suggested address cannot be used', async () => {
+		await pick('Quiet Circuit');
+		const url = 'https://quietcircuit.example.com:8443/';
+		await answer({ ...found(), pages: [{ kind: 'official_site', url, reason: 'On another port.' }] });
+		expect(await row('Quiet Circuit')).toContain(`Not a public web page, so it cannot be used: ${url}`);
+	});
+
 	it('keeps what another tab removed', async () => {
 		await pick('Quiet Circuit');
 		await answer();
@@ -280,6 +301,19 @@ describe('"Not this band"', () => {
 		expect(await row('Quiet Circuit')).not.toContain(tour);
 	});
 
+	it.each([
+		['Search again', { outcome: 'nothing_found', note: 'Nothing else.' }],
+		['Not this band', found('other', '33333333-2222-4333-8444-555555555555')],
+	])('keeps a page that was approved again, also through "%s"', async (_button, next) => {
+		await answer();
+		await press('Quiet Circuit', 'search');
+		await press('Quiet Circuit', 'approve-page', tour);
+		await answer(next);
+		await press('Quiet Circuit', 'search');
+		expect(await approved()).toEqual([tour]);
+		expect((await nextJob(env))!.input.rejected).toMatchObject({ pages: expect.not.arrayContaining([tour]) });
+	});
+
 	it.each(['nothing_found', 'could_not_complete'])('can follow %s', async (outcome) => {
 		await answer({ outcome, note: 'Nothing loaded.' });
 		await press('Quiet Circuit', 'search');
@@ -323,6 +357,24 @@ describe('a pasted link', () => {
 		expect(await approved()).toEqual(['https://venue.example.com/list']);
 		expect(fetched.length).toBeLessThanOrEqual(6);
 		expect(await row('Quiet Circuit')).toContain('Could not be opened');
+	});
+
+	it('is not refused for a redirect to a very long public address', async () => {
+		web = (url) =>
+			url.endsWith('/list')
+				? new Response(null, { status: 302, headers: { location: `/consent?return=${'x'.repeat(520)}` } })
+				: new Response('ok', { headers: { 'content-type': 'text/html' } });
+		expect(await add('Quiet Circuit', 'https://venue.example.com/list')).toBe('opened');
+		expect(await approved()).toEqual(['https://venue.example.com/list']);
+	});
+
+	it('has not opened when the page breaks off half way', async () => {
+		let reads = 0;
+		const body = new ReadableStream({
+			pull: (stream) => (reads++ ? stream.error(new Error('lost')) : stream.enqueue(new TextEncoder().encode('<p>'))),
+		});
+		web = () => new Response(body, { headers: { 'content-type': 'text/html' } });
+		expect(await add('Quiet Circuit', 'https://venue.example.com/list')).toBe('unopened');
 	});
 
 	it('follows a redirect to another public page', async () => {

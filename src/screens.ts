@@ -180,6 +180,7 @@ function panel(band: Band, research: Research | undefined, review: ReturnType<ty
 		result &&
 			result.outcome !== 'found' &&
 			`<p>${result.outcome === 'nothing_found' ? 'No sources were found.' : 'The research could not be completed.'}</p>\n<p class="muted">${escape(result.note)}</p>`,
+		...review.unusable.map((url) => `<p>Not a public web page, so it cannot be used: ${escape(url)}</p>`),
 		review.searching && '<p>Claude is looking for the sources. Reload this page in a few minutes.</p>',
 		review.waiting && review.reasons.length &&
 			`<ul class="doubts">${review.reasons.map((reason) => `<li>${escape(reason)}</li>`).join('')}</ul>`,

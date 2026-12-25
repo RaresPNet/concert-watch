@@ -38,9 +38,11 @@ export async function allSources(env: Env): Promise<Map<number, Source[]>> {
 export function reviewOf(band: Band, research: Research | undefined, others: Research[], sources: Source[]) {
 	const result = research?.result?.outcome === 'found' ? research.result : null;
 	const decided = new Set(sources.map((source) => source.url));
+	const unusable: string[] = [];
 	const suggestions = new Map(
 		(result?.pages ?? []).flatMap((page) => {
 			const url = publicUrl(page.url);
+			if (!url) unusable.push(page.url);
 			return url && !decided.has(url) ? [[url, { ...page, url }] as const] : [];
 		}),
 	);
@@ -62,6 +64,7 @@ export function reviewOf(band: Band, research: Research | undefined, others: Res
 		approved,
 		removed: sources.filter((source) => !source.approved),
 		suggestions: [...suggestions.values()],
+		unusable,
 		reasons,
 	};
 }
@@ -130,8 +133,8 @@ export async function changeSources(env: Env, userId: string, form: FormData): P
 }
 
 /**
- * "Not this band": the suggested pages are removed, those the person added stay, and a new research
- * job says what was wrong. All or nothing, and once: after it, the job that was seen is not the latest.
+ * "Not this band": the pages of the latest search are removed, those the person added or approved
+ * again since an earlier search stay, and a new research job says what was wrong. All or nothing, and once: after it, the job that was seen is not the latest.
  */
 async function searchAgain(env: Env, id: number, job: number, research: Research, sources: Source[]): Promise<Said> {
 	const input = JSON.parse(research.input) as { rejected?: { musicbrainz_ids: string[]; pages: string[] } };
@@ -140,19 +143,26 @@ async function searchAgain(env: Env, id: number, job: number, research: Research
 		const url = publicUrl(page.url);
 		return url ? [{ ...page, url }] : [];
 	});
-	const own = new Set(sources.filter((source) => source.added_by && source.approved).map((source) => source.url));
+	const latest = new Set(suggested.map((page) => page.url));
+	// The person's own choice: a pasted link, or a page approved again after an earlier search.
+	const kept = new Set(
+		sources.filter((source) => source.approved && (source.added_by || !latest.has(source.url))).map((source) => source.url),
+	);
 	const pages = [
 		...(input.rejected?.pages ?? []),
-		...suggested.map((page) => page.url),
+		...latest,
 		...sources.filter((source) => !source.approved).map((source) => source.url),
 	];
 	const rejected = {
 		musicbrainz_ids: [...new Set([...(input.rejected?.musicbrainz_ids ?? []), ...(result?.mbid ? [result.mbid] : [])])],
-		pages: [...new Set(pages)].filter((url) => !own.has(url)),
+		pages: [...new Set(pages)].filter((url) => !kept.has(url)),
 	};
 	// The new job comes last: from then on, the condition of these statements is false.
 	const done = await env.DB.batch([
-		env.DB.prepare(`UPDATE sources SET approved = 0 WHERE artist_id = ?1 AND added_by IS NULL AND ${LATEST}`).bind(id, job),
+		env.DB.prepare(
+			`UPDATE sources SET approved = 0
+			WHERE artist_id = ?1 AND added_by IS NULL AND url IN (SELECT value FROM json_each(?3)) AND ${LATEST}`,
+		).bind(id, job, JSON.stringify([...latest])),
 		decide(env, id, job, suggested, 0),
 		env.DB.prepare(`INSERT INTO jobs (type, input) SELECT type, ?3 FROM jobs WHERE id = ?2 AND ${LATEST}`).bind(
 			id,
