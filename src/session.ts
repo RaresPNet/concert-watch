@@ -33,7 +33,7 @@ export async function endSessions(env: Env, userId: string): Promise<void> {
 	await env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(userId).run();
 }
 
-async function hash(token: string): Promise<string> {
+export async function hash(token: string): Promise<string> {
 	const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token));
 	return [...new Uint8Array(bytes)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
 }

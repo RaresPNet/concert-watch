@@ -9,12 +9,17 @@
 	],
 	// Adding a route turns the workers.dev address off unless this is set. The Claude connector needs it.
 	"workers_dev": true,
+	// Invocation logs record each request's address, and the connector's holds its key.
 	"observability": {
 		"enabled": true,
+		"logs": {
+			"enabled": true,
+			"invocation_logs": false,
+		},
 	},
-	// Empty on purpose: v1's schedule is off and v2 has none yet.
+	// Every minute, to start the Claude task when jobs are waiting.
 	"triggers": {
-		"crons": [],
+		"crons": ["* * * * *"],
 	},
 	"upload_source_maps": true,
 	"d1_databases": [

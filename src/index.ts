@@ -1,9 +1,11 @@
+import { startClaude } from './jobs';
+import { connector } from './mcp';
 import { importOf, importStep, restartImport, type Import } from './import';
 import { connectPage, homeContent, page, progressText, type View } from './page';
 import { cookie, endSessions, readCookie, sessionUser, startSession } from './session';
 import { authorizeUrl, read, requestTokens, SpotifyError } from './spotify';
 
-// Every other host, the workers.dev address among them, gets "not found".
+// The app answers here. The workers.dev address answers only the connector, every other host nothing.
 const APP_HOST = 'raresp.net';
 // A developer's computer: `npm run dev` presents requests under this address.
 const LOCAL_HOST = '127.0.0.1';
@@ -16,9 +18,13 @@ const VIEWS = new Map<string, View>([
 export default {
 	async fetch(request: Request, env: Env): Promise<Response> {
 		const url = new URL(request.url);
-		if (url.hostname !== APP_HOST && url.hostname !== LOCAL_HOST) return notFound();
-		// The login and its cookies never travel over plain http on the internet.
+		// The login, its cookies and the connector's key never travel over plain http on the internet.
 		const safe = url.protocol === 'https:' || url.hostname === LOCAL_HOST;
+		const connectorHost = url.hostname.endsWith('.workers.dev') || url.hostname === LOCAL_HOST;
+		if (connectorHost && url.pathname.startsWith('/mcp/')) {
+			return (safe && (await connector(env, request, url.pathname.slice('/mcp/'.length)))) || notFound();
+		}
+		if (url.hostname !== APP_HOST && url.hostname !== LOCAL_HOST) return notFound();
 
 		if (url.pathname === '/concerts/') {
 			url.pathname = '/concerts';
@@ -46,6 +52,11 @@ export default {
 			return html(connectPage(`${origin}/concerts/spotify/login`, url.searchParams.get('problem')));
 		}
 		return html(page(view, view === 'Home' ? await homeContent(env, userId, await importOf(env, userId)) : ''));
+	},
+
+	// Every minute: see `crons` in wrangler.jsonc.
+	async scheduled(_controller: ScheduledController, env: Env): Promise<void> {
+		await startClaude(env);
 	},
 } satisfies ExportedHandler<Env>;
 

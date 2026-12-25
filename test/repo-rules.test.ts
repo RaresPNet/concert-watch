@@ -46,3 +46,13 @@ it('numbers every database migration, each number once', () => {
 	expect(numbers).not.toContain(undefined);
 	expect(new Set(numbers).size).toBe(numbers.length);
 });
+
+it('keeps request addresses, which hold the connector\'s key, out of the stored logs', () => {
+	const config = read('wrangler.jsonc');
+	expect(config).toMatch(/"invocation_logs": false/);
+	expect(config).not.toMatch(/"traces"/);
+});
+
+it('looks for waiting jobs every minute', () => {
+	expect(read('wrangler.jsonc')).toContain('"crons": ["* * * * *"]');
+});
