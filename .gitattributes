@@ -1,0 +1,2 @@
+# Unix line endings everywhere, so that a fresh worktree on Windows matches GitHub.
+* text=auto eol=lf

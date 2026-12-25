@@ -9,11 +9,18 @@ You implement one issue. Your prompt gives the issue number and the branch name.
 
 ## Start
 
-1. `git fetch origin`, then `git switch -c <branch> origin/main`. If the branch already exists on `origin`, continue from it.
+1. `git fetch origin`, then `git switch -c <branch> origin/main`. If the branch already exists, switch to it and continue from it.
 2. `npm ci`.
 3. Read the issue with `node scripts/queue.mjs show <number>`, then the design sections and images it links. Read nothing else until you need it.
 
 Stop and report instead of guessing if the issue contradicts the design, cannot be finished as written, or will clearly pass 500 changed lines. For a large issue, suggest where to split it.
+
+## If the issue is split
+
+Your prompt says so if you build only a part, or if you are the lead.
+
+- **A part:** in step 1, start your part branch from the issue branch instead: `git switch -c <part branch> <issue branch>`. Build only your piece and change only the files you were given. If you need to change another file, stop and report. Commit, run `npm run verify`, and report. Do not push and do not write a PR text.
+- **The lead:** first build only what the parts share, commit, and report. When you get the part branches, `git merge` each into the issue branch. They are in the same local repository, so there is nothing to fetch. Then check the issue as a whole and do everything under "Finish".
 
 ## Work
 

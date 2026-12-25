@@ -25,6 +25,7 @@
 			"Bash(git add *)",
 			"Bash(git commit *)",
 			"Bash(git switch *)",
+			"Bash(git merge issue-*)",
 			"Bash(git pull --ff-only*)",
 			"Bash(git push -u origin issue-*)",
 			"Bash(git push origin issue-*)",
