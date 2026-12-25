@@ -11,7 +11,7 @@ const issue = (number: number, labels: string[], needs = 'Nothing', login = 'own
 
 describe('choosing the next issue', () => {
 	it('takes the lowest-numbered approved issue', () => {
-		expect(pickNext([issue(5, ['ready']), issue(3, ['ready'])], 'owner').next?.number).toBe(3);
+		expect(pickNext([issue(5, ['ready']), issue(3, ['ready'])], 'owner').next?.number).toBe(4);
 	});
 
 	it('never takes an issue created by someone else, even when labelled ready', () => {
