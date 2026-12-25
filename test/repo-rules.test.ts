@@ -31,3 +31,18 @@ it('forbids the loop from merging, force-pushing, pushing to main and skipping h
 		expect(deny).toContain(rule);
 	}
 });
+
+it('serves the app on its route and keeps the workers.dev address on', () => {
+	const config = read('wrangler.jsonc');
+	// Adding a route switches workers.dev off unless this says otherwise.
+	expect(config).toMatch(/"workers_dev": true/);
+	expect(config).toContain('{ "pattern": "raresp.net/concerts*", "zone_name": "raresp.net" }');
+});
+
+it('numbers every database migration, each number once', () => {
+	const numbers = readdirSync('migrations')
+		.filter((file) => file.endsWith('.sql'))
+		.map((file) => file.match(/^(\d{4})_[a-z0-9_]+\.sql$/)?.[1]);
+	expect(numbers).not.toContain(undefined);
+	expect(new Set(numbers).size).toBe(numbers.length);
+});
