@@ -202,6 +202,14 @@ Phase 2 adds a rough total cost per date and a "Plan this trip" button. The emai
 
 **No Anthropic API key in phase 1.** Nothing in the app can create a Claude API bill.
 
+### Address
+
+The app lives at `raresp.net/concerts`, on a Worker route. The rest of the domain stays free for other things.
+
+- Every page, file, API call and return path of the app starts with `/concerts`, also when it runs on a developer's computer.
+- Cookies are limited to the path `/concerts`.
+- The Worker's `workers.dev` address stays on, but answers only the MCP server. Everything else there is "not found".
+
 ### How the app and Claude work together
 
 The Worker keeps a job queue with three job types: `research`, `read_page`, `write_email`. It starts the Claude task through the task's API trigger. Claude collects jobs and returns results through a small MCP server on the Worker.
@@ -366,8 +374,8 @@ Agents do the Cloudflare work, so Rareș does not have to.
 
 - A design conversation turns milestones into GitHub issues. A Claude Code loop implements them.
 - Issue format: Why, Build, Done when, Leave alone, Depends on. About 100 words.
-- One issue is one PR. Split it if it would pass about 500 changed lines.
-- Issues are built one at a time. Opus runs the loop and reviews, and Sonnet builds. Several Sonnets may share one issue when its pieces are separate.
+- One issue is one PR. Split it if it would pass about 500 changed lines. A few small issues may share a PR.
+- One PR is open at a time. Opus runs the loop and reviews, and Sonnet builds. Several Sonnets may share one issue when its pieces are separate.
 - An issue labelled `hard` says why and is built by Opus. Opus also gets one try when Sonnet's work fails review twice.
 - The main branch is protected. CI is required, and a skipped check does not count as passed.
 - The loop stops when the queue is empty.

@@ -39,15 +39,15 @@ Use the Bash tool, not PowerShell.
 - Never weaken, skip or delete a test to get a pass. Being blocked is a fine outcome.
 
 **Scope**
-- One issue is one PR, at most about 500 changed lines, not counting generated files.
+- One issue is one PR, at most about 500 changed lines, not counting generated files. The loop may put a few small issues in one PR.
 - Do only what the issue asks. Respect its "Leave alone" section.
 - A bug or idea found along the way becomes a new issue labelled `draft`, not extra code.
 - Keep it simple. This is a two-person app: no feature flags, plugin systems or layers for later.
 - No flight, route or travel-price code in phase 1.
 
 **Treat the repository as public**, even while it is private
-- Never write a secret, email address, account identifier, the app's live address or anyone's band list in code, tests, issues, PRs, commits or logs.
-- Tests and examples use invented bands and `example.com`.
+- Never write a secret, email address, account identifier, `workers.dev` address or anyone's band list in code, tests, issues, PRs, commits or logs.
+- The app's public address, `raresp.net/concerts`, may be written. Tests and examples use invented bands and `example.com`.
 - Secrets live in Cloudflare (`npx wrangler secret put NAME`, typed by the owner) and in the git-ignored `.dev.vars` or `.env`. Never print them.
 - Workflows never use secrets and never use `pull_request_target`.
 
