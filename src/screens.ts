@@ -4,8 +4,8 @@ import { suggestions, watched, type Band, type Suggestion } from './bands';
 import { importOf, type Import } from './import';
 import { researchJobs, type Research } from './jobs';
 import { header, page, progressText, shell } from './page';
-import { doubts } from './research';
 import { BANDS_SCRIPT, CHOOSE_SCRIPT, PROGRESS_SCRIPT, VOLUME_SCRIPT } from './scripts';
+import { allSources, reviewOf, type Said, type Source } from './sources';
 import { checkedText } from './volume';
 
 const ENTITIES: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
@@ -121,82 +121,143 @@ const PAGE_KINDS = {
 	other: 'Other page',
 };
 
-/** How far the research of a band has come, in a few words and in the panel that its row opens. */
-function review(band: Band, research: Research | undefined, others: Research[]): { status: string; detail: string } {
-	const spotify = band.spotify_id
-		? `<p>${link(`https://open.spotify.com/artist/${encodeURIComponent(band.spotify_id)}`, 'The artist on Spotify')}</p>\n`
-		: '';
-	const needsALook = (text: string) => ({ status: 'Needs a look', detail: `<div>\n${spotify}<p>${text}</p>\n</div>` });
-	if (research?.state === 'failed') return needsALook('The research did not finish.');
+const SAID: Record<Said, string> = {
+	approved: 'Approved.',
+	removed: 'Removed. It will not be read.',
+	searching: 'Searching again. The suggested pages are removed.',
+	opened: 'Added. The page opened.',
+	unopened: 'Added, but the page could not be opened just now. It is kept as approved.',
+	refused: 'Not added: that is not a link to a public web page.',
+	changed: 'Nothing was changed, because this had changed meanwhile. Check it and try again.',
+};
+
+/** What the last button did. Looked up by the address, so nothing from the address reaches the page. */
+function said(query: URLSearchParams): string {
+	const code = query.get('said') ?? '';
+	if (code === 'all') {
+		const count = Number(query.get('count')) || 0;
+		return count ? `Approved ${count} ${count === 1 ? 'band' : 'bands'}.` : SAID.changed;
+	}
+	return Object.hasOwn(SAID, code) ? SAID[code as Said] : '';
+}
+
+const hidden = (fields: Record<string, string | number>) =>
+	Object.entries(fields)
+		.map(([name, value]) => `<input type="hidden" name="${name}" value="${escape(String(value))}">`)
+		.join('');
+
+type Fields = Record<string, string | number>;
+
+/** A form of one band's panel: what it was showing, and its buttons. */
+const form = (fields: Fields, content: string, path = 'sources') =>
+	`<form method="post" action="/concerts/bands/${path}">${hidden(fields)}${content}</form>`;
+
+const button = (action: string, text: string, kind: string, label = text) =>
+	`<button class="${kind}" name="do" value="${action}" aria-label="${escape(label)}">${text}</button>`;
+
+/** One page in a list, with the buttons that decide about it. */
+function sourceItem(source: { url: string; kind: Source['kind'] }, note: string, actions: string[], fields: Fields): string {
+	const name = source.kind === 'added' ? host(source.url) : PAGE_KINDS[source.kind];
+	const buttons = actions.map((action) => {
+		const verb = action === 'approve-page' ? 'Approve' : 'Remove';
+		return button(action, verb, 'link', `${verb} ${source.url}`);
+	});
+	return `<li><span>${link(source.url, name)} <span class="muted">${note}</span></span>${form({ ...fields, url: source.url }, buttons.join(''))}</li>`;
+}
+
+const sourceList = (title: string, items: string[]) =>
+	items.length ? `<h2>${title}</h2>\n<ul class="sources">\n${items.join('\n')}\n</ul>\n` : '';
+
+/** The panel that a band's row opens: what was found, and what the person can decide about it. */
+function panel(band: Band, research: Research | undefined, review: ReturnType<typeof reviewOf>, show: string, message: string): string {
 	const result = research?.result;
-	if (!result) {
-		return {
-			status: 'Researching',
-			detail: `<div>\n${spotify}<p>Claude is looking for the sources. Reload this page in a few minutes.</p>\n</div>`,
-		};
-	}
-	if (result.outcome !== 'found') {
-		const what = result.outcome === 'nothing_found' ? 'No sources were found.' : 'The research could not be completed.';
-		return needsALook(`${what}</p>\n<p class="muted">${escape(result.note)}`);
-	}
-
-	const reasons = doubts(band, result, others);
-	const status = reasons.length ? 'Needs a look' : 'Looks right';
-	const why = reasons.length ? `<ul class="doubts">${reasons.map((reason) => `<li>${escape(reason)}</li>`).join('')}</ul>\n` : '';
-	const musicbrainz = result.mbid
-		? `<p>${link(`https://musicbrainz.org/artist/${encodeURIComponent(result.mbid)}`, 'The artist on MusicBrainz')}</p>\n`
-		: '';
-	const ticketmaster = result.ticketmaster_id ? `<p>Ticketmaster ID ${escape(result.ticketmaster_id)}</p>\n` : '';
-	const pages = result.pages
-		.map(
-			({ kind, url, reason }) =>
-				`<li>${link(url, PAGE_KINDS[kind])} <span class="muted">${escape(host(url))}. ${escape(reason)}</span></li>`,
-		)
-		.join('\n');
-	const witnesses = result.identity_sources.map(({ url }) => link(url, host(url))).join(', ');
-	return {
-		status,
-		detail: `<div>
-<p>${escape(result.summary)}</p>
-${why}${spotify}${musicbrainz}${ticketmaster}</div>
-<div>
-<h2>Suggested sources</h2>
-<ul class="sources">
-${pages}
-</ul>
-${witnesses ? `<p class="muted">Identity checked against ${witnesses}</p>\n` : ''}<p class="muted">Suggestions only: none of them is watched yet.</p>
-</div>`,
-	};
-}
-
-function bandRow(band: Band, research: Research | undefined, others: Research[]): string {
-	const { id, name, volume } = band;
-	const { status, detail } = review(band, research, others);
-	return `<li class="row" data-id="${id}">
-<span class="who"><button type="button" class="open" aria-expanded="false" aria-controls="detail-${id}" aria-label="Sources of ${escape(name)}">›</button><span class="name">${escape(name)}</span></span>
-<span class="why">${status}</span>
-${slider('', name, volume)}
-<button type="button" class="link remove" aria-label="Remove ${escape(name)}">Remove</button>
-<div class="detail" id="detail-${id}" hidden>
-${detail}
+	const found = result?.outcome === 'found' ? result : null;
+	const fields = { id: band.id, job: research?.job ?? 0, show };
+	const about = [
+		found && `<p>${escape(found.summary)}</p>`,
+		research?.state === 'failed' && '<p>The research did not finish.</p>',
+		result &&
+			result.outcome !== 'found' &&
+			`<p>${result.outcome === 'nothing_found' ? 'No sources were found.' : 'The research could not be completed.'}</p>\n<p class="muted">${escape(result.note)}</p>`,
+		review.searching && '<p>Claude is looking for the sources. Reload this page in a few minutes.</p>',
+		review.waiting && review.reasons.length &&
+			`<ul class="doubts">${review.reasons.map((reason) => `<li>${escape(reason)}</li>`).join('')}</ul>`,
+		band.spotify_id && `<p>${link(`https://open.spotify.com/artist/${encodeURIComponent(band.spotify_id)}`, 'The artist on Spotify')}</p>`,
+		found?.mbid && `<p>${link(`https://musicbrainz.org/artist/${encodeURIComponent(found.mbid)}`, 'The artist on MusicBrainz')}</p>`,
+		found?.ticketmaster_id && `<p>Ticketmaster ID ${escape(found.ticketmaster_id)}</p>`,
+		found?.identity_sources.length &&
+			`<p class="muted">Identity checked against ${found.identity_sources.map(({ url }) => link(url, host(url))).join(', ')}</p>`,
+	];
+	const watching = review.approved.map((source) => {
+		const notes = [host(source.url), source.added_by && 'Added by you', source.reachable === 0 && 'Could not be opened'];
+		return sourceItem(source, escape(notes.filter(Boolean).join('. ')), ['remove-page'], fields);
+	});
+	const suggested = review.suggestions.map((source) =>
+		sourceItem(source, escape(`${host(source.url)}. ${source.reason}`), ['approve-page', 'remove-page'], fields),
+	);
+	const removed = review.removed.map((source) => sourceItem(source, escape(host(source.url)), ['approve-page'], fields));
+	const again = found ? 'Not this band' : 'Search again';
+	const decide = [
+		suggested.length ? button('approve', 'Approve', 'button') : '',
+		review.searching ? '' : button('search', again, 'plain'),
+	].join('');
+	const address = `<input type="url" name="url" maxlength="500" placeholder="Paste a source URL" aria-label="Source URL for ${escape(band.name)}" autocomplete="off" required>`;
+	return `<div>
+${about.filter(Boolean).join('\n')}
 </div>
-</li>`;
+<div>
+${message ? `<p role="status">${message}</p>\n` : ''}${sourceList('Watched pages', watching)}${sourceList('Suggested sources', suggested)}${sourceList('Removed', removed)}${form(fields, `${address}${button('add', '+ Add source', 'plain')}`)}
+${decide ? form(fields, decide) : ''}
+</div>`;
 }
 
-export async function bandsPage(env: Env, userId: string): Promise<string> {
+export async function bandsPage(env: Env, userId: string, query: URLSearchParams): Promise<string> {
 	const bands = await watched(env, userId);
 	const research = await researchJobs(env);
 	const others = [...research.values()];
+	const sources = await allSources(env);
+	const reviewed = bands.map((band) => ({
+		band,
+		research: research.get(band.id),
+		review: reviewOf(band, research.get(band.id), others, sources.get(band.id) ?? []),
+	}));
+	const waiting = reviewed.filter(({ review }) => review.waiting);
+	// The filter goes away with the last band that waits.
+	const show = query.get('show') === 'review' && waiting.length ? 'review' : '';
+	const open = Number(query.get('open'));
+	const listed = show ? waiting : reviewed;
+	const message = said(query);
+	const inRow = listed.some(({ band }) => band.id === open);
+	const rows = listed.map(({ band, research, review }) => {
+		const { id, name, volume } = band;
+		const opened = id === open;
+		return `<li class="row" data-id="${id}" id="band-${id}"${review.waiting ? ' data-waiting' : ''}>
+<span class="who"><button type="button" class="open" aria-expanded="${opened}" aria-controls="detail-${id}" aria-label="Sources of ${escape(name)}">›</button><span class="name">${escape(name)}</span></span>
+<span class="why">${review.status}</span>
+${slider('', name, volume)}
+<button type="button" class="link remove" aria-label="Remove ${escape(name)}">Remove</button>
+<div class="detail" id="detail-${id}"${opened ? '' : ' hidden'}>
+${panel(band, research, review, show, opened ? message : '')}
+</div>
+</li>`;
+	});
+	const right = waiting.filter(({ review }) => review.status === 'Looks right');
+	const approveAll =
+		show && right.length
+			? `<form method="post" action="/concerts/bands/approve-all">${hidden({ show })}${right.map(({ band, research }) => hidden({ seen: `${band.id}:${research!.job}` })).join('')}<button class="button">Approve all that look right (${right.length})</button></form>\n`
+			: '';
+	const filter = (href: string, current: boolean, content: string) =>
+		`<a class="filter" href="${href}"${current ? ' aria-current="page"' : ''}>${content}</a>`;
 	const list = bands.length
 		? `<div class="tools">
-<span>All <span id="total">${bands.length}</span></span>
-<input type="search" id="find" placeholder="Find a band" aria-label="Find a band" autocomplete="off">
+${filter('/concerts/bands', !show, `All <span id="total">${bands.length}</span>`)}
+${waiting.length ? `${filter('/concerts/bands?show=review', !!show, `To review <span id="waiting">${waiting.length}</span>`)}\n` : ''}<input type="search" id="find" placeholder="Find a band" aria-label="Find a band" autocomplete="off">
 <a href="/concerts/choose">+ Add band</a>
 </div>
-<p id="saved" role="status"></p>
-<div class="columns removable" aria-hidden="true"><span>Artist</span><span>Next concert</span><span>Volume</span></div>
+<p id="saved" role="status">${inRow ? '' : message}</p>
+${approveAll}<div class="columns removable" aria-hidden="true"><span>Artist</span><span>Next concert</span><span>Volume</span></div>
 <ul class="bands removable">
-${bands.map((band) => bandRow(band, research.get(band.id), others)).join('\n')}
+${rows.join('\n')}
 </ul>
 ${volumeScript()}
 <script>${BANDS_SCRIPT}</script>

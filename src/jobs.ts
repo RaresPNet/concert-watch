@@ -55,19 +55,19 @@ export function queueResearch(env: Env): D1PreparedStatement {
 }
 
 /** How far the research of one band has come. `failed` is a job that will not be handed out again. */
-export type Research = research.Researched & { state: 'waiting' | 'done' | 'failed' };
+export type Research = research.Researched & { job: number; input: string; state: 'waiting' | 'done' | 'failed' };
 
-/** Every research job, by the band it is for. */
+/** The latest research job of each band, by the band. An earlier one no longer counts. */
 export async function researchJobs(env: Env): Promise<Map<number, Research>> {
 	const { results } = await env.DB.prepare(
-		`SELECT input ->> 'artist_id' AS id, input ->> 'name' AS name, result,
+		`SELECT input ->> 'artist_id' AS id, input ->> 'name' AS name, id AS job, input, result,
 			CASE WHEN finished_at IS NOT NULL THEN 'done'
 				WHEN attempts >= ${MAX_ATTEMPTS} AND expires_at <= ? THEN 'failed'
 				ELSE 'waiting' END AS state
 		FROM jobs WHERE type = 'research' ORDER BY jobs.id`,
 	)
 		.bind(Date.now())
-		.all<{ id: number; name: string; result: string | null; state: Research['state'] }>();
+		.all<Omit<Research, 'result'> & { result: string | null }>();
 	return new Map(results.map((row) => [row.id, { ...row, result: row.result && JSON.parse(row.result) }]));
 }
 

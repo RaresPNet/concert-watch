@@ -1,3 +1,4 @@
+import { approveAll, changeSources } from './sources';
 import { findArtist, setVolume, unwatch, volumeOf, watch, watched } from './bands';
 import { queueResearch, startClaude } from './jobs';
 import { connector } from './mcp';
@@ -12,7 +13,7 @@ const APP_HOST = 'raresp.net';
 // A developer's computer: `npm run dev` presents requests under this address.
 const LOCAL_HOST = '127.0.0.1';
 
-const VIEWS = new Map<string, (env: Env, userId: string) => Promise<string>>([
+const VIEWS = new Map<string, (env: Env, userId: string, query: URLSearchParams) => Promise<string>>([
 	['/concerts', async (env, userId) => page('Home', await homeContent(env, userId))],
 	['/concerts/bands', bandsPage],
 	['/concerts/choose', choosePage],
@@ -44,7 +45,29 @@ const ACTIONS = new Map<string, (env: Env, userId: string, form: FormData) => Pr
 			return new Response(null, { status: 204 });
 		},
 	],
+	[
+		'/concerts/bands/sources',
+		async (env, userId, form) => {
+			const said = await changeSources(env, userId, form);
+			if (!said) return notFound();
+			const id = Number(form.get('id'));
+			return backToBands(form, { said, open: String(id) }, `#band-${id}`);
+		},
+	],
+	[
+		'/concerts/bands/approve-all',
+		async (env, userId, form) => backToBands(form, { said: 'all', count: String(await approveAll(env, userId, form)) }),
+	],
 ]);
+
+// Plain forms, so the browser shows whatever comes back.
+const FORMS = new Set(['/concerts/choose', '/concerts/bands/sources', '/concerts/bands/approve-all']);
+
+/** The Bands page again, with the filter that the form was on. */
+function backToBands(form: FormData, query: Record<string, string>, anchor = ''): Response {
+	const show: Record<string, string> = form.get('show') === 'review' ? { show: 'review' } : {};
+	return redirect(`/concerts/bands?${new URLSearchParams({ ...show, ...query })}${anchor}`);
+}
 
 export default {
 	async fetch(request: Request, env: Env): Promise<Response> {
@@ -81,8 +104,7 @@ export default {
 			if (!safe || request.headers.get('origin') !== url.origin) return notFound();
 			const userId = await sessionUser(env, request);
 			if (!userId) {
-				// "Start watching" is a plain form, so the browser shows whatever comes back.
-				if (url.pathname === '/concerts/choose') return redirect('/concerts');
+				if (FORMS.has(url.pathname)) return redirect('/concerts');
 				return Response.json({ goto: '/concerts' }, { status: 401 });
 			}
 			return action(env, userId, await request.formData());
@@ -95,7 +117,7 @@ export default {
 			const origin = safe ? '' : `https://${APP_HOST}`;
 			return html(connectPage(`${origin}/concerts/spotify/login`, url.searchParams.get('problem')));
 		}
-		return html(await view(env, userId));
+		return html(await view(env, userId, url.searchParams));
 	},
 
 	// Every minute: see `crons` in wrangler.jsonc.
