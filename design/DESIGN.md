@@ -36,12 +36,12 @@ Cloudflare Access allows exactly two email addresses and sends a one-time code. 
 ### 3.2 Choosing artists
 
 1. The user connects Spotify and presses "Sync my artists".
-2. The app lists the artists they **follow**, loudest first. Each has a volume already set from their listening (section 4).
+2. The app lists the artists they **follow** and their **most played** ones (the top 100 of the last year or of the last six months), each once, loudest first. An artist known only from saved songs is not listed. Each has a volume already set from their listening (section 4).
 3. Artists known to have split up or died go in a separate "Probably not touring" list. They can still be picked, because bands reunite.
-4. The user removes any they do not want, adjusts sliders, and presses "Start watching". Expect about 50 artists per person, so up to 100 distinct artists.
-5. An artist the user does not follow can be added by name.
+4. The user removes any they do not want, adjusts sliders, and presses "Start watching". Expect to pick about 50 artists per person, so up to 100 distinct artists.
+5. An artist that is not listed can be added by name. The app looks the name up on Spotify.
 
-A later sync only suggests newly followed artists. It never removes an artist or changes a volume the user set.
+A later sync only suggests newly followed or most played artists. It never removes an artist or changes a volume the user set.
 
 Spotify logins expire after 6 months. This only affects syncing. Watching continues, and the button asks the user to reconnect.
 
@@ -265,7 +265,7 @@ Rules:
 
 1. **Sign in:** enter email, type the code, see "Hi Paula".
 2. **Connect Spotify:** one button.
-3. **Your artists:** followed artists as a playlist, each with a volume slider. "Start watching" at the bottom.
+3. **Your artists:** followed and most played artists as a playlist, each with a volume slider. "Start watching" at the bottom.
 4. **Review:** results arrive as research finishes. Approve the clear ones together, look at the doubtful ones. The user can leave and return.
 5. **Home:** concerts already announced for their artists.
 
@@ -290,6 +290,7 @@ An email arrives, the user taps a date, and the app opens with that concert in t
 - Each row starts with a checkbox, **not ticked** by default. "Select all" ticks every row.
 - The "Next concert" column becomes "Why", such as "86 saved songs, #4 this year".
 - Sliders and heart tags work as usual. Rows are sorted loudest first.
+- Followed artists have a "Followed" tag: a pill with a border and text in Spotify green, on a transparent background.
 - Bands that split up sit in a collapsed "Probably not touring" group at the bottom.
 - A pink "Start watching 48 bands" button stays visible at the bottom. The Equalizer opens from the header.
 - Later syncs open the same screen with only the new bands.

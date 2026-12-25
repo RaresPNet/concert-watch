@@ -1,0 +1,240 @@
+// The lists of bands: search, rows, sliders and the bar with "Start watching".
+export const BANDS_STYLE = `
+h1 {
+	margin: 24px 0 8px;
+	font-size: clamp(32px, 3vw, 44px);
+	font-weight: 800;
+	line-height: 1.2;
+}
+.connected {
+	margin: 0 0 16px;
+}
+.muted, .why {
+	color: var(--muted);
+}
+main a {
+	color: inherit;
+	text-underline-offset: 4px;
+}
+main a.button {
+	color: var(--on-accent);
+}
+button {
+	font: inherit;
+	color: inherit;
+	cursor: pointer;
+}
+button.button {
+	border: 0;
+}
+button:disabled {
+	opacity: 0.45;
+	cursor: default;
+}
+button.plain, button.link {
+	background: none;
+	border: 1px solid var(--divider);
+	border-radius: 4px;
+	padding: 8px 14px;
+}
+button.link {
+	border: 0;
+	padding: 8px 0;
+	text-decoration: underline;
+	text-underline-offset: 4px;
+}
+input[type=search], #add input {
+	box-sizing: border-box;
+	width: min(100%, 22rem);
+	padding: 8px 12px;
+	border: 1px solid var(--track);
+	border-radius: 4px;
+	background: none;
+	color: inherit;
+	font: inherit;
+}
+.tools {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 12px 24px;
+	margin: 16px 0 0;
+}
+.tools > :last-child {
+	margin-left: auto;
+}
+#add {
+	display: flex;
+	flex: 1;
+	gap: 8px;
+}
+#added, #saved {
+	min-height: 24px;
+	margin: 8px 0;
+	color: var(--muted);
+}
+.columns, .row {
+	display: grid;
+	grid-template-columns: minmax(0, 4fr) minmax(0, 3fr) minmax(0, 4fr);
+	align-items: center;
+	gap: 0 24px;
+	padding: 0 12px;
+}
+.columns.removable, .removable .row {
+	grid-template-columns: minmax(0, 4fr) minmax(0, 3fr) minmax(0, 4fr) 5rem;
+}
+.columns {
+	padding-block: 8px;
+	border-block: 1px solid var(--divider);
+	font: 13px var(--mono);
+	letter-spacing: 0.15em;
+	text-transform: uppercase;
+}
+.bands {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+.row {
+	min-height: 60px;
+	border-bottom: 1px solid var(--divider);
+	/* Keeps a row that is scrolled to clear of the bottom bar. */
+	scroll-margin-block: 100px;
+}
+.row[hidden], button[hidden] {
+	display: none;
+}
+.row:has(:checked) {
+	background: var(--selected);
+}
+.pick {
+	display: flex;
+	align-items: center;
+	gap: 16px;
+	padding: 12px 0;
+	cursor: pointer;
+}
+.pick input {
+	flex: none;
+	width: 22px;
+	height: 22px;
+	margin: 0;
+	accent-color: var(--accent);
+}
+.name {
+	min-width: 0;
+	overflow-wrap: anywhere;
+	font-size: 19px;
+	font-weight: 800;
+}
+.tag {
+	flex: none;
+	padding: 1px 10px;
+	border: 1px solid var(--spotify);
+	border-radius: 999px;
+	color: var(--spotify);
+	font-size: 12px;
+}
+.why {
+	font: 13px var(--mono);
+}
+.remove {
+	justify-self: end;
+	color: var(--muted);
+}
+.volume {
+	display: flex;
+	align-items: center;
+	gap: 16px;
+}
+.volume output {
+	width: 3ch;
+	text-align: right;
+	font: 16px var(--mono);
+}
+.track {
+	position: relative;
+	flex: 1;
+	display: flex;
+}
+.track input {
+	appearance: none;
+	width: 100%;
+	height: 28px;
+	margin: 0;
+	/* A finger moving sideways drags the slider, and up or down scrolls the list. */
+	touch-action: pan-y;
+	background: linear-gradient(to right, var(--accent) calc(var(--v) * 1%), var(--track) 0) center / 100% 4px no-repeat;
+	cursor: pointer;
+}
+.track input::-webkit-slider-thumb {
+	appearance: none;
+	width: 18px;
+	height: 18px;
+	border-radius: 50%;
+	background: var(--text);
+}
+.track input::-moz-range-thumb {
+	width: 18px;
+	height: 18px;
+	border: 0;
+	border-radius: 50%;
+	background: var(--text);
+}
+.tip {
+	position: absolute;
+	bottom: calc(100% + 4px);
+	left: calc(var(--v) * 1% + (9px - var(--v) * 0.18px));
+	transform: translateX(-50%);
+	z-index: 1;
+	padding: 2px 10px;
+	border: 1px solid var(--divider);
+	border-radius: 4px;
+	background: var(--raised);
+	font-size: 13px;
+	white-space: nowrap;
+	pointer-events: none;
+	visibility: hidden;
+}
+.track:hover .tip, .track:focus-within .tip, .touched .tip {
+	visibility: visible;
+}
+.bar {
+	position: sticky;
+	bottom: 0;
+	z-index: 2;
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: flex-end;
+	align-items: center;
+	gap: 8px 32px;
+	padding: 16px 0;
+	border-top: 1px solid var(--divider);
+	background: var(--canvas);
+}
+#count {
+	margin-right: auto;
+}
+@media (max-width: 720px) {
+	.columns {
+		display: none;
+	}
+	.row, .removable .row {
+		grid-template-columns: minmax(0, 1fr) auto;
+		padding-block: 4px 8px;
+	}
+	.why {
+		grid-column: 1;
+	}
+	.volume {
+		grid-column: 1 / -1;
+	}
+	.remove {
+		grid-area: 1 / 2;
+	}
+	/* The popup must not reach past the edge of a narrow screen. */
+	.tip {
+		left: 50%;
+	}
+}
+`;

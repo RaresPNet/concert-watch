@@ -111,7 +111,7 @@ export async function importStep(env: Env, userId: string): Promise<Import> {
 	return next;
 }
 
-async function accessToken(env: Env, userId: string): Promise<string> {
+export async function accessToken(env: Env, userId: string): Promise<string> {
 	const user = (await env.DB.prepare('SELECT * FROM users WHERE id = ?')
 		.bind(userId)
 		.first<{ access_token: string; refresh_token: string; expires_at: number }>())!;

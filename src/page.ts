@@ -1,4 +1,5 @@
 import type { Import } from './import';
+import { BANDS_STYLE } from './style';
 
 export type View = 'Home' | 'Bands';
 
@@ -9,17 +10,14 @@ const LINKS: [View, string][] = [
 
 export function page(view: View, content: string): string {
 	const links = LINKS.map(([name, path]) => `<a href="${path}"${name === view ? ' aria-current="page"' : ''}>${name}</a>`);
-	return shell(
-		view,
-		`<header>
-<p class="greeting">Hello, Rareș</p>
-<nav>${links.join('')}</nav>
-</header>
-<main>
-<p class="status">Spotify connected</p>
-${content}</main>`,
-	);
+	const status = view === 'Home' ? '<p class="status">Spotify connected</p>\n' : '';
+	return shell(view, `${header(`<nav>${links.join('')}</nav>`)}\n<main>\n${status}${content}</main>`);
 }
+
+export const header = (right: string) => `<header>
+<p class="greeting">Hello, Rareș</p>
+${right}
+</header>`;
 
 // Looked up by the `problem` in the address, so nothing from the address reaches the page.
 const PROBLEMS = new Map([
@@ -47,41 +45,7 @@ export const progressText = (state: Import) =>
 		? `Reading your saved songs: ${state.saved_read} of ${state.saved_total}`
 		: 'Reading your artists from Spotify';
 
-export async function homeContent(env: Env, userId: string, state: Import | null): Promise<string> {
-	if (!state) return '';
-	if (state.phase !== 'done') {
-		return `<p id="progress" role="status">${progressText(state)}</p>
-<script>${SCRIPT}</script>
-`;
-	}
-	const count = (await env.DB.prepare(
-		`SELECT count(*) AS artists, coalesce(sum(followed), 0) AS followed, count(nullif(saved_songs, 0)) AS saved,
-			count(coalesce(year_rank, half_rank)) AS top
-		FROM spotify_artists WHERE user_id = ?`,
-	)
-		.bind(userId)
-		.first<{ artists: number; followed: number; saved: number; top: number }>())!;
-	return `<h1>Found ${count.artists} artists</h1>
-<p>${count.followed} you follow, ${count.top} among your most played, ${count.saved} with saved songs.</p>
-<p class="status">Ranks from Spotify: ${state.year_ranks} for the last year (it reports ${state.year_total}), ${state.half_ranks} for the last six months (it reports ${state.half_total}).</p>
-`;
-}
-
-// Asks for one step of the reading after another.
-const SCRIPT = `
-const progress = document.getElementById('progress');
-async function step() {
-	const next = await (await fetch('/concerts/spotify/import', { method: 'POST' })).json();
-	if (next.goto) return location.assign(next.goto);
-	if (next.message) return void (progress.textContent = next.message);
-	if (next.text) progress.textContent = next.text;
-	setTimeout(() => step().catch(stopped), (next.wait || 0) * 1000);
-}
-const stopped = () => (progress.textContent = 'Reading stopped. Reload this page to carry on.');
-step().catch(stopped);
-`;
-
-function shell(title: string, body: string): string {
+export function shell(title: string, body: string): string {
 	return `<!doctype html>
 <html lang="en">
 <head>
@@ -100,6 +64,7 @@ ${body}
 `;
 }
 
+// The rows of bands and their sliders are styled in style.ts.
 const STYLE = `
 :root {
 	color-scheme: dark;
@@ -112,6 +77,7 @@ const STYLE = `
 	--selected: #37282E;
 	--divider: #514749;
 	--track: #766D70;
+	--spotify: #1ED760;
 	--sans: Archivo, system-ui, sans-serif;
 	--mono: "IBM Plex Mono", ui-monospace, monospace;
 }
@@ -169,8 +135,10 @@ nav a[aria-current] {
 	font-weight: 800;
 	text-decoration: none;
 }
-a:focus-visible {
+a:focus-visible,
+button:focus-visible,
+input:focus-visible {
 	outline: 2px solid var(--accent);
 	outline-offset: 4px;
 }
-`;
+${BANDS_STYLE}`;

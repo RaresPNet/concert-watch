@@ -1,7 +1,9 @@
+import { findArtist, setVolume, unwatch, volumeOf, watch, watched } from './bands';
 import { startClaude } from './jobs';
 import { connector } from './mcp';
-import { importOf, importStep, restartImport, type Import } from './import';
-import { connectPage, homeContent, page, progressText, type View } from './page';
+import { importStep, restartImport, type Import } from './import';
+import { connectPage, page, progressText } from './page';
+import { bandsPage, choosePage, homeContent } from './screens';
 import { cookie, endSessions, readCookie, sessionUser, startSession } from './session';
 import { authorizeUrl, read, requestTokens, SpotifyError } from './spotify';
 
@@ -10,9 +12,38 @@ const APP_HOST = 'raresp.net';
 // A developer's computer: `npm run dev` presents requests under this address.
 const LOCAL_HOST = '127.0.0.1';
 
-const VIEWS = new Map<string, View>([
-	['/concerts', 'Home'],
-	['/concerts/bands', 'Bands'],
+const VIEWS = new Map<string, (env: Env, userId: string) => Promise<string>>([
+	['/concerts', async (env, userId) => page('Home', await homeContent(env, userId))],
+	['/concerts/bands', bandsPage],
+	['/concerts/choose', choosePage],
+]);
+
+// What a connected browser may change. Each takes a form and answers it.
+const ACTIONS = new Map<string, (env: Env, userId: string, form: FormData) => Promise<Response>>([
+	[
+		'/concerts/choose',
+		async (env, userId, form) => {
+			await watch(env, userId, form);
+			return redirect('/concerts/bands');
+		},
+	],
+	['/concerts/choose/add', add],
+	[
+		'/concerts/bands/volume',
+		async (env, userId, form) => {
+			const volume = volumeOf(form.get('volume'));
+			if (volume === null) return new Response('Bad request', { status: 400 });
+			const saved = await setVolume(env, userId, String(form.get('id')), volume);
+			return saved ? new Response(null, { status: 204 }) : notFound();
+		},
+	],
+	[
+		'/concerts/bands/remove',
+		async (env, userId, form) => {
+			await unwatch(env, userId, String(form.get('id')));
+			return new Response(null, { status: 204 });
+		},
+	],
 ]);
 
 export default {
@@ -44,6 +75,19 @@ export default {
 			return userId ? step(env, userId) : Response.json({ goto: '/concerts' }, { status: 401 });
 		}
 
+		const action = request.method === 'POST' && ACTIONS.get(url.pathname);
+		if (action) {
+			// The browser says which site the form is on. No other site may change anything.
+			if (!safe || request.headers.get('origin') !== url.origin) return notFound();
+			const userId = await sessionUser(env, request);
+			if (!userId) {
+				// "Start watching" is a plain form, so the browser shows whatever comes back.
+				if (url.pathname === '/concerts/choose') return redirect('/concerts');
+				return Response.json({ goto: '/concerts' }, { status: 401 });
+			}
+			return action(env, userId, await request.formData());
+		}
+
 		const view = VIEWS.get(url.pathname);
 		if (!view) return notFound();
 		const userId = safe ? await sessionUser(env, request) : null;
@@ -51,7 +95,7 @@ export default {
 			const origin = safe ? '' : `https://${APP_HOST}`;
 			return html(connectPage(`${origin}/concerts/spotify/login`, url.searchParams.get('problem')));
 		}
-		return html(page(view, view === 'Home' ? await homeContent(env, userId, await importOf(env, userId)) : ''));
+		return html(await view(env, userId));
 	},
 
 	// Every minute: see `crons` in wrangler.jsonc.
@@ -99,13 +143,32 @@ async function step(env: Env, userId: string): Promise<Response> {
 		if (!(error instanceof SpotifyError)) throw error;
 		console.log(`Reading Spotify stopped with status ${error.status}`);
 		if (error.wait) return Response.json({ wait: error.wait });
-		if (error.status === 401 || error.status === 403) {
-			await endSessions(env, userId);
-			return Response.json({ goto: `/concerts?problem=${error.status === 403 ? 'refused' : 'expired'}` });
-		}
-		return Response.json({ message: 'Spotify cannot be read right now. Reload this page later to carry on.' });
+		return (
+			(await disconnected(env, userId, error)) ??
+			Response.json({ message: 'Spotify cannot be read right now. Reload this page later to carry on.' })
+		);
 	}
-	return Response.json(state.phase === 'done' ? { goto: '/concerts' } : { text: progressText(state) });
+	if (state.phase !== 'done') return Response.json({ text: progressText(state) });
+	// The first time, choosing bands comes next.
+	return Response.json({ goto: (await watched(env, userId)).length ? '/concerts' : '/concerts/choose' });
+}
+
+async function add(env: Env, userId: string, form: FormData): Promise<Response> {
+	try {
+		return Response.json(await findArtist(env, userId, String(form.get('name') ?? '')));
+	} catch (error) {
+		if (!(error instanceof SpotifyError)) throw error;
+		console.log(`Searching Spotify failed with status ${error.status}`);
+		const message = error.wait ? 'Spotify is busy. Try again in a moment.' : 'Spotify cannot be read right now.';
+		return (await disconnected(env, userId, error)) ?? Response.json({ message });
+	}
+}
+
+/** Ends the connection when Spotify no longer accepts it, and says where the page goes then. */
+async function disconnected(env: Env, userId: string, error: SpotifyError): Promise<Response | null> {
+	if (error.status !== 401 && error.status !== 403) return null;
+	await endSessions(env, userId);
+	return Response.json({ goto: `/concerts?problem=${error.status === 403 ? 'refused' : 'expired'}` });
 }
 
 function html(body: string): Response {

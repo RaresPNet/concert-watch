@@ -1,0 +1,172 @@
+// The code that runs in the browser.
+
+// Asks for one step of the reading after another.
+export const PROGRESS_SCRIPT = `
+const progress = document.getElementById('progress');
+async function step() {
+	const next = await (await fetch('/concerts/spotify/import', { method: 'POST' })).json();
+	if (next.goto) return location.assign(next.goto);
+	if (next.message) return void (progress.textContent = next.message);
+	if (next.text) progress.textContent = next.text;
+	setTimeout(() => step().catch(stopped), (next.wait || 0) * 1000);
+}
+const stopped = () => (progress.textContent = 'Reading stopped. Reload this page to carry on.');
+step().catch(stopped);
+`;
+
+// Shared by the sliders and the search field. `CHECKED` holds the popup's text for each volume.
+export const VOLUME_SCRIPT = String.raw`
+function show(input) {
+	const volume = input.closest('.volume');
+	volume.style.setProperty('--v', input.value);
+	volume.querySelector('output').textContent = input.value;
+	volume.querySelector('.tip').textContent = CHECKED[input.value];
+	input.setAttribute('aria-valuetext', input.value + '. ' + CHECKED[input.value]);
+}
+document.addEventListener('input', (event) => event.target.type === 'range' && show(event.target));
+// A finger gives a slider neither hover nor focus, so the popup is shown from the touch itself,
+// and stays a moment after it to be read.
+let hiding;
+document.addEventListener('touchstart', (event) => {
+	if (event.target.type !== 'range') return;
+	clearTimeout(hiding);
+	for (const volume of document.querySelectorAll('.volume.touched')) volume.classList.remove('touched');
+	event.target.closest('.volume').classList.add('touched');
+}, { passive: true });
+for (const end of ['touchend', 'touchcancel']) {
+	document.addEventListener(end, (event) => {
+		if (event.target.type !== 'range') return;
+		hiding = setTimeout(() => event.target.closest('.volume').classList.remove('touched'), 1500);
+	});
+}
+// Without case and accents, so that "bjork" finds "Björk".
+const plain = (text) => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim();
+function search() {
+	const wanted = plain(document.getElementById('find').value);
+	for (const row of document.querySelectorAll('.bands .row')) {
+		row.hidden = !plain(row.querySelector('.name').textContent).includes(wanted);
+	}
+}
+document.getElementById('find').addEventListener('input', search);
+`;
+
+export const CHOOSE_SCRIPT = `
+const form = document.getElementById('choose');
+const list = form.querySelector('.bands');
+const all = document.getElementById('all');
+const added = document.getElementById('added');
+const boxes = () => [...list.querySelectorAll('input[type=checkbox]')];
+function count() {
+	const total = boxes().length;
+	const ticked = boxes().filter((box) => box.checked).length;
+	document.getElementById('count').textContent = ticked + ' of ' + total + ' selected';
+	const start = document.getElementById('start');
+	start.textContent = 'Start watching ' + ticked + (ticked === 1 ? ' band' : ' bands');
+	start.disabled = !ticked;
+	all.hidden = !total;
+	all.textContent = ticked === total ? 'Clear selection' : 'Select all ' + total;
+}
+all.addEventListener('click', () => {
+	const tick = boxes().some((box) => !box.checked);
+	for (const box of boxes()) box.checked = tick;
+	count();
+});
+list.addEventListener('change', count);
+// Enter on a box or a slider must not send the form.
+list.addEventListener('keydown', (event) => event.key === 'Enter' && event.preventDefault());
+
+function tick(row) {
+	row.querySelector('input[type=checkbox]').checked = true;
+	document.getElementById('find').value = '';
+	search();
+	row.scrollIntoView({ block: 'center' });
+	added.textContent = row.querySelector('.name').textContent + ' is ticked.';
+	count();
+}
+function insert({ id, name, volume }) {
+	const listed = [...list.children].find((row) => row.dataset.id === id);
+	if (listed) return tick(listed);
+	const row = document.getElementById('row').content.firstElementChild.cloneNode(true);
+	row.dataset.id = id;
+	row.querySelector('.name').textContent = name;
+	row.querySelector('input[type=checkbox]').value = id;
+	for (const input of row.querySelectorAll('[data-field]')) {
+		input.name = input.dataset.field + ':' + id;
+		input.value = input.dataset.field === 'name' ? name : volume;
+	}
+	const slider = row.querySelector('input[type=range]');
+	slider.setAttribute('aria-label', 'Volume of ' + name);
+	show(slider);
+	list.prepend(row);
+	tick(row);
+}
+document.getElementById('add').addEventListener('submit', async (event) => {
+	event.preventDefault();
+	const field = event.target.elements.name;
+	const listed = [...list.children].find((row) => plain(row.querySelector('.name').textContent) === plain(field.value));
+	if (listed) {
+		field.value = '';
+		return tick(listed);
+	}
+	added.textContent = 'Asking Spotify';
+	try {
+		const answer = await (await fetch('/concerts/choose/add', { method: 'POST', body: new URLSearchParams({ name: field.value }) })).json();
+		if (answer.goto) return location.assign(answer.goto);
+		if (answer.add) {
+			field.value = '';
+			return insert(answer.add);
+		}
+		if (answer.message) return void (added.textContent = answer.message);
+		added.textContent = 'Did you mean ';
+		for (const choice of answer.choices) {
+			const button = document.createElement('button');
+			button.type = 'button';
+			button.className = 'plain';
+			button.textContent = choice.name;
+			button.addEventListener('click', () => {
+				field.value = '';
+				insert(choice);
+			});
+			added.append(button, ' ');
+		}
+	} catch {
+		added.textContent = 'That did not work. Please try again.';
+	}
+});
+count();
+`;
+
+export const BANDS_SCRIPT = `
+const list = document.querySelector('.bands');
+const saved = document.getElementById('saved');
+// One change after another, so that an older volume cannot arrive last.
+let queue = Promise.resolve();
+function send(path, fields, done) {
+	queue = queue.then(async () => {
+		try {
+			const response = await fetch(path, { method: 'POST', body: new URLSearchParams(fields), keepalive: true });
+			if (response.status === 401) return location.assign('/concerts');
+			if (!response.ok) throw new Error();
+			saved.textContent = done();
+		} catch {
+			saved.textContent = 'That was not saved. Reload this page and try again.';
+		}
+	});
+}
+list.addEventListener('change', (event) => {
+	const row = event.target.closest('.row');
+	const name = row.querySelector('.name').textContent;
+	send('/concerts/bands/volume', { id: row.dataset.id, volume: event.target.value }, () => 'Saved the volume of ' + name + '.');
+});
+list.addEventListener('click', (event) => {
+	if (!event.target.matches('.remove')) return;
+	const row = event.target.closest('.row');
+	const name = row.querySelector('.name').textContent;
+	if (!confirm('Stop watching ' + name + '?')) return;
+	send('/concerts/bands/remove', { id: row.dataset.id }, () => {
+		row.remove();
+		document.getElementById('total').textContent = list.children.length;
+		return 'Removed ' + name + '.';
+	});
+});
+`;

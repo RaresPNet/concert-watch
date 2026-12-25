@@ -24,7 +24,7 @@ let spotify: { allowed: boolean; saved: number; topPages: number; limited: boole
 beforeEach(async () => {
 	calls = [];
 	spotify = { allowed: true, saved: 620, topPages: 2, limited: false };
-	for (const table of ['users', 'sessions', 'imports', 'spotify_artists']) await env.DB.prepare(`DELETE FROM ${table}`).run();
+	for (const table of ['users', 'sessions', 'imports', 'spotify_artists', 'watches']) await env.DB.prepare(`DELETE FROM ${table}`).run();
 	vi.stubGlobal('fetch', async (input: string) => {
 		const url = new URL(input);
 		calls.push(url.pathname + url.search);
@@ -191,6 +191,6 @@ describe('reading the library', () => {
 		await step();
 		expect(await step()).toEqual({ wait: 7 });
 		spotify.limited = false;
-		expect((await readAll(headers)).at(-1)).toEqual({ goto: '/concerts' });
+		expect((await readAll(headers)).at(-1)).toEqual({ goto: '/concerts/choose' });
 	});
 });

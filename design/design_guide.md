@@ -35,6 +35,7 @@ Use the first three colors as the palette anchors. The remaining values are impl
 | Selected row | `#37282E` | Current queue item and expanded artist row |
 | Divider | `#514749` | Hairline rules, subtle borders and separations |
 | Inactive track | `#766D70` | Remaining timeline and slider tracks |
+| Spotify green | `#1ED760` | Border and text of the **Followed** tag, and nothing else |
 
 ### Type and imagery
 
@@ -71,7 +72,8 @@ Start with a narrow layout, the same charcoal canvas and one clear action per st
 
 Show this immediately after Spotify connects. The greeting stays at left and **Spotify connected** at right confirms success. Use a full-width checklist styled like Bands, with search, **Select all**, a checkbox for each artist and an editable numeric volume slider.
 
-- Import the person's followed artists and rank them using two top-artist signals, roughly the past year and past six months, plus the number of saved songs per artist. The rank sets initial list order and starting volume. Keep the exact weighting in the recommendation logic so it can be tuned independently of the UI.
+- List the person's followed artists and their most played ones (top 100 of either period), and rank them using two top-artist signals, roughly the past year and past six months, plus the number of saved songs per artist. The rank sets initial list order and starting volume. Keep the exact weighting in the recommendation logic so it can be tuned independently of the UI.
+- Give followed artists a **Followed** tag: a pill with a Spotify green border and text on a transparent background.
 - Leave every artist unchecked initially. The checkbox controls whether the app watches an artist. The slider controls their check frequency if selected. Keep the recommendation order fixed while the user adjusts volumes.
 - Keep the selected count and **Start watching N artists** visible in the bottom action bar. **Skip for now** supports choosing zero. Search narrows the visible results while selections remain intact.
 - Mark artists the other person already follows with a pink heart. If grouping inactive artists from the original brief, use a collapsed **Probably not touring** section below the ranked list.
