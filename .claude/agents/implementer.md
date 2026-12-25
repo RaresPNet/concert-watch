@@ -13,7 +13,7 @@ You implement one issue, or a few small ones that share a PR. Your prompt gives 
 2. `npm ci`.
 3. Read the issue with `node scripts/queue.mjs show <number>`, then the design sections and images it links. Read nothing else until you need it.
 
-Stop and report instead of guessing if the issue contradicts the design, cannot be finished as written, or will clearly pass 500 changed lines. For a large issue, suggest where to split it.
+Stop and report instead of guessing if the issue contradicts the design, cannot be finished as written, or will clearly pass 1,000 changed lines. For a large issue, suggest where to split it.
 
 ## If the issue is split
 

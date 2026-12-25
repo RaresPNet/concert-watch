@@ -58,7 +58,7 @@ Read the issue and the design sections it links.
 
 If it needs a stored secret, check that its name is in `npx wrangler secret list`. If it is missing, change `ready` to `human`, tell the owner what is missing, and return to step 2.
 
-If the issue will not fit in about 500 changed lines, split it before starting:
+If the issue will not fit in about 1,000 changed lines, split it before starting:
 
 - Create the parts with the issue template, about 100 words each. Together they cover exactly the original scope, with nothing added.
 - Give the parts `ready`, and `hard` where it still applies. Chain them with "Depends on", and close the original with a comment that lists them.
@@ -70,7 +70,7 @@ If the issue contradicts the design or lacks a decision, follow "When stuck".
 **Small issues together.** If the issue is small, you may add the next ones to the same PR. All of this must hold:
 
 - Each one is `ready`, passes the checks above, and depends only on closed issues or on issues already in this PR.
-- Together they stay well under 500 changed lines, and the owner can still review them in one go.
+- Together they stay well under 1,000 changed lines, and the owner can still review them in one go.
 - None is labelled `hard`, and none has to be live, or needs something from the owner, before the next can be built or checked.
 
 Take them in queue order. Do not skip one to reach a better match. If in doubt, build one issue.
@@ -96,7 +96,7 @@ The result is still one branch, one review and one PR.
 
 1. Check the report against the branch:
    - `git fetch origin`, then `git diff origin/main...origin/<branch> --stat` shows no stray files.
-   - `node scripts/queue.mjs size origin/<branch>` is at most 500. If it is slightly over and a split would leave something broken, accept it and say so in the PR. Otherwise have it split.
+   - `node scripts/queue.mjs size origin/<branch>` is at most 1,000. If it is slightly over and a split would leave something broken, accept it and say so in the PR. Otherwise have it split.
    - Every "Done when" point has evidence, and the full `npm run verify` ran on the final code.
 2. Start a **new** `reviewer` with only the issue number or numbers and the branch name. Do not pass on the implementer's report or your own opinion.
 3. On `VERDICT: FIX`, send the problems to the implementer and add 1 to `rounds`. Then start another new reviewer.
