@@ -51,6 +51,8 @@ const ACTIONS = new Map<string, (env: Env, userId: string, form: FormData) => Pr
 			const said = await changeSources(env, userId, form);
 			if (!said) return notFound();
 			const id = Number(form.get('id'));
+			// After "Add source" the field takes the focus. A browser does not do that for an address with an anchor.
+			if (form.get('do') === 'add') return backToBands(form, { said, open: String(id), add: '1' });
 			return backToBands(form, { said, open: String(id) }, `#band-${id}`);
 		},
 	],

@@ -301,12 +301,12 @@ An email arrives, the user taps a date, and the app opens with that concert in t
 
 - A pink "To review" filter with a count appears in Bands only while something is waiting.
 - A row shows "Researching" until its result arrives, then "Looks right" or "Needs a look".
-- The expanded row shows the photo and a one-line description on the left, and the proposed sources with "Add source" on the right. Its buttons are "Approve" and "Not this band".
+- The expanded row shows the photo and a one-line description on the left, and the proposed sources with "Add source" on the right. Its buttons are "Approve", "Search again" and "Not this band". "Search again" looks once more, removes nothing and calls nothing wrong. "Not this band" is for a wrong artist: it removes the pages that were found and searches for another. Both keep pasted links.
 - "Approve all that look right" sits above the list.
 
 There is no separate concert page. Concerts are shown on the main page, as a player with a queue. Previous and next switch between concerts. A date in Bands or in an email opens the player with that concert selected, showing venue, price, tickets and source.
 
-**Adding a source:** a URL pasted by a user counts as approved. The app fetches it at once and says whether it found dates.
+**Adding a source:** a URL pasted by a user joins the band's list of suggested sources, marked "Added by you". The app fetches it at once and says whether it could open it, and later whether it found dates. The row stays open for the next one. The link is not read until the person approves it, on its own or with "Approve", which includes a pasted link that could not be opened. A band with a waiting link is under "To review". A band has at most 10 approved and waiting pages together.
 
 **[proposed]** Player controls:
 
