@@ -1,0 +1,111 @@
+// The work queued for Claude: what each kind of job asks for, how one is handed out and taken back,
+// and when the Claude task is started. A job is added by inserting a row; the next minute's run sees it.
+
+import * as z from 'zod';
+
+/** Once, and at most two retries. */
+const MAX_ATTEMPTS = 3;
+export const JOB_MS = 15 * 60 * 1000;
+/** A start that nothing followed is sent again after this long. */
+const START_AGAIN_MS = 24 * 60 * 60 * 1000;
+
+// ?1 is the time now.
+const WAITING = `finished_at IS NULL AND attempts < ${MAX_ATTEMPTS} AND (expires_at IS NULL OR expires_at <= ?1)`;
+
+type Input = Record<string, unknown>;
+
+type Kind = {
+	/** What Claude reads. It never mentions this repository. */
+	instructions: string;
+	result: z.ZodType;
+	/** Why a result of the right shape is still not saved, or null to save it. */
+	refuse: (input: Input, result: unknown) => string | null;
+};
+
+function kind<T>(instructions: string, result: z.ZodType<T>, refuse: (input: Input, result: T) => string | null): Kind {
+	return { instructions, result, refuse: refuse as Kind['refuse'] };
+}
+
+const KINDS: Record<string, Kind> = {
+	test: kind(
+		'This job only checks that jobs get through. Send back the word from the input, unchanged, as "word".',
+		z.strictObject({ word: z.string() }),
+		(input, { word }) => (word === input.word ? null : 'The word is not the one in the input.'),
+	),
+};
+
+type Row = { id: number; type: string; input: string };
+
+/** Hands out the oldest waiting job. One statement, so that no two callers get the same one. */
+export async function nextJob(env: Env) {
+	const row = await env.DB.prepare(
+		`UPDATE jobs SET attempts = attempts + 1, taken_at = ?1, expires_at = ?1 + ${JOB_MS}
+		WHERE id = (SELECT id FROM jobs WHERE ${WAITING} ORDER BY id LIMIT 1)
+		RETURNING id, type, input`,
+	)
+		.bind(Date.now())
+		.first<Row>();
+	if (!row) return null;
+	const { instructions, result } = KINDS[row.type];
+	return {
+		job_id: row.id,
+		type: row.type,
+		instructions,
+		input: JSON.parse(row.input) as Input,
+		result_format: z.toJSONSchema(result),
+	};
+}
+
+/** Saves a result that passes the check. Returns why not otherwise, and the job stays with Claude. */
+export async function finishJob(env: Env, id: number, result: unknown): Promise<string | null> {
+	const gone = 'That job is not waiting for a result: it is finished, it timed out or it does not exist.';
+	const open = 'id = ?2 AND finished_at IS NULL AND expires_at > ?1';
+	const row = await env.DB.prepare(`SELECT id, type, input FROM jobs WHERE ${open}`).bind(Date.now(), id).first<Row>();
+	if (!row) return gone;
+
+	const { result: format, refuse } = KINDS[row.type];
+	const parsed = format.safeParse(result);
+	if (!parsed.success) return `The result does not have the format asked for.\n${z.prettifyError(parsed.error)}`;
+	const reason = refuse(JSON.parse(row.input) as Input, parsed.data);
+	if (reason) return reason;
+
+	const saved = await env.DB.prepare(`UPDATE jobs SET finished_at = ?1, result = ?3 WHERE ${open}`)
+		.bind(Date.now(), id, JSON.stringify(parsed.data))
+		.run();
+	return saved.meta.changes ? null : gone;
+}
+
+/**
+ * Starts the Claude task when a waiting job has had no start yet: it is new, it timed out since
+ * the last one, or that one is a day old. The start carries no job data.
+ */
+export async function startClaude(env: Env): Promise<void> {
+	if (!env.CLAUDE_TASK_URL || !env.CLAUDE_TASK_TOKEN) return;
+	const now = Date.now();
+	// Marked first, so that two runs at once send one start.
+	const { results } = await env.DB.prepare(
+		`UPDATE jobs SET fired_at = ?1, start_status = NULL
+		WHERE ${WAITING} AND (fired_at IS NULL OR fired_at <= taken_at OR fired_at <= ?1 - ${START_AGAIN_MS})
+		RETURNING id`,
+	)
+		.bind(now)
+		.all();
+	if (!results.length) return;
+
+	let status = 0;
+	try {
+		const response = await fetch(env.CLAUDE_TASK_URL, {
+			method: 'POST',
+			headers: {
+				authorization: `Bearer ${env.CLAUDE_TASK_TOKEN}`,
+				'anthropic-version': '2023-06-01',
+				'anthropic-beta': 'experimental-cc-routine-2026-04-01',
+			},
+		});
+		status = response.status;
+	} catch {
+		// The error can name the address, which is a secret. The status says enough.
+	}
+	if (status !== 200) console.log(`Starting Claude failed with status ${status}`);
+	await env.DB.prepare('UPDATE jobs SET start_status = ? WHERE fired_at = ?').bind(status, now).run();
+}

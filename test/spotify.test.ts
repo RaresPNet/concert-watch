@@ -1,21 +1,16 @@
-import { readdirSync, readFileSync } from 'node:fs';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { getPlatformProxy } from 'wrangler';
 import app from '../src/index';
 import { PAGES_PER_STEP } from '../src/import';
+import { testDatabase } from './database';
 
 const SITE = 'https://raresp.net/concerts';
 let env: Env;
 let dispose: () => Promise<void>;
 
 beforeAll(async () => {
-	const platform = await getPlatformProxy<Env>({ persist: false });
-	env = { DB: platform.env.DB, SPOTIFY_CLIENT_ID: 'test-client', SPOTIFY_CLIENT_SECRET: 'test-secret' } as Env;
-	dispose = platform.dispose;
-	for (const file of readdirSync('migrations').filter((name) => name.endsWith('.sql'))) {
-		const sql = readFileSync(`migrations/${file}`, 'utf8').replace(/^--.*$/gm, '');
-		for (const statement of sql.split(';').filter((part) => part.trim())) await env.DB.prepare(statement).run();
-	}
+	const database = await testDatabase();
+	env = { DB: database.DB, SPOTIFY_CLIENT_ID: 'test-client', SPOTIFY_CLIENT_SECRET: 'test-secret' } as Env;
+	dispose = database.dispose;
 }, 60_000);
 
 afterAll(() => dispose());
