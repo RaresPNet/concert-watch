@@ -33,8 +33,8 @@ const ACTIONS = new Map<string, (env: Env, userId: string, form: FormData) => Pr
 		async (env, userId, form) => {
 			const volume = volumeOf(form.get('volume'));
 			if (volume === null) return new Response('Bad request', { status: 400 });
-			await setVolume(env, userId, String(form.get('id')), volume);
-			return new Response(null, { status: 204 });
+			const saved = await setVolume(env, userId, String(form.get('id')), volume);
+			return saved ? new Response(null, { status: 204 }) : notFound();
 		},
 	],
 	[
@@ -80,7 +80,11 @@ export default {
 			// The browser says which site the form is on. No other site may change anything.
 			if (!safe || request.headers.get('origin') !== url.origin) return notFound();
 			const userId = await sessionUser(env, request);
-			if (!userId) return Response.json({ goto: '/concerts' }, { status: 401 });
+			if (!userId) {
+				// "Start watching" is a plain form, so the browser shows whatever comes back.
+				if (url.pathname === '/concerts/choose') return redirect('/concerts');
+				return Response.json({ goto: '/concerts' }, { status: 401 });
+			}
 			return action(env, userId, await request.formData());
 		}
 

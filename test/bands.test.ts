@@ -149,7 +149,10 @@ describe('choosing bands', () => {
 	it('takes no change from another site or without a connection', async () => {
 		const headers = await connected();
 		expect((await post('/choose', { ...headers, origin: 'https://other.example.com' }, pick(year, 68))).status).toBe(404);
-		expect((await post('/choose', { origin: headers.origin }, pick(year, 68))).status).toBe(401);
+		const ended = await post('/choose', { origin: headers.origin }, pick(year, 68));
+		// A plain form sends this one, so the browser must land on a page.
+		expect([ended.status, ended.headers.get('location')]).toEqual([303, '/concerts']);
+		expect((await post('/bands/remove', { origin: headers.origin }, [['id', 1]])).status).toBe(401);
 		expect(await watches()).toEqual([]);
 	});
 });
@@ -161,7 +164,10 @@ describe('the Bands page', () => {
 		const second = await connect();
 		const during = await show('/bands', second);
 		expect(rows(during).map((row) => row[0].match(/value="(\d+)"/)![1])).toEqual(['80', '68']);
-		expect(during).toContain('Checked every 2 days');
+		// Looked for in the row: the script holds the text for every volume.
+		const loudest = rows(during)[0][0];
+		expect(loudest).toContain('<span class="tip" aria-hidden="true">Checked every 2 days</span>');
+		expect(loudest).toContain('aria-valuetext="80. Checked every 2 days"');
 		expect(await read(second)).toBe('/concerts');
 		expect(await show('/bands', second)).toContain('Soft Relay');
 	});
@@ -175,6 +181,8 @@ describe('the Bands page', () => {
 		expect((await post('/bands/volume', headers, [['id', id], ['volume', 'loud']])).status).toBe(400);
 		expect((await post('/bands/remove', headers, [['id', id]])).status).toBe(204);
 		expect(await watches()).toMatchObject([{ spotify_id: 'follow1' }]);
+		// Another tab still shows the removed band: nothing is saved, and it must not say so.
+		expect((await post('/bands/volume', headers, [['id', id], ['volume', 40]])).status).toBe(404);
 	});
 });
 
@@ -206,6 +214,15 @@ describe('adding a band by name', () => {
 		expect(await add(headers, 'Nobody At All')).toEqual({ message: 'Spotify knows no artist by that name.' });
 		await post('/choose', headers, pick(year, 68));
 		expect(await add(headers, 'soft relay')).toEqual({ message: 'You already watch Soft Relay.' });
+	});
+
+	it('does not offer a band that is already watched', async () => {
+		const headers = await connected();
+		await post('/choose', headers, pick(year, 68));
+		searchAnswer = found(year, { id: 'b', name: 'Soft Relays' });
+		expect(await add(headers, 'relay')).toEqual({ choices: [{ id: 'b', name: 'Soft Relays', volume: 50 }] });
+		searchAnswer = found(year);
+		expect(await add(headers, 'relay')).toEqual({ message: 'You already watch Soft Relay.' });
 	});
 
 	it('says when Spotify cannot be asked, and ends a refused connection', async () => {

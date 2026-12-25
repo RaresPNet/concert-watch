@@ -24,6 +24,21 @@ function show(input) {
 	input.setAttribute('aria-valuetext', input.value + '. ' + CHECKED[input.value]);
 }
 document.addEventListener('input', (event) => event.target.type === 'range' && show(event.target));
+// A finger gives a slider neither hover nor focus, so the popup is shown from the touch itself,
+// and stays a moment after it to be read.
+let hiding;
+document.addEventListener('touchstart', (event) => {
+	if (event.target.type !== 'range') return;
+	clearTimeout(hiding);
+	for (const volume of document.querySelectorAll('.volume.touched')) volume.classList.remove('touched');
+	event.target.closest('.volume').classList.add('touched');
+}, { passive: true });
+for (const end of ['touchend', 'touchcancel']) {
+	document.addEventListener(end, (event) => {
+		if (event.target.type !== 'range') return;
+		hiding = setTimeout(() => event.target.closest('.volume').classList.remove('touched'), 1500);
+	});
+}
 // Without case and accents, so that "bjork" finds "Björk".
 const plain = (text) => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim();
 function search() {
@@ -117,11 +132,6 @@ document.getElementById('add').addEventListener('submit', async (event) => {
 	} catch {
 		added.textContent = 'That did not work. Please try again.';
 	}
-});
-// A browser that comes back to this page keeps the ticks and sliders.
-addEventListener('pageshow', () => {
-	for (const slider of list.querySelectorAll('input[type=range]')) show(slider);
-	count();
 });
 count();
 `;

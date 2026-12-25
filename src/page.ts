@@ -64,7 +64,7 @@ ${body}
 `;
 }
 
-// The rows of bands and their sliders are styled in screens.ts.
+// The rows of bands and their sliders are styled in style.ts.
 const STYLE = `
 :root {
 	color-scheme: dark;

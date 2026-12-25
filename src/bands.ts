@@ -13,7 +13,7 @@ export type Suggestion = {
 	saved_songs: number;
 	volume: number;
 };
-export type Band = { id: number; name: string; volume: number };
+export type Band = { id: number; spotify_id: string | null; name: string; volume: number };
 export type Candidate = { id: string; name: string; volume: number };
 
 const byLoudness = (a: { volume: number; name: string }, b: { volume: number; name: string }) =>
@@ -38,7 +38,7 @@ export async function suggestions(env: Env, userId: string): Promise<Suggestion[
 
 export async function watched(env: Env, userId: string): Promise<Band[]> {
 	const { results } = await env.DB.prepare(
-		'SELECT id, name, volume FROM watches JOIN artists ON id = artist_id WHERE user_id = ?',
+		'SELECT id, spotify_id, name, volume FROM watches JOIN artists ON id = artist_id WHERE user_id = ?',
 	)
 		.bind(userId)
 		.all<Band>();
@@ -76,10 +76,12 @@ export async function watch(env: Env, userId: string, form: FormData): Promise<v
 	]);
 }
 
-export async function setVolume(env: Env, userId: string, id: string, volume: number): Promise<void> {
-	await env.DB.prepare('UPDATE watches SET volume = ?, set_by_hand = 1 WHERE user_id = ? AND artist_id = ?')
+/** False when the band is not watched, so nothing was saved. */
+export async function setVolume(env: Env, userId: string, id: string, volume: number): Promise<boolean> {
+	const { meta } = await env.DB.prepare('UPDATE watches SET volume = ?, set_by_hand = 1 WHERE user_id = ? AND artist_id = ?')
 		.bind(volume, userId, id)
 		.run();
+	return meta.changes > 0;
 }
 
 export async function unwatch(env: Env, userId: string, id: string): Promise<void> {
@@ -104,9 +106,13 @@ export async function findArtist(
 	// Spotify gives at most 10 results for a search.
 	const query = new URLSearchParams({ q: name, type: 'artist', limit: '10' });
 	const { artists } = await read<{ artists: { items: { id: string; name: string }[] } }>(token, `/search?${query}`);
-	const candidates = artists.items.map((artist) => ({ id: artist.id, name: artist.name, volume: ADDED_VOLUME }));
+	const watchedAs = new Map(bands.map((band) => [band.spotify_id, band.name]));
+	const candidates = artists.items
+		.filter((artist) => !watchedAs.has(artist.id))
+		.map((artist) => ({ id: artist.id, name: artist.name, volume: ADDED_VOLUME }));
 	const exact = candidates.find((candidate) => same(candidate.name, name));
 	if (exact) return { add: exact };
 	if (candidates.length) return { choices: candidates.slice(0, 5) };
-	return { message: 'Spotify knows no artist by that name.' };
+	const [first] = artists.items;
+	return { message: first ? `You already watch ${watchedAs.get(first.id)}.` : 'Spotify knows no artist by that name.' };
 }

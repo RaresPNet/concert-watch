@@ -162,6 +162,8 @@ input[type=search], #add input {
 	width: 100%;
 	height: 28px;
 	margin: 0;
+	/* A finger moving sideways drags the slider, and up or down scrolls the list. */
+	touch-action: pan-y;
 	background: linear-gradient(to right, var(--accent) calc(var(--v) * 1%), var(--track) 0) center / 100% 4px no-repeat;
 	cursor: pointer;
 }
@@ -194,7 +196,7 @@ input[type=search], #add input {
 	pointer-events: none;
 	visibility: hidden;
 }
-.track:hover .tip, .track:focus-within .tip {
+.track:hover .tip, .track:focus-within .tip, .touched .tip {
 	visibility: visible;
 }
 .bar {
