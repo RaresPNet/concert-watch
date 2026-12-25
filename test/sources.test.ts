@@ -100,6 +100,11 @@ const add = async (name: string, url: string) => {
 };
 /** What "Approve all that look right" sends, as the page shows it now. */
 const seen = async () => [...(await show('?show=review')).matchAll(/name="seen" value="([^"]*)"/g)].map((field) => ['seen', field[1]]);
+/** The addresses under "Watched pages" of the band. */
+const watchedPages = async () => {
+	const list = (await row('Quiet Circuit')).match(/<h2>Watched pages<\/h2>[\s\S]*?<\/ul>/)?.[0] ?? '';
+	return [...list.matchAll(/href="([^"]*)"/g)].map((link) => link[1]);
+};
 const approved = async () => (await approvedPages(env)).map((page) => page.url);
 
 describe('the pages that may be read for concerts', () => {
@@ -136,12 +141,24 @@ describe('the pages that may be read for concerts', () => {
 		expect(await approved()).toEqual([]);
 	});
 
+	it('are all that the screen shows as watched, and no fewer', async () => {
+		// Typed with 120 characters, stored with 620.
+		const long = `https://example.com/${'ж'.repeat(100)}`;
+		await answer({ ...found(), pages: [{ kind: 'official_site', url: long, reason: 'A long name.' }] });
+		await press('Quiet Circuit', 'approve');
+		await add('Quiet Circuit', `${long}/2`);
+		expect(await approved()).toEqual([publicUrl(long), publicUrl(`${long}/2`)]);
+		expect(await watchedPages()).toEqual(await approved());
+	});
+
 	it('leave out an address that is not public, whatever the table says', async () => {
 		const { id } = (await env.DB.prepare('SELECT id FROM artists').first<{ id: number }>())!;
 		await env.DB.prepare("INSERT INTO sources (artist_id, url, kind, approved) VALUES (?, 'http://127.0.0.1/', 'added', 1)")
 			.bind(id)
 			.run();
 		expect(await approved()).toEqual([]);
+		expect(await watchedPages()).toEqual([]);
+		expect(await row('Quiet Circuit')).toContain('it cannot be used: http://127.0.0.1/');
 	});
 
 	it('cannot be changed from another site', async () => {
@@ -176,6 +193,7 @@ describe('the review', () => {
 		await pick('Quiet Circuit', 'Soft Relay');
 		await answer();
 		await answer({ ...found('softrelay', '22222222-2222-4333-8444-555555555555'), similar_names: true });
+		expect(await show('?show=review')).toContain('Approve all that look right (<span id="right">1</span>)');
 		await post('approve-all', await seen());
 		expect(await approved()).toEqual([site, tour]);
 	});
@@ -314,6 +332,19 @@ describe('"Not this band"', () => {
 		expect((await nextJob(env))!.input.rejected).toMatchObject({ pages: expect.not.arrayContaining([tour]) });
 	});
 
+	it('keeps a page that was approved again, also when a later search suggests it too', async () => {
+		await answer();
+		await press('Quiet Circuit', 'search');
+		await press('Quiet Circuit', 'approve-page', tour);
+		await answer({ outcome: 'nothing_found', note: 'Nothing else.' });
+		await press('Quiet Circuit', 'search');
+		const other = found('other', '33333333-2222-4333-8444-555555555555');
+		await answer({ ...other, pages: [...other.pages, found().pages[1]] });
+		await press('Quiet Circuit', 'search');
+		expect(await approved()).toEqual([tour]);
+		expect((await nextJob(env))!.input.rejected).toMatchObject({ pages: expect.not.arrayContaining([tour]) });
+	});
+
 	it.each(['nothing_found', 'could_not_complete'])('can follow %s', async (outcome) => {
 		await answer({ outcome, note: 'Nothing loaded.' });
 		await press('Quiet Circuit', 'search');
@@ -339,6 +370,18 @@ describe('a pasted link', () => {
 		expect(await add('Quiet Circuit', 'https://venue.example.com/list#top')).toBe('opened');
 		expect(await approved()).toEqual(['https://venue.example.com/list']);
 		expect(await row('Quiet Circuit')).toContain('Added by you');
+	});
+
+	it('is "Added by you" only for the person who added it', async () => {
+		await add('Quiet Circuit', 'https://venue.example.com/list');
+		await env.DB.prepare("UPDATE sources SET added_by = 'other'").run();
+		expect(await row('Quiet Circuit')).toContain('venue.example.com/list');
+		expect(await row('Quiet Circuit')).not.toContain('Added by you');
+	});
+
+	it('is refused without any request when it is very long', async () => {
+		expect(await add('Quiet Circuit', `https://example.com/${'x'.repeat(2000)}`)).toBe('refused');
+		expect(fetched).toEqual([]);
 	});
 
 	it.each([
@@ -406,7 +449,12 @@ describe('a public web address', () => {
 		'http://www.example.org/tour?city=1',
 		'https://bücher.example.net/',
 		'https://example.com:443/',
-	])('is accepted: %s', (url) => expect(publicUrl(url)).not.toBeNull());
+		`https://пример.example.com/${'ж'.repeat(400)}?q=ж ж#ж`,
+	])('is accepted, and again as it is stored: %s', (url) => {
+		const stored = publicUrl(url);
+		expect(stored).not.toBeNull();
+		expect(publicUrl(stored!)).toBe(stored);
+	});
 
 	it.each([
 		'',
@@ -437,6 +485,5 @@ describe('a public web address', () => {
 		'https://raresp.net/concerts',
 		'https://www.raresp.net./',
 		'https://anything.someone.workers.dev/mcp/x',
-		`https://example.com/${'x'.repeat(500)}`,
 	])('is refused: %s', (url) => expect(publicUrl(url)).toBeNull());
 });

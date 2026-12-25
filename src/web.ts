@@ -10,13 +10,13 @@ const INTERNAL = /\.(arpa|corp|example|home|internal|intranet|invalid|lan|local|
 // The app itself. Any workers.dev address may be its connector.
 const OWN = /(^|\.)(raresp\.net|workers\.dev)$/;
 
-/** The address as it is stored and fetched, or null when it is not that of a public web page. */
+/**
+ * The address as it is stored and fetched, or null when it is not that of a public web page. A stored
+ * address passes again unchanged. So there is no limit on length here: storing makes some letters longer.
+ */
 export function publicUrl(text: string): string | null {
-	return text.length <= 500 && URL.canParse(text) ? publicHref(new URL(text)) : null;
-}
-
-/** The same rules without the limit on length, which is only for what is stored. */
-function publicHref(url: URL): string | null {
+	if (!URL.canParse(text)) return null;
+	const url = new URL(text);
 	const host = url.hostname.replace(/\.+$/, '');
 	const web = url.protocol === 'https:' || url.protocol === 'http:';
 	// A port that is the usual one is left out by the parser.
@@ -44,7 +44,7 @@ export async function openPage(address: string): Promise<'opened' | 'unopened' |
 			const location = response.status >= 300 && response.status < 400 && response.headers.get('location');
 			if (location) {
 				await response.body?.cancel();
-				const target = publicHref(new URL(location, next));
+				const target = publicUrl(new URL(location, next).href);
 				if (!target) return 'refused';
 				next = target;
 				continue;

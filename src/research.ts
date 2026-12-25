@@ -50,9 +50,9 @@ type Input = { rejected?: { musicbrainz_ids: string[]; pages: string[] } };
 
 export function refuse({ rejected }: Input, result: Result): string | null {
 	if (result.outcome !== 'found') return null;
-	const wrong = new Set(rejected?.pages.map(sameAddress));
+	const wrong = new Set(rejected?.pages.map(samePage));
 	const ids = new Set(rejected?.musicbrainz_ids.map((id) => id.toLowerCase()));
-	if (result.pages.some((page) => wrong.has(sameAddress(page.url))) || ids.has(result.mbid?.toLowerCase() ?? '')) {
+	if (result.pages.some((page) => wrong.has(samePage(page.url))) || ids.has(result.mbid?.toLowerCase() ?? '')) {
 		return 'The result repeats a page or a MusicBrainz ID that is listed as rejected.';
 	}
 	const secret = [...result.pages, ...result.identity_sources].some(({ url }) => {
@@ -66,9 +66,11 @@ export function refuse({ rejected }: Input, result: Result): string | null {
 const site = (url: string) => new URL(url).hostname.split('.').slice(-2).join('.');
 const official = (result: Found) => result.pages.find((page) => page.kind === 'official_site')?.url;
 const sameAddress = (url: string) => {
-	const { hostname, pathname, search } = new URL(url);
-	return hostname.replace(/^www\./, '') + pathname.replace(/\/$/, '') + search;
+	const { hostname, pathname } = new URL(url);
+	return hostname.replace(/^www\./, '') + pathname.replace(/\/$/, '');
 };
+/** Two pages of one site can differ only in the query. */
+const samePage = (url: string) => sameAddress(url) + new URL(url).search;
 const plain = (name: string) => name.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim();
 
 export type Researched = { id: number; name: string; result: Result | null };

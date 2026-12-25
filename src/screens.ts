@@ -170,7 +170,14 @@ const sourceList = (title: string, items: string[]) =>
 	items.length ? `<h2>${title}</h2>\n<ul class="sources">\n${items.join('\n')}\n</ul>\n` : '';
 
 /** The panel that a band's row opens: what was found, and what the person can decide about it. */
-function panel(band: Band, research: Research | undefined, review: ReturnType<typeof reviewOf>, show: string, message: string): string {
+function panel(
+	userId: string,
+	band: Band,
+	research: Research | undefined,
+	review: ReturnType<typeof reviewOf>,
+	show: string,
+	message: string,
+): string {
 	const result = research?.result;
 	const found = result?.outcome === 'found' ? result : null;
 	const fields = { id: band.id, job: research?.job ?? 0, show };
@@ -191,7 +198,7 @@ function panel(band: Band, research: Research | undefined, review: ReturnType<ty
 			`<p class="muted">Identity checked against ${found.identity_sources.map(({ url }) => link(url, host(url))).join(', ')}</p>`,
 	];
 	const watching = review.approved.map((source) => {
-		const notes = [source.kind !== 'added' && host(source.url), source.added_by && 'Added by you', source.reachable === 0 && 'Could not be opened'];
+		const notes = [source.kind !== 'added' && host(source.url), source.added_by === userId && 'Added by you', source.reachable === 0 && 'Could not be opened'];
 		return sourceItem(source, escape(notes.filter(Boolean).join('. ')), ['remove-page'], fields);
 	});
 	const suggested = review.suggestions.map((source) =>
@@ -205,7 +212,7 @@ function panel(band: Band, research: Research | undefined, review: ReturnType<ty
 		suggested.length ? button('approve', 'Approve', 'button') : '',
 		review.searching ? '' : button('search', again, 'plain'),
 	].join('');
-	const address = `<input type="url" name="url" maxlength="500" placeholder="Paste a source URL" aria-label="Source URL for ${escape(band.name)}" autocomplete="off" required>`;
+	const address = `<input type="url" name="url" placeholder="Paste a source URL" aria-label="Source URL for ${escape(band.name)}" autocomplete="off" required>`;
 	return `<div>
 ${about.filter(Boolean).join('\n')}
 </div>
@@ -244,14 +251,14 @@ export async function bandsPage(env: Env, userId: string, query: URLSearchParams
 ${slider('', name, volume)}
 <button type="button" class="link remove" aria-label="Remove ${escape(name)}">Remove</button>
 <div class="detail" id="detail-${id}"${opened ? '' : ' hidden'}>
-${panel(band, research, review, show, opened ? message : '')}
+${panel(userId, band, research, review, show, opened ? message : '')}
 </div>
 </li>`;
 	});
 	const right = waiting.filter(({ review }) => review.status === 'Looks right');
 	const approveAll =
 		show && right.length
-			? `<form method="post" action="/concerts/bands/approve-all">${hidden({ show })}${right.map(({ band, research }) => hidden({ seen: `${band.id}:${research!.job}` })).join('')}<button class="button">Approve all that look right (${right.length})</button></form>\n`
+			? `<form method="post" action="/concerts/bands/approve-all">${hidden({ show })}${right.map(({ band, research }) => hidden({ seen: `${band.id}:${research!.job}` })).join('')}<button class="button">Approve all that look right (<span id="right">${right.length}</span>)</button></form>\n`
 			: '';
 	const filter = (href: string, current: boolean, content: string) =>
 		`<a class="filter" href="${href}"${current ? ' aria-current="page"' : ''}>${content}</a>`;

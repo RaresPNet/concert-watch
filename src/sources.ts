@@ -16,13 +16,19 @@ export type Source = {
 	reachable: number | null;
 };
 
+/** Longer pasted links are refused. */
+const MAX_TYPED = 2000;
+
+/** Whether an approved page may be read. The screen asks this too, so it shows as watched what is read. */
+const readable = (source: { url: string }) => publicUrl(source.url) !== null;
+
 /** The pages that may be read for concerts: approved ones, of bands that someone watches. */
 export async function approvedPages(env: Env): Promise<{ source_id: number; artist_id: number; url: string }[]> {
 	const { results } = await env.DB.prepare(
 		`SELECT id AS source_id, artist_id, url FROM sources
 		WHERE approved = 1 AND artist_id IN (SELECT artist_id FROM watches) ORDER BY id`,
 	).all<{ source_id: number; artist_id: number; url: string }>();
-	return results.filter((page) => publicUrl(page.url));
+	return results.filter(readable);
 }
 
 /** Every decided page, by the band it is of. */
@@ -46,7 +52,8 @@ export function reviewOf(band: Band, research: Research | undefined, others: Res
 			return url && !decided.has(url) ? [[url, { ...page, url }] as const] : [];
 		}),
 	);
-	const approved = sources.filter((source) => source.approved);
+	const approved = sources.filter((source) => source.approved && readable(source));
+	unusable.push(...sources.filter((source) => source.approved && !readable(source)).map((source) => source.url));
 	const reasons = result ? doubts(band, result, others) : [];
 	const searching = !research || research.state === 'waiting';
 	const status = approved.length
@@ -134,7 +141,8 @@ export async function changeSources(env: Env, userId: string, form: FormData): P
 
 /**
  * "Not this band": the pages of the latest search are removed, those the person added or approved
- * again since an earlier search stay, and a new research job says what was wrong. All or nothing, and once: after it, the job that was seen is not the latest.
+ * again since an earlier search stay, and a new research job says what was wrong. All or nothing,
+ * and once: after it, the job that was seen is not the latest.
  */
 async function searchAgain(env: Env, id: number, job: number, research: Research, sources: Source[]): Promise<Said> {
 	const input = JSON.parse(research.input) as { rejected?: { musicbrainz_ids: string[]; pages: string[] } };
@@ -144,10 +152,17 @@ async function searchAgain(env: Env, id: number, job: number, research: Research
 		return url ? [{ ...page, url }] : [];
 	});
 	const latest = new Set(suggested.map((page) => page.url));
-	// The person's own choice: a pasted link, or a page approved again after an earlier search.
-	const kept = new Set(
-		sources.filter((source) => source.approved && (source.added_by || !latest.has(source.url))).map((source) => source.url),
-	);
+	const { results } = await env.DB.prepare(
+		`SELECT value ->> 'url' AS url FROM jobs, json_each(result, '$.pages')
+		WHERE jobs.type = 'research' AND input ->> 'artist_id' = ? AND jobs.id < ?`,
+	)
+		.bind(id, job)
+		.all<{ url: string }>();
+	const earlier = new Set(results.map((page) => publicUrl(page.url)));
+	// The person's own choice: a pasted link, or a page approved again after an earlier search, which
+	// had removed it. It stays that when the latest search suggests the page too.
+	const own = (source: Source) => source.added_by || !latest.has(source.url) || earlier.has(source.url);
+	const kept = new Set(sources.filter((source) => source.approved && own(source)).map((source) => source.url));
 	const pages = [
 		...(input.rejected?.pages ?? []),
 		...latest,
@@ -162,7 +177,7 @@ async function searchAgain(env: Env, id: number, job: number, research: Research
 		env.DB.prepare(
 			`UPDATE sources SET approved = 0
 			WHERE artist_id = ?1 AND added_by IS NULL AND url IN (SELECT value FROM json_each(?3)) AND ${LATEST}`,
-		).bind(id, job, JSON.stringify([...latest])),
+		).bind(id, job, JSON.stringify([...latest].filter((url) => !kept.has(url)))),
 		decide(env, id, job, suggested, 0),
 		env.DB.prepare(`INSERT INTO jobs (type, input) SELECT type, ?3 FROM jobs WHERE id = ?2 AND ${LATEST}`).bind(
 			id,
@@ -175,7 +190,7 @@ async function searchAgain(env: Env, id: number, job: number, research: Research
 
 /** A pasted link is the person's own choice, so it is approved whether or not it opens. */
 async function addSource(env: Env, userId: string, id: number, typed: string): Promise<Said> {
-	const url = publicUrl(typed);
+	const url = typed.length <= MAX_TYPED ? publicUrl(typed) : null;
 	const opened = url ? await openPage(url) : 'refused';
 	if (opened === 'refused') return 'refused';
 	await env.DB.prepare(
