@@ -302,6 +302,15 @@ describe('"Not this band"', () => {
 		expect(await approved()).toEqual([]);
 	});
 
+	it('leaves the new pages undecided when "Approve" was pressed on the old ones', async () => {
+		await answer();
+		const old = await formOf('Quiet Circuit', 'approve');
+		await press('Quiet Circuit', 'search');
+		await answer(found('other', '33333333-2222-4333-8444-555555555555'));
+		await post('sources', old);
+		expect(await approved()).toEqual([]);
+	});
+
 	it('removes nothing while the new search is still running', async () => {
 		await answer();
 		await press('Quiet Circuit', 'search');
