@@ -43,7 +43,7 @@ button.link {
 	text-decoration: underline;
 	text-underline-offset: 4px;
 }
-input[type=search], #add input {
+input[type=search], input[type=url], #add input {
 	box-sizing: border-box;
 	width: min(100%, 22rem);
 	padding: 8px 12px;
@@ -182,8 +182,51 @@ input[type=search], #add input {
 	list-style: none;
 }
 .sources li {
-	padding: 6px 0;
+	display: flex;
+	justify-content: space-between;
+	align-items: center;
+	gap: 0 16px;
+	padding: 2px 0;
 	border-bottom: 1px solid var(--divider);
+}
+.sources form {
+	display: flex;
+	gap: 16px;
+	white-space: nowrap;
+}
+[action$=approve-all] {
+	margin-bottom: 12px;
+}
+.detail form:not(.sources form) {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+	margin: 12px 0;
+}
+.detail input[type=url] {
+	flex: 1;
+	width: auto;
+	min-width: 12rem;
+}
+/* The pink of the main action, on the filters and on "Add source". */
+main a.filter {
+	padding: 4px 14px;
+	border: 1px solid var(--divider);
+	border-radius: 4px;
+	text-decoration: none;
+}
+main a.filter[href$=review] {
+	border-color: var(--accent);
+	color: var(--accent);
+}
+main a.filter[aria-current] {
+	border-color: var(--accent);
+	background: var(--accent);
+	color: var(--on-accent);
+}
+button[value=add] {
+	border-color: var(--accent);
+	color: var(--accent);
 }
 .remove {
 	justify-self: end;

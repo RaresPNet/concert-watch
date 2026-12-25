@@ -201,6 +201,7 @@ describe('a research result', () => {
 	it.each([
 		['MusicBrainz ID', { pages: [{ ...official, url: 'https://other.example.com/' }] }],
 		['official site', { mbid: '99999999-2222-4333-8444-555555555555', pages: [{ ...official, url: 'https://www.quietcircuit.example.com' }] }],
+		['official site', { mbid: '99999999-2222-4333-8444-555555555555', pages: [{ ...official, url: 'https://quietcircuit.example.com/?lang=en' }] }],
 	])('needs a look when another artist was given the same %s', async (what, change) => {
 		await pick(['id2', 'Quiet Circus']);
 		await answer(found);

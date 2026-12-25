@@ -154,6 +154,7 @@ function send(path, fields, done) {
 	});
 }
 list.addEventListener('change', (event) => {
+	if (event.target.type !== 'range') return;
 	const row = event.target.closest('.row');
 	const name = row.querySelector('.name').textContent;
 	send('/concerts/bands/volume', { id: row.dataset.id, volume: event.target.value }, () => 'Saved the volume of ' + name + '.');
@@ -171,7 +172,19 @@ list.addEventListener('click', (event) => {
 	if (!confirm('Stop watching ' + name + '?')) return;
 	send('/concerts/bands/remove', { id: row.dataset.id }, () => {
 		row.remove();
-		document.getElementById('total').textContent = list.children.length;
+		const total = document.getElementById('total');
+		total.textContent = total.textContent - 1;
+		const waiting = document.getElementById('waiting');
+		if (waiting && 'waiting' in row.dataset) waiting.textContent -= 1;
+		// "Approve all that look right" sends one field for each band it counts.
+		const seen = document.querySelector('input[name="seen"][value^="' + row.dataset.id + ':"]');
+		if (seen) {
+			const form = seen.form;
+			seen.remove();
+			const left = form.querySelectorAll('input[name="seen"]').length;
+			document.getElementById('right').textContent = left;
+			if (!left) form.remove();
+		}
 		return 'Removed ' + name + '.';
 	});
 });
