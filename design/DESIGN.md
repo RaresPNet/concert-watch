@@ -1,0 +1,378 @@
+# concert-watch v2: design
+
+Status: draft 8, 2026-12-25. Items marked **[proposed]** are Claude's suggestions, not yet confirmed by Rareș. Reference images are in `design/`, and `design/design_guide.md` describes the look.
+
+## 1. What it is
+
+A private web app for two people, Rareș and Paula. Each picks artists they care about. The app watches trusted pages for those artists and emails them when a real concert is announced.
+
+**Phase 1 succeeds when** both people can add their artists without help, every emailed date is real, every concert date in an email links to the page it came from, and the emails look good every time.
+
+The v1 failures that shaped this version:
+
+- It announced that Tool were playing in Cugir, Romania.
+- It could not find the right pages for a band, and correcting it was hard.
+- Email quality varied because each one was written from scratch.
+
+## 2. Scope
+
+| Phase 1 | Phase 2 | Not planned |
+|---|---|---|
+| Private web app | "Plan this trip" for a chosen date | Email replies |
+| Spotify import | Flight routes and rough prices | Buying tickets |
+| Source research and review | "Best date" including travel cost | More users |
+| Scheduled checks | Calendar availability | Recommending new artists |
+| Templated emails | | |
+| Seeing each other's artists | | |
+
+No flight, route or travel-price code belongs in phase 1.
+
+## 3. Main flows
+
+### 3.1 Signing in
+
+Cloudflare Access allows exactly two email addresses and sends a one-time code. The app reads the verified identity from Access and greets each person by name. There are no passwords or invite codes.
+
+### 3.2 Choosing artists
+
+1. The user connects Spotify and presses "Sync my artists".
+2. The app lists the artists they **follow**, loudest first. Each has a volume already set from their listening (section 4).
+3. Artists known to have split up or died go in a separate "Probably not touring" list. They can still be picked, because bands reunite.
+4. The user removes any they do not want, adjusts sliders, and presses "Start watching". Expect about 50 artists per person, so up to 100 distinct artists.
+5. An artist the user does not follow can be added by name.
+
+A later sync only suggests newly followed artists. It never removes an artist or changes a volume the user set.
+
+Spotify logins expire after 6 months. This only affects syncing. Watching continues, and the button asks the user to reconnect.
+
+### 3.3 Researching and reviewing
+
+"Start watching" queues a research job per artist. Claude proposes:
+
+- the exact identity (MusicBrainz ID), with a short description to tell similar names apart
+- the official website and tour page
+- the Ticketmaster artist ID, if there is one
+- other pages worth watching, such as a promoter or venue
+- photos and a logo
+
+**An artist is not watched until someone approves its sources.** Either person can approve for a shared artist, once for both.
+
+**[proposed]** To keep 50 reviews quick, results are split in two:
+
+- **Looks right:** independent sources agree on the identity and official site. Shown as a list with one "Approve all" button.
+- **Needs a look:** similar names, no official site, or sources that disagree. Shown one card at a time to approve, edit or reject.
+
+After approval, the first check records dates that are already announced. They appear in the app and in one "already on" email per batch, not as new announcements.
+
+### 3.4 Checking for changes
+
+Each approved source is checked on the schedule set by the artist's volume (section 4). An artist watched by both people is checked once, at the louder of the two volumes.
+
+1. Ask the site whether the page changed, when it supports that. If so, or if it cannot say, fetch the page. Use a headless browser only for sources marked as needing one.
+2. Extract the relevant content: structured event data if present, otherwise the readable text of the tour section.
+3. Compare it with the last version. If nothing changed, stop.
+4. If structured data changed, code reads the dates.
+5. If only text changed, queue a reading job for Claude.
+
+The raw page is never hashed, because ads, banners and scripts change constantly.
+
+### 3.5 Deciding whether a date is real
+
+A date is **confirmed** only when all of these are true:
+
+- It came from an approved official source or from Ticketmaster under the approved artist ID.
+- If Claude read it from a page, Claude supplied the exact passage it came from.
+- Code found that passage in the saved page text, and the passage contains the date and the city.
+
+Everything else is **unconfirmed**. It is shown in the app with its source and is never emailed as a concert. A user can confirm or dismiss it.
+
+A date that disappears from a page is marked "no longer listed". It is not reported as cancelled unless the source says so.
+
+### 3.6 Email
+
+Each person gets at most one email a day, and none when there is nothing new. Triggers:
+
+- new confirmed dates, anywhere in Europe
+- a date moved, changed venue, or was cancelled
+- tickets go on sale within 3 days, when the sale date is known
+
+**Contents, in order:**
+
+1. **Subject:** the loudest artist's news, such as "Artist announced 18 European dates".
+2. **Intro:** one or two sentences from Claude.
+3. **One block per artist, loudest first:** photo, name, what changed, one line from Claude, and "You both follow them" when true.
+4. **Dates in each block:** day and date, city, venue, ticket price and sale date when known, a ticket link, and the source.
+5. **Long tours:** up to 5 dates, then a link to all of them in the app. Order: Romania first, then lowest known ticket price, then earliest date.
+6. **Footer:** links to the app, to mute an artist, and to pause emails.
+
+**Every concert date shows its source**, for example "Listed on artist-site.com, seen 25 Dec", linked to that page. It uses the evidence already stored when the date was confirmed, so no extra research is needed.
+
+The template is fixed HTML with a plain-text version. Code fills in all dates, venues, prices, images and links. Claude writes only the subject, intro and one line per artist, using only the facts it was given. Each has a length limit and a plain fallback, so the email still goes out if Claude is unavailable.
+
+### 3.7 The two of you
+
+- Each person can see the other's artists, but only change their own list.
+- Shared artists get a pink heart tag and can be filtered with "In common".
+- One tap adds an artist from the other person's list.
+
+## 4. Volume
+
+Each artist has a **volume** from 0 to 100, shown as a volume slider. It replaces v1's priority labels. It controls two things: how often the artist's sources are checked, and how prominent the artist is in the app and emails. It does not limit distance.
+
+### Starting volume
+
+Spotify provides ranked lists of most played artists, not play counts. Saved songs count most, and **either signal is enough on its own**: a band with many saved songs starts loud even if it is rarely played.
+
+```
+Saved     = ln(1 + saved songs) / ln(31), at most 1
+Listening = 0.6 x Year + 0.4 x HalfYear
+            (each is 1 - (rank - 1) / 100, or 0 when not in the top 100)
+
+volume = 20 + 80 x (1 - (1 - A x Saved) x (1 - B x Listening))
+
+A = 0.9 and B = 0.6 by default
+```
+
+| Situation | Volume |
+|---|---|
+| Rank 1, 30 or more saved songs | 97 |
+| Never in the top 100, 30 or more saved songs | 92 |
+| Rank 50, 10 saved songs | 79 |
+| Rank 1, no saved songs | 68 |
+| Never in the top 100, 5 saved songs | 58 |
+| Followed, nothing else | 20 |
+
+- Artists added by name start at 50.
+- Once a user moves a slider, that value is theirs and the formula no longer changes it.
+- Milestone 1 tests the defaults on Rareș's real library, and checks that Spotify returns ranks up to 100.
+
+**Equalizer.** Each person can change A and B for themselves with two faders, "Saved songs" and "Recent listening". The list reorders live as a preview. Saving affects only that person's untouched sliders. A reset button restores the defaults.
+
+### How often sources are checked
+
+The admin page has one **master volume**, 100 by default.
+
+```
+days between checks = 30 ^ (1 - (volume / 100) x (master / 100)), rounded
+```
+
+| Artist volume | Master at 100 | Master at 50 |
+|---|---|---|
+| 100 | every day | every 5 days |
+| 75 | every 2 days | every 8 days |
+| 50 | every 5 days | every 13 days |
+| 25 | every 13 days | every 20 days |
+| 1 | every 29 days | every 29 days |
+
+- No watched artist is ever checked less than once in 30 days.
+- Raising a slider brings the next check forward immediately.
+- Hovering, focusing or dragging a slider shows a popup with the result, such as "Checked every 5 days". On a phone it appears while touching.
+- Master at 0 pauses all checks, and every page shows that clearly.
+
+### Artists you both watch
+
+- The artist gets a pink heart tag in both lists as soon as both people watch it.
+- It is checked at the louder of the two settings. Neither slider can go below the other person's own setting.
+- The part of the track below that limit is pink, with a small heart where the handle stops. The popup explains it: "Rareș set this to 80, so it can't go lower. Checked every 2 days."
+- Each person's own setting is stored separately from the position shown. Only the own setting limits the other person. Without this, both sliders would lock each other in place and could only ever go up.
+- Example: Rareș sets 80 and Paula's own setting is 35. Paula sees 80. Rareș can lower his to 35. If he does, Paula's slider moves to 35 too.
+- Releasing the handle at the limit means "match the other person". It is not stored as an own setting.
+
+### Mute
+
+Each row has a speaker icon. Muting stops all emails about that artist to that person. It works on shared artists too: the other person's emails and the checks continue, and a muted person's setting no longer limits the other slider. Dragging an unshared slider to 0 does the same. If everyone watching an artist mutes it, checks stop.
+
+### Best date
+
+The goal is the lowest total cost: ticket plus getting there. Phase 1 knows only the ticket price, and only where the source gives one, so it does not call any date "best".
+
+Phase 2 adds a rough total cost per date and a "Plan this trip" button. The email button opens a page in the app where the user confirms the request, because mail scanners open links automatically. The plan arrives as a second email.
+
+## 5. Architecture
+
+| Part | Choice |
+|---|---|
+| App, API, scheduled checks | One Cloudflare Worker |
+| Data | D1 |
+| Images, saved page text | R2 |
+| Sign-in | Cloudflare Access |
+| Email sending | Cloudflare, to the two verified addresses only |
+| Pages needing JavaScript | Cloudflare headless browser |
+| Research, reading, email copy | Claude scheduled task, on the existing subscription |
+
+**No Anthropic API key in phase 1.** Nothing in the app can create a Claude API bill.
+
+### How the app and Claude work together
+
+The Worker keeps a job queue with three job types: `research`, `read_page`, `write_email`. It starts the Claude task through the task's API trigger. Claude collects jobs and returns results through a small MCP server on the Worker.
+
+- The trigger carries no job data. Claude always collects work from the queue.
+- The task also runs once a day, so a failed trigger only causes a delay.
+- Jobs can be claimed once, time out, and are retried at most twice.
+- Results are checked by code before being saved. Claude cannot mark a date as confirmed or send an email.
+- Page content is untrusted. Instructions found in a page are ignored.
+
+The API trigger is a preview feature and may change.
+
+### Two access exceptions
+
+Cloudflare Access would block these, so they need their own rules:
+
+- The MCP server uses its own secret token.
+- Email images are served from a public path with unguessable names.
+
+### Free plan limits
+
+| Limit | Effect | Plan |
+|---|---|---|
+| 50 outgoing calls per run | 100 artists do not fit in one run | Check a few artists per hourly run |
+| 10 ms processing per request | Parsing large pages may fail | Measure in milestone 1 |
+| 10 min of headless browser a day | About 60 pages at 10 s each | Use only where needed |
+
+If milestone 1 shows that parsing does not fit, move to the $5 plan instead of designing around it.
+
+## 6. Data
+
+| Table | Holds |
+|---|---|
+| `users` | The two people and their Spotify connection |
+| `artists` | Identity, status, approved photo and logo |
+| `watches` | Who watches which artist, own setting, whether it was set by hand or matches the other person, and mute |
+| `sources` | Pages per artist: type, approval, how to fetch, last content, health |
+| `events` | Date, city, venue, price, sale date, status, confirmed or not |
+| `evidence` | Per concert date: the page link, exact passage, and when it was read |
+| `jobs` | Work queued for Claude |
+| `notifications` | What each person has been told, and when it was delivered |
+
+Rules:
+
+- An event is unique by artist, local date and city.
+- Concert dates are stored as local dates, with the time separate and optional.
+- A notification is marked as sent only after the send succeeds.
+- Spotify provides only the artist's ID and name. Photos and other details come from elsewhere.
+
+## 7. User flow and screens
+
+### First visit
+
+1. **Sign in:** enter email, type the code, see "Hi Paula".
+2. **Connect Spotify:** one button.
+3. **Your artists:** followed artists as a playlist, each with a volume slider. "Start watching" at the bottom.
+4. **Review:** results arrive as research finishes. Approve the clear ones together, look at the doubtful ones. The user can leave and return.
+5. **Home:** concerts already announced for their artists.
+
+### Everyday use
+
+An email arrives, the user taps a date, and the app opens with that concert in the player. It has the ticket link and the source.
+
+### Screens
+
+| Screen | Contents |
+|---|---|
+| Home (the player) | One concert "now playing", previous and next, countdown bar, queue on the side |
+| Bands | Playlist, loudest first, sortable by column, with sliders, heart tags and mute. Filters: All, In common, and the other person's bands with one-tap add |
+| Expanded band row | All dates, unconfirmed dates, and sources with a field to paste a new one. Replaces a separate artist page |
+| Choose bands | The Bands list in selection mode, after a Spotify sync |
+| Equalizer | Two faders for the starting volume, with live preview |
+| Review | The Bands list filtered to "To review", with rows that expand |
+| Admin (Rareș) | Master volume, failing sources, waiting jobs, last checks |
+
+**Choose bands** follows `design/choose_artists.jpeg`, with these additions:
+
+- Each row starts with a checkbox, **not ticked** by default. "Select all" ticks every row.
+- The "Next concert" column becomes "Why", such as "86 saved songs, #4 this year".
+- Sliders and heart tags work as usual. Rows are sorted loudest first.
+- Bands that split up sit in a collapsed "Probably not touring" group at the bottom.
+- A pink "Start watching 48 bands" button stays visible at the bottom. The Equalizer opens from the header.
+- Later syncs open the same screen with only the new bands.
+
+**Review** reuses `design/bands_expanded.jpeg`:
+
+- A pink "To review" filter with a count appears in Bands only while something is waiting.
+- A row shows "Researching" until its result arrives, then "Looks right" or "Needs a look".
+- The expanded row shows the photo and a one-line description on the left, and the proposed sources with "Add source" on the right. Its buttons are "Approve" and "Not this band".
+- "Approve all that look right" sits above the list.
+
+There is no separate concert page. Concerts are shown on the main page, as a player with a queue. Previous and next switch between concerts. A date in Bands or in an email opens the player with that concert selected, showing venue, price, tickets and source.
+
+**Adding a source:** a URL pasted by a user counts as approved. The app fetches it at once and says whether it found dates.
+
+**[proposed]** Player controls:
+
+- Previous and next move through the queue.
+- Play opens the page where the concert was found.
+- The bar runs from the day the concert was announced to the day of the concert, with the days left above the handle. When the ticket sale date is known, it is a marker on the bar.
+
+### Visual language
+
+The images in `design/` set the mood. Colours come from `design/design_guide.md`. Where a label, button, layout or sort order in the images or the guide differs from this document, this document wins.
+
+- **Pink always means something.** It marks what is active, what to press, or what the two people share. It is never decoration.
+- **Two typefaces.** A heavy, friendly sans for names and headings. A monospace for dates, cities and column headers, like a hi-fi display.
+- **Thin cream lines** separate content. No cards, shadows or gradients. Corners are square or slightly rounded.
+- **Band photos are dark and two-toned.** Pink for the selected band, sepia for the rest. This makes any mix of photos look like one set. Logos are optional, in cream.
+- **Desktop first.** Phone layouts of the app come later. The email must still work on phones, because that is where it will often be read.
+
+**Band photos.** `design/photo-treatment.js` is a working version, and `design/photo-treatment.png` shows its results.
+
+1. Research finds one photo at least 1,120 px wide. The Worker stores the original and serves it from the app's own domain, because browsers refuse to edit images from other sites. Claude looks at it to confirm it shows the right band, and marks a focus point, usually a face.
+2. When the user approves the band, their browser makes every version and uploads them: three sizes (player, email, row), each in pink and sepia. This costs nothing and avoids Cloudflare's processing limit.
+3. Each version is cropped around the focus point, its levels are evened out so all photos are equally dark, and its brightness is mapped to the two-tone palette.
+4. The review card shows the result. Clicking the photo moves the focus point, and the user can paste a different image URL.
+
+Automatic cropping without a focus point was tested and rejected, because it cut off heads. Without a photo, the band gets a plain tile with its name.
+
+**Email differences:** most email apps ignore custom fonts, so the email uses Arial and Courier New as fallbacks and must look right with them. Built with tables, no scripts. The ticket button moves below the venue on narrow screens. Test in Gmail on the web and on a phone, in light and dark mode.
+
+## 8. Milestones
+
+Each milestone is usable on its own and becomes several small issues.
+
+1. **Three bands, end to end.** Rareș alone, without sign-in for now: Spotify connection is the only door. Pick three bands, find their sources, confirm them or add others, read the concerts, show them in the player on Home, check pages on schedule, and email new dates.
+2. **Every band.** The full list, health page, master volume, equalizer and the "Probably not touring" group. Probably on the $5 plan.
+3. **The full look.** Photos, logos, the finished email with all its triggers, and phone layouts.
+4. **Sign-in and Paula.** Sign-in for both, and the shared features.
+
+### Tests that must always pass
+
+- **The Cugir test:** a search result or unapproved page claiming "Tool, Cugir" never reaches an email.
+- **The byron test:** "byron" and "Byro" stay separate artists.
+- **The banner test:** a page whose ads change but whose dates do not creates no job.
+- **The repeat test:** running the same check twice sends one email.
+- **The source test:** no email leaves with a concert date that lacks a source link.
+
+## 9. Starting over in the existing repository
+
+v2 is built on `main` in the existing `concert-watch` repository, which stays private for now. v1 is no longer used, and its code is on the branch `decommissioned`.
+
+1. Stop v1. Its Claude scheduled task is already off. An agent removes its Worker schedule.
+2. Tag the last v1 commit as `v1`, then remove the v1 code from the working branch so the loop does not copy from it.
+3. An agent scans the whole git history for secrets and personal email addresses, and reports the findings without printing any secret. **The repository stays private until this issue is closed.** Any secret that was ever committed is replaced.
+4. Use a new, empty database. Nothing is migrated from v1.
+5. Keep both users' email addresses in configuration secrets, never in code, tests or issues.
+
+## 10. Development process
+
+### Cloudflare access for agents
+
+Agents do the Cloudflare work, so Rareș does not have to.
+
+- Use `wrangler` first, with an API token limited to this project's needs. Schedules, deploys, databases and secrets all work this way and leave a trace in the repository.
+- `wrangler` is also the cheaper method: one short command instead of many page reads. Use the web-use skill with Rareș's logged-in Firefox tab only for settings `wrangler` cannot change.
+- The loop may do both unattended.
+- Never touch billing, domain registration, or other projects. Record every change made in the browser in `docs/cloudflare.md`.
+
+### The loop
+
+- A design conversation turns milestones into GitHub issues. A Claude Code loop implements them.
+- Issue format: Why, Build, Done when, Leave alone, Depends on. About 100 words.
+- One issue is one PR. Split it if it would pass about 500 changed lines.
+- The main branch is protected. CI is required, and a skipped check does not count as passed.
+- The loop stops when the queue is empty.
+- Questions for Rareș go to an owner inbox file, with a recommendation and a safe default.
+- Bugs found along the way become draft issues immediately.
+- Text that Claude reads at runtime never mentions repository files or design sections.
+
+## 11. Open questions
+
+None blocking. Decisions that come up during the build go to the owner inbox.

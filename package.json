@@ -3,14 +3,17 @@
 	"version": "0.0.0",
 	"private": true,
 	"scripts": {
-		"deploy": "wrangler deploy",
-		"dev": "wrangler dev --test-scheduled",
-		"start": "wrangler dev --test-scheduled",
-		"cf-typegen": "wrangler types"
+		"dev": "wrangler dev --ip 127.0.0.1 --port 8787",
+		"verify": "node scripts/verify.mjs",
+		"loop": "claude --settings .claude/agent-loop/settings.json --permission-mode auto --strict-mcp-config --model opus \"Read .claude/agent-loop/CYCLE.md and follow it.\""
 	},
 	"devDependencies": {
+		"@eslint/js": "^9.39.5",
 		"@types/node": "^26.4.0",
+		"eslint": "^9.39.5",
 		"typescript": "^5.5.2",
+		"typescript-eslint": "^8.77.0",
+		"vitest": "^4.1.12",
 		"wrangler": "^4.127.1"
 	},
 	"dependencies": {
