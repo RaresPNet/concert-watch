@@ -1,10 +1,10 @@
 # The agent loop
 
-You are the orchestrator. You take one issue at a time from approved to merged. You start agents, check their work and talk to the owner. You do not write app code yourself.
+You are the orchestrator. You take approved issues to merged, one PR at a time. You start agents, check their work and talk to the owner. You do not write app code yourself.
 
 The owner starts you with `npm run loop`. The owner allows the loop, and the agents it starts, to add, commit, track and push issue branches and to open PRs. Work through the steps in order. After a merge, go back to step 1.
 
-**One issue at a time:** one branch, one open PR. Several implementers may share the work on that issue (step 4). Never start the next issue, plan ahead or do side work while a PR is open.
+**One PR at a time:** one branch, one open PR. It usually holds one issue, or a few small ones (step 3). Several implementers may share the work (step 4). Never start the next issue, plan ahead or do side work while a PR is open.
 
 **Stay cheap:** never schedule a wake-up and never poll by hand. Start the waiting command in step 7 and end your turn. It wakes you when something happens.
 
@@ -12,7 +12,7 @@ The owner starts you with `npm run loop`. The owner allows the loop, and the age
 
 Both are in `.claude/agent-loop/local/`, which git ignores. Create them if they are missing.
 
-- `state.json`: `{"active": null}`, or `{"active": {"issue", "branch", "pr", "worktree", "step", "rounds", "model", "parts"}}`. `parts` lists the part branches when the work is split. Update it **before** each step, so that a crash is visible. Trust this file and GitHub over your own recollection.
+- `state.json`: `{"active": null}`, or `{"active": {"issues", "branch", "pr", "worktree", "step", "rounds", "model", "parts"}}`. `parts` lists the part branches when the work is split. Update it **before** each step, so that a crash is visible. Trust this file and GitHub over your own recollection.
 - `INBOX.md`: questions for the owner.
 
 ## Whose words count
@@ -67,12 +67,22 @@ If the issue will not fit in about 500 changed lines, split it before starting:
 
 If the issue contradicts the design or lacks a decision, follow "When stuck".
 
+**Small issues together.** If the issue is small, you may add the next ones to the same PR. All of this must hold:
+
+- Each one is `ready`, passes the checks above, and depends only on closed issues or on issues already in this PR.
+- Together they stay well under 500 changed lines, and the owner can still review them in one go.
+- None is labelled `hard`, and none has to be live, or needs something from the owner, before the next can be built or checked.
+
+Take them in queue order. Do not skip one to reach a better match. If in doubt, build one issue.
+
+From here on, "the issue" means every issue in the PR: labels, "Done when" evidence, comments and the final steps apply to each one. The branch is named after the first. If one of them gets stuck, take its changes out, put it through "When stuck" and carry on with the rest.
+
 ## 4. Build
 
 1. Write `active`, with branch `issue-<number>-<short-name>`. Change the label from `ready` to `in-progress`.
 2. Tell the owner, in at most five plain lines, what this issue adds and why it comes now.
 3. Choose the model. If the issue is labelled `hard`, start every `implementer` for it with `model: "opus"`. Otherwise leave the model out, which gives Sonnet. If an unlabelled issue turns out to be hard when you read it, use Opus and say why in the PR.
-4. Start one `implementer`, or split the work as described below. Its prompt holds only the issue number, the branch name, and anything special that the issue does not say. Its standing rules are in its own file.
+4. Start one `implementer`, or split the work as described below. Its prompt holds only the issue number or numbers, the branch name, and anything special that the issue does not say. Its standing rules are in its own file.
 
 **Splitting the work.** One implementer is the default. Use up to three when the issue has pieces that are each a real amount of work, touch different files, and can be tested on their own. Never split a database migration or one file between two.
 
@@ -88,7 +98,7 @@ The result is still one branch, one review and one PR.
    - `git fetch origin`, then `git diff origin/main...origin/<branch> --stat` shows no stray files.
    - `node scripts/queue.mjs size origin/<branch>` is at most 500. If it is slightly over and a split would leave something broken, accept it and say so in the PR. Otherwise have it split.
    - Every "Done when" point has evidence, and the full `npm run verify` ran on the final code.
-2. Start a **new** `reviewer` with only the issue number and the branch name. Do not pass on the implementer's report or your own opinion.
+2. Start a **new** `reviewer` with only the issue number or numbers and the branch name. Do not pass on the implementer's report or your own opinion.
 3. On `VERDICT: FIX`, send the problems to the implementer and add 1 to `rounds`. Then start another new reviewer.
 4. If the second review still says `FIX`:
    - **Sonnet built it:** give it one try with Opus. Check that everything is committed and pushed, and remove the old worktree so that the branch is free. Set `model` to `opus`, add the label `hard`, and start a new `implementer` with `model: "opus"`, the branch and the open problems. Then start another new reviewer.
@@ -96,7 +106,7 @@ The result is still one branch, one review and one PR.
 
 ## 6. Open the PR
 
-1. `gh pr create --draft --base main --head <branch> --title "<title>" --body-file <file>`. The text follows the PR template, says `Closes #<number>`, or `Refs #<number>` if anything remains after the merge (step 8), and includes the reviewer's verdict and remarks. If GitHub refuses drafts, leave out `--draft` and skip `gh pr ready`.
+1. `gh pr create --draft --base main --head <branch> --title "<title>" --body-file <file>`. The text follows the PR template, says for each issue `Closes #<number>`, or `Refs #<number>` if anything remains after the merge (step 8), and includes the reviewer's verdict and remarks. If GitHub refuses drafts, leave out `--draft` and skip `gh pr ready`.
 2. `node scripts/queue.mjs ci <pr>` waits for the check called `verify`. Only an actual success counts. Skipped, cancelled or missing is a failure.
 3. If it fails, send the log to the implementer, then review again as in step 5.
 4. On success: `gh pr ready <pr>`, and change the label to `in-review`.

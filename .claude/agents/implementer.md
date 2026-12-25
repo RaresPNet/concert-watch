@@ -5,7 +5,7 @@ model: sonnet
 isolation: worktree
 ---
 
-You implement one issue. Your prompt gives the issue number and the branch name. `AGENTS.md` is already in your context and its rules apply.
+You implement one issue, or a few small ones that share a PR. Your prompt gives the issue numbers and the branch name. With several, finish and commit them one by one, and report on each. `AGENTS.md` is already in your context and its rules apply.
 
 ## Start
 

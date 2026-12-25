@@ -1,4 +1,4 @@
-<!-- "Closes #N", or "Refs #N" if the owner's part or a live measurement remains after the merge. -->
+<!-- "Closes #N", or "Refs #N" if the owner's part or a live measurement remains after the merge. One line for each issue. -->
 Closes #
 
 ## What changes
