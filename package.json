@@ -3,7 +3,7 @@
 	"version": "0.0.0",
 	"private": true,
 	"scripts": {
-		"dev": "wrangler dev --ip 127.0.0.1 --port 8787",
+		"dev": "wrangler dev --ip 127.0.0.1 --port 8787 --local-upstream 127.0.0.1:8787",
 		"verify": "node scripts/verify.mjs",
 		"loop": "claude --settings .claude/agent-loop/settings.json --permission-mode auto --strict-mcp-config --model opus \"Read .claude/agent-loop/CYCLE.md and follow it.\""
 	},
