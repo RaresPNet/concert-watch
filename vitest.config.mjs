@@ -11,4 +11,12 @@ const images = {
 	},
 };
 
-export default defineConfig({ plugins: [images], test: { include: ['test/**/*.test.ts'] } });
+export default defineConfig({
+	plugins: [images],
+	test: {
+		include: ['test/**/*.test.ts'],
+		// Node 22 has a fault: after a few thousand calls, `URL.canParse` returns false for some addresses
+		// that are not in English. The app runs in workerd, not Node, so only the tests would see it.
+		execArgv: ['--no-turbo-fast-api-calls'],
+	},
+});
