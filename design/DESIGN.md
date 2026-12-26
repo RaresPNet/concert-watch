@@ -104,7 +104,7 @@ Each person gets at most one email a day, and none when there is nothing new. Tr
 
 1. **Subject:** the loudest artist's news, such as "Artist announced 18 European dates".
 2. **Intro:** one or two sentences from Claude.
-3. **One block per artist, loudest first:** photo, name, what changed, one line from Claude, and "You both follow them" when true.
+3. **One block per artist, loudest first:** photo (the wide one, pink when both watch the band and sepia otherwise; until it is made, the small one from Spotify), name, what changed, one line from Claude, and "You both follow them" when true.
 4. **Dates in each block:** day and date, city, venue, ticket price and sale date when known, a ticket link, and the source.
 5. **Long tours:** up to 5 dates, then a link to all of them in the app. Order: Romania first, then lowest known ticket price, then earliest date.
 6. **Footer:** links to the app, to mute an artist, and to pause emails.
