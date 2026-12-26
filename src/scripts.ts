@@ -158,8 +158,81 @@ async function treat() {
 	}
 	treating = false;
 }
-const watchPhoto = (tile) => !tile.classList.contains('none') && nearby.observe(tile);
+// A tile with stored pictures needs nothing.
+const watchPhoto = (tile) => !tile.classList.contains('none') && !tile.firstElementChild && nearby.observe(tile);
 document.querySelectorAll('.bands .photo').forEach(watchPhoto);
+`;
+
+// Makes the versions of the bands that lack some and uploads them, one band at a time, once the page is
+// usable. Not while the tab is hidden, and only in one tab of a browser.
+export const MAKE_PHOTOS_SCRIPT = `
+(() => {
+const shown = () => new Promise((done) => {
+	const look = () => {
+		if (document.hidden) return;
+		document.removeEventListener('visibilitychange', look);
+		done();
+	};
+	document.addEventListener('visibilitychange', look);
+	look();
+});
+const load = async (address) => {
+	const image = new Image();
+	image.crossOrigin = 'anonymous';
+	image.src = address;
+	await image.decode();
+	return image;
+};
+const report = (fields) => fetch('/concerts/bands/photos/failed', { method: 'POST', body: new URLSearchParams(fields) });
+async function make(band) {
+	const { treatPhoto } = await import('${PHOTO_TREATMENT}');
+	const images = new Map();
+	for (const { kind, width, height, tone, source, from } of band.versions) {
+		await shown();
+		if (!images.has(source)) {
+			try {
+				images.set(source, await load(source));
+			} catch (error) {
+				// A header that does not load, when the square does, is given up. The next list has the square.
+				if (source === band.header && band.square && await load(band.square).catch(() => null)) {
+					return report({ id: band.id, header: source });
+				}
+				throw error;
+			}
+		}
+		const canvas = treatPhoto(images.get(source), { size: { width, height }, tone, focus: band.focus });
+		const body = await new Promise((done) => canvas.toBlob(done, 'image/jpeg', 0.82));
+		const response = await fetch('/concerts/bands/photos/upload?' + new URLSearchParams({ id: band.id, kind, from }), { method: 'POST', body });
+		// 409: the photo changed meanwhile. 404: the band was removed.
+		if (response.status === 409 || response.status === 404) return;
+		if (!response.ok) throw new Error('not stored');
+	}
+}
+async function makeAll() {
+	const seen = new Set();
+	for (;;) {
+		await shown();
+		const response = await fetch('/concerts/bands/photos/missing');
+		if (!response.ok) return;
+		// A band that is listed again after a change of its photo is made on the next visit.
+		const band = (await response.json()).find((band) => !seen.has(band.id));
+		if (!band) return;
+		seen.add(band.id);
+		try {
+			await make(band);
+		} catch {
+			await report({ id: band.id });
+		}
+	}
+}
+const start = () => setTimeout(() => {
+	const run = () => makeAll().catch(() => {});
+	if (navigator.locks) navigator.locks.request('photos', { ifAvailable: true }, (lock) => lock && run());
+	else run();
+}, 1000);
+if (document.readyState === 'complete') start();
+else addEventListener('load', start);
+})();
 `;
 
 export const CHOOSE_SCRIPT = `

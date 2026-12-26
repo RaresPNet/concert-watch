@@ -107,11 +107,11 @@ describe('asking Spotify for the photos of watched bands', () => {
 		expect(await run()).toEqual(['/v1/artists/band1']);
 	});
 
-	it('leaves out bands that nobody watches, that Spotify does not know, or that have a photo', async () => {
+	it('leaves out bands that nobody watches, that Spotify does not know, or that have both photos', async () => {
 		await band(1, false);
 		await band(2, true, null);
 		await band(3);
-		await env.DB.prepare('UPDATE artists SET photo = ? WHERE id = 3').bind(address('kept')).run();
+		await env.DB.prepare('UPDATE artists SET photo = ?1, square = ?1 WHERE id = 3').bind(address('kept')).run();
 		expect(await run()).toEqual([]);
 	});
 
@@ -229,7 +229,10 @@ describe('the photo in a row', () => {
 		await env.DB.prepare('DELETE FROM spotify_artists').run();
 		const [row] = rows(await read('/bands'));
 		expect(row).toContain(tile(address('a-160')));
+		// Once more, for the largest square. The thumbnail's address stays.
+		expect(await run()).toEqual(['/v1/artists/a']);
 		expect(await run()).toEqual([]);
+		expect(rows(await read('/bands'))[0]).toContain(tile(address('a-160')));
 	});
 
 	const set = (id: number, found: string | null, after: number) =>

@@ -11,6 +11,8 @@ interface Env {
 	OWNER_EMAIL: string;
 	PAULA_EMAIL?: string;
 	DIGEST_FROM_ADDRESS: string;
+	/** The key of the service that finds header images. Without it, none is asked for. */
+	RAPIDAPI_KEY?: string;
 	/** What Paula reads on her first visit. Private. Without it, her page has no message. */
 	WELCOME_MESSAGE?: string;
 }

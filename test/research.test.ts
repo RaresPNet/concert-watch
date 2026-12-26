@@ -265,7 +265,8 @@ describe('a research result', () => {
 
 	it('changes nothing about the artist, so nothing can use it unapproved', async () => {
 		await answer(found);
-		expect(await env.DB.prepare('SELECT * FROM artists').first()).toEqual({ id: expect.any(Number), spotify_id: 'id1', name: 'Quiet Circuit', photo: null, photo_after: 0 });
+		expect(await env.DB.prepare('SELECT * FROM artists').first()).toEqual({ id: expect.any(Number), spotify_id: 'id1', name: 'Quiet Circuit', photo: null, photo_after: 0,
+			square: null, header: null, header_after: 0, use_square: 0, focus_x: 0.5, focus_y: 0.35, make_after: 0 });
 	});
 });
 

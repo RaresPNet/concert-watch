@@ -8,6 +8,7 @@ import { decideConcert, readPages } from './concerts';
 import { importOf, importStep, restartImport, type Import } from './import';
 import { admit, hasWatched, personOf, type Person } from './people';
 import { fetchPhotos, photoStates } from './photos';
+import { failed, fetchHeaders, removePhotos, servePhoto, toMake, upload } from './versions';
 import { connectPage, page, progressText, waitText } from './page';
 import { bandsPage, choosePage, homeContent, theirsPage, welcomePage } from './screens';
 import { cookie, endSessions, readCookie, sessionUser, startSession } from './session';
@@ -91,6 +92,14 @@ const ACTIONS = new Map<string, (env: Env, userId: string, form: FormData) => Pr
 		},
 	],
 	[
+		'/concerts/bands/photos/failed',
+		async (env, userId, form) => {
+			const header = form.get('header');
+			await failed(env, userId, Number(form.get('id')), header === null ? null : String(header));
+			return new Response(null, { status: 204 });
+		},
+	],
+	[
 		'/concerts/bands/remove',
 		async (env, userId, form) => {
 			await unwatch(env, userId, String(form.get('id')));
@@ -165,6 +174,21 @@ export default {
 			return userId ? step(env, userId) : Response.json({ goto: '/concerts' }, { status: 401 });
 		}
 
+		// Without a login: emails show these.
+		if (url.pathname.startsWith('/concerts/photos/')) return (await servePhoto(env, request, url.pathname)) || notFound();
+		// Its body is the image, not a form.
+		if (url.pathname === '/concerts/bands/photos/upload') {
+			if (request.method !== 'POST' || request.headers.get('origin') !== url.origin) return notFound();
+			const userId = await sessionUser(env, request);
+			return userId ? upload(env, userId, request, url.searchParams) : Response.json({ goto: '/concerts' }, { status: 401 });
+		}
+		if (url.pathname === '/concerts/bands/photos/missing') {
+			if (request.method !== 'GET') return notFound();
+			const userId = await sessionUser(env, request);
+			if (!userId) return Response.json({ goto: '/concerts' }, { status: 401 });
+			return Response.json(await toMake(env, userId), { headers: { 'cache-control': 'no-store' } });
+		}
+
 		// Changes nothing, and no other site can read the answer, so the origin is not asked for.
 		if (url.pathname === '/concerts/bands/photos') {
 			if (request.method !== 'GET') return notFound();
@@ -204,6 +228,9 @@ export default {
 		const opened = await readPages(env);
 		// Only in a run that opened no page, which has the computing time for it.
 		if (!opened) await sendDigest(env);
+		await removePhotos(env);
+		// Also only then: a run has 10 ms of computing time and 50 calls.
+		if (!opened) await fetchHeaders(env);
 		// Last, so that nothing else waits for Spotify.
 		await fetchPhotos(env);
 	},

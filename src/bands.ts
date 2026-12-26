@@ -146,7 +146,14 @@ export async function loudness(env: Env): Promise<Map<number, number>> {
 }
 
 export async function unwatch(env: Env, userId: string, id: string): Promise<void> {
-	await env.DB.prepare('DELETE FROM watches WHERE user_id = ? AND artist_id = ?').bind(userId, id).run();
+	// When nobody watches the band any more, its stored photos are marked here and deleted by the clock.
+	// Added again, it starts anew.
+	const unwatched = 'NOT EXISTS (SELECT 1 FROM watches WHERE artist_id = ?1)';
+	await env.DB.batch([
+		env.DB.prepare('DELETE FROM watches WHERE user_id = ? AND artist_id = ?').bind(userId, id),
+		env.DB.prepare(`UPDATE photos SET gone = 1 WHERE artist_id = ?1 AND ${unwatched}`).bind(id),
+		env.DB.prepare(`UPDATE artists SET use_square = 0, focus_x = 0.5, focus_y = 0.35, make_after = 0 WHERE id = ?1 AND ${unwatched}`).bind(id),
+	]);
 }
 
 const same = (a: string, b: string) => a.localeCompare(b, undefined, { sensitivity: 'accent' }) === 0;
