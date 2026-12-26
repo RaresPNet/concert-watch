@@ -446,6 +446,23 @@ describe('a page that loads its dates with a script', () => {
 		expect(rendered).toHaveLength(4);
 	});
 
+	it.each([
+		['are over', Date.UTC(2027, 1, 10), LOADED],
+		['were cancelled before', Date.UTC(2026, 11, 28), data({ ...event('2027-02-05', 'Cluj'), eventStatus: 'EventCancelled' })],
+	])('is not tried again when the dates that it gave %s', async (_what, day, second) => {
+		await open();
+		now += HOUR;
+		browser = () => finished(second);
+		await press('read-again');
+		await open();
+		now = day;
+		browser = () => finished(SHELL);
+		await press('read-again');
+		await open();
+		expect(await row()).toMatch(/Read on (?:10 Feb|28 Dec): no coming dates\./);
+		expect([await listed('Concert dates'), await listed('Unconfirmed')]).toEqual([[], []]);
+	});
+
 	it('is as sure as before when a later try shows its list again', async () => {
 		await open();
 		browser = () => finished(SHELL);
