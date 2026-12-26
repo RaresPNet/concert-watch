@@ -552,6 +552,35 @@ describe('a page that Claude could not open', () => {
 		expect(shown).not.toContain(MATCH);
 	});
 
+	it('shows where the address was found as text, also when that is HTML', async () => {
+		const place = '<script>alert(1)</script> <a href="https://example.com/">a list</a>';
+		await answer({ ...found(), pages: [{ ...unopened, could_not_open: { found_on: place } }] });
+		const shown = await row('Quiet Circuit');
+		expect(shown).toContain(
+			'Address found on: &lt;script&gt;alert(1)&lt;/script&gt; &lt;a href=&quot;https://example.com/&quot;&gt;a list&lt;/a&gt;',
+		);
+		expect(shown).not.toContain('<script>alert');
+		expect(shown).not.toContain('href="https://example.com/"');
+	});
+
+	it.each(['https://listener@example.com/list', 'https://listener:invented@example.com/list'])(
+		'is refused when the place where it was found is %s',
+		async (place) => {
+			const job = (await nextJob(env))!;
+			const pages = [{ ...unopened, could_not_open: { found_on: place } }];
+			expect(await finishJob(env, job.job_id, { ...found(), pages })).toBe('An address must not contain a user name or password.');
+		},
+	);
+
+	it('is named in the row as left out by "Approve"', async () => {
+		const LEFT_OUT = '"Approve" leaves out pages that Claude could not open.';
+		await answer(withUnopened());
+		expect(await row('Quiet Circuit')).toContain(LEFT_OUT);
+		// Once a person approved that page, nothing is left out.
+		await press('Quiet Circuit', 'approve-page', newSite);
+		expect(await row('Quiet Circuit')).not.toContain(LEFT_OUT);
+	});
+
 	it('never makes a band look right, so "Approve all" leaves the band out', async () => {
 		await answer(withUnopened());
 		expect(await row('Quiet Circuit')).toContain('Needs a look');
