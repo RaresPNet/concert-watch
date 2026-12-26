@@ -81,14 +81,47 @@ input[type=search], input[type=url], #add input {
 	padding: 0 12px;
 }
 .columns.removable, .removable .row {
-	grid-template-columns: minmax(0, 4fr) minmax(0, 3fr) minmax(0, 4fr) 5rem;
+	grid-template-columns: minmax(0, 4fr) minmax(0, 3fr) minmax(0, 4fr) 44px;
 }
 .columns {
-	padding-block: 8px;
+	position: relative;
 	border-block: 1px solid var(--divider);
 	font: 13px var(--mono);
 	letter-spacing: 0.15em;
 	text-transform: uppercase;
+}
+.columns > span {
+	position: relative;
+	justify-self: start;
+}
+.columns button {
+	padding: 8px 0;
+	border: 0;
+	background: none;
+	letter-spacing: inherit;
+	text-transform: inherit;
+}
+/* An explanation of a column, in the style of the slider's popup. */
+.explain {
+	position: absolute;
+	top: 100%;
+	left: 0;
+	z-index: 3;
+	box-sizing: border-box;
+	width: max-content;
+	max-width: 18rem;
+	padding: 4px 10px;
+	border: 1px solid var(--divider);
+	border-radius: 4px;
+	background: var(--raised);
+	font: 13px/1.5 var(--sans);
+	letter-spacing: normal;
+	text-transform: none;
+	pointer-events: none;
+	visibility: hidden;
+}
+.columns > span:hover .explain, .columns > span:focus-within .explain {
+	visibility: visible;
 }
 .bands {
 	margin: 0;
@@ -101,7 +134,7 @@ input[type=search], input[type=url], #add input {
 	/* Keeps a row that is scrolled to clear of the bottom bar. */
 	scroll-margin-block: 100px;
 }
-.row[hidden], .detail[hidden], button[hidden] {
+.row[hidden], button[hidden] {
 	display: none;
 }
 .row:has(:checked), .row:has([aria-expanded=true]) {
@@ -182,17 +215,39 @@ input[type=search], input[type=url], #add input {
 	background: none;
 	font-size: 26px;
 	line-height: 1;
+	transition: transform 0.2s;
 }
 .open[aria-expanded=true] {
 	transform: rotate(90deg);
 }
-.detail {
+.removable .row {
+	cursor: pointer;
+}
+/* A band's panel opens from no height to its own, which is never measured. */
+.fold {
 	grid-column: 1 / -1;
+	display: grid;
+	grid-template-rows: 1fr;
+	margin: 0 -12px;
+	cursor: auto;
+	transition: grid-template-rows 0.2s, margin 0.2s;
+}
+.fold > div {
+	min-height: 0;
+	overflow: hidden;
+	transition: visibility 0.2s;
+}
+.fold[inert] {
+	grid-template-rows: 0fr;
+}
+.fold[inert] > div {
+	visibility: hidden;
+}
+.detail {
 	display: grid;
 	grid-template-columns: minmax(0, 4fr) minmax(0, 7fr);
 	align-content: start;
 	gap: 0 32px;
-	margin: 0 -12px;
 	padding: 4px 24px 8px;
 	border-left: 4px solid var(--accent);
 	background: var(--raised);
@@ -300,7 +355,69 @@ button[value=add] {
 }
 .remove {
 	justify-self: end;
+}
+.x {
+	display: inline-flex;
+	flex: none;
+	justify-content: center;
+	align-items: center;
+	width: 44px;
+	height: 44px;
+	padding: 0;
+	border: 0;
+	background: none;
 	color: var(--muted);
+}
+.x:hover, .x:focus-visible {
+	color: var(--text);
+}
+.x svg {
+	width: 16px;
+	height: 16px;
+	fill: none;
+	stroke: currentColor;
+	stroke-width: 3.5;
+	pointer-events: none;
+}
+/* The question before a band is removed. It fades, and the page behind it dims. */
+dialog {
+	width: min(26rem, calc(100% - 32px));
+	box-sizing: border-box;
+	padding: 0;
+	border: 1px solid var(--divider);
+	border-radius: 6px;
+	background: var(--raised);
+	color: var(--text);
+	overflow-wrap: anywhere;
+}
+dialog form {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 12px;
+	padding: 24px;
+}
+dialog h2, dialog p {
+	width: 100%;
+	margin: 0;
+}
+dialog h2 {
+	font-size: 22px;
+	font-weight: 800;
+}
+dialog::backdrop {
+	background: rgb(0 0 0 / 0.65);
+}
+dialog, dialog::backdrop {
+	opacity: 0;
+	transition: opacity 0.15s, overlay 0.15s allow-discrete, display 0.15s allow-discrete;
+}
+dialog[open], dialog[open]::backdrop {
+	opacity: 1;
+}
+@starting-style {
+	dialog[open], dialog[open]::backdrop {
+		opacity: 0;
+	}
 }
 .volume {
 	display: flex;
@@ -409,8 +526,17 @@ button.speaker {
 	margin-right: auto;
 }
 @media (max-width: 720px) {
-	.columns {
-		display: none;
+	/* The headers stand side by side here, for their explanations. An explanation takes the whole width. */
+	.columns, .columns.removable {
+		display: flex;
+		gap: 24px;
+	}
+	.columns > span {
+		position: static;
+	}
+	.explain {
+		left: 12px;
+		max-width: calc(100% - 24px);
 	}
 	.row, .removable .row {
 		grid-template-columns: minmax(0, 1fr) auto;
@@ -424,9 +550,11 @@ button.speaker {
 	}
 	.detail, .detail:has(.dates) {
 		grid-template-columns: minmax(0, 1fr);
-		/* Reaches the foot of the row, which has padding of its own on a narrow screen. */
-		margin-bottom: -8px;
 		padding-inline: 12px;
+	}
+	/* An open panel reaches the foot of the row, which has padding of its own on a narrow screen. */
+	.fold:not([inert]) {
+		margin-bottom: -8px;
 	}
 	.volume {
 		grid-column: 1 / -1;
@@ -437,6 +565,11 @@ button.speaker {
 	/* The popup must not reach past the edge of a narrow screen. */
 	.tip {
 		left: 50%;
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	*, *::before, *::after, ::backdrop {
+		transition: none !important;
 	}
 }
 `;

@@ -179,6 +179,51 @@ describe('the Bands page', () => {
 		expect(await show('/bands', second)).toContain('Soft Relay');
 	});
 
+	/** Each header with the explanation that describes it. */
+	const headers = (html: string) =>
+		[...html.matchAll(/<button type="button" aria-describedby="([\w-]+)">([^<]+)<\/button><span class="explain" role="tooltip" id="\1">([^<]+)</g)].map((found) => [found[2], found[3]]);
+
+	it('explains each column, to a keyboard and a screen reader too', async () => {
+		const browser = await connected();
+		expect(headers(await show('/choose', browser))).toEqual([
+			['Artist', 'Tick the bands you want to watch.'],
+			['Why', 'Why it is suggested: your saved songs and most played artists.'],
+			['Starting volume', 'Worked out from your listening. You can change it later.'],
+		]);
+		await post('/choose', browser, pick(year, 68));
+		const html = await show('/bands', browser);
+		expect(headers(html)).toEqual([
+			['Artist', "Click a row to see the band's pages."],
+			['Next concert', 'The next date found. Before that, how far the search is.'],
+			['Volume', 'How often the band is checked, from every 90 days to every day. The speaker mutes it.'],
+		]);
+		expect(html).not.toMatch(/class="columns[^>]*aria-hidden/);
+	});
+
+	it('removes with an X that says what it removes, and keeps a closed panel out of reach', async () => {
+		const browser = await connected();
+		await post('/choose', browser, pick(year, 68));
+		const closed = await show('/bands', browser);
+		expect(closed).toMatch(/<button type="button" class="x remove" aria-label="Remove Soft Relay" title="Remove"><svg/);
+		expect(closed).toMatch(/<div class="fold" id="detail-\d+" inert>/);
+		const id = closed.match(/id="band-(\d+)"/)![1];
+		expect(await show(`/bands?open=${id}`, browser)).toMatch(/<div class="fold" id="detail-\d+">/);
+	});
+
+	it('asks in its own panel before it removes a band, and never with a pop-up', async () => {
+		const browser = await connected();
+		await post('/choose', browser, pick(year, 68));
+		const html = await show('/bands', browser);
+		expect(html.match(/<dialog /g)).toHaveLength(1);
+		expect(html).toContain('Checks and emails for it stop. If you add it again, its pages are still here, but its volume starts over.');
+		expect(html).toContain('<button class="button" value="stop">Stop watching</button>');
+		expect(html).toContain('<button class="plain" value="keep">Keep</button>');
+		// The name goes in as text, so that no name can become HTML.
+		expect(html).toContain("getElementById('ask-title').textContent = 'Stop watching '");
+		expect(html).toContain("ask.querySelector('[value=keep]').focus()");
+		expect(html).not.toMatch(/\b(confirm|alert|prompt)\(/);
+	});
+
 	it('changes a volume and removes a band', async () => {
 		const headers = await connected();
 		await post('/choose', headers, [...pick(year, 68), ...pick(followed, 38)]);
