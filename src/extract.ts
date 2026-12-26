@@ -7,6 +7,9 @@ import { dates, fold, isDay, isMonth, iso, MAX_DAYS, type Found } from './dates'
 export type EventData = {
 	date: string;
 	end: string | null;
+	/** The day that it was moved from. */
+	previous: string | null;
+	/** Empty when the data names none. */
 	city: string;
 	venue: string | null;
 	/** The title of the event. */
@@ -435,7 +438,7 @@ function eventOf(data: Data, artist: string | null): EventData[] {
 	const date = start.slice(0, 10);
 	const place = list(data.location).find((one) => list(one.address).length);
 	const city = plain(list(place?.address)[0]?.addressLocality);
-	if (!/^20\d\d-\d\d-\d\d$/.test(date) || !isDay(date) || !city) return [];
+	if (!/^20\d\d-\d\d-\d\d$/.test(date) || !isDay(date)) return [];
 	const [time, hour, utc] = TIME.exec(start.slice(10)) ?? [];
 	const [, last, until] = /^(20\d\d-\d\d-\d\d)(?:[T ](\d\d))?/.exec(plain(data.endDate)) ?? [];
 	const days = last && isDay(last) ? (Date.parse(last) - Date.parse(date)) / 86_400_000 : 0;
@@ -452,6 +455,7 @@ function eventOf(data: Data, artist: string | null): EventData[] {
 		{
 			date,
 			end: days > 0 && !overnight ? last : null,
+			previous: plain(data.previousStartDate).slice(0, 10) || null,
 			city,
 			venue,
 			name,

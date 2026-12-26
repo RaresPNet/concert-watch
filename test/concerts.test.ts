@@ -164,13 +164,27 @@ describe('event data', () => {
 		expect((await listed('Concert dates')).map((one) => one.slice(0, 5))).toEqual(['5 Feb', '8 Feb']);
 	});
 
-	it('that is doubtful gives way to a sure reading of the text', async () => {
-		pages[TOUR] = data({ ...event('2027-02-05', 'Cluj'), performer: { name: 'Quiet Circuit Trio' } }) + '<p>5 februarie 2027 Cluj-Napoca</p>';
+	const text = '<ul><li>5 februarie 2027 Firenze</li><li>8 februarie 2027 Sibiu</li></ul>';
+	const inText = [claim('2027-02-05', 'Firenze', '5 februarie 2027 Firenze'), claim('2027-02-08', 'Sibiu', '8 februarie 2027 Sibiu')];
+	it.each([
+		['a cancelled status', { eventStatus: 'EventCancelled' }],
+		['a cancelled status and a fixed performer', { eventStatus: 'EventPostponed', performer: 'Organization' }],
+		['a cancelled title', { name: 'CANCELLED: Quiet Circuit' }],
+		['the old date of a moved concert', { startDate: '2027-03-05', eventStatus: 'EventRescheduled', previousStartDate: '2027-02-05' }],
+		['another performer', { performer: { name: 'The Copycats' } }],
+	])('that leaves a day in doubt is not cleared by the text of the same reading: %s', async (_what, fields) => {
+		pages[TOUR] = data({ ...event('2027-02-05', 'Florence'), ...fields }) + text;
 		await tick();
-		expect(await listed('Unconfirmed')).toHaveLength(1);
-		await answer(claim('2027-02-05', 'Cluj-Napoca', '5 februarie 2027 Cluj-Napoca'));
-		expect(await listed('Unconfirmed')).toEqual([]);
-		expect(await listed('Concert dates')).toHaveLength(1);
+		await answer(...inText);
+		expect(await listed('Concert dates')).toEqual([expect.stringContaining('8 Feb 2027 Sibiu')]);
+		expect(await listed('Unconfirmed')).toContainEqual(expect.stringMatching(/^5 Feb 2027 Firenze/));
+		// The next reading starts afresh.
+		pages[TOUR] = text;
+		await press('read-again');
+		now += HOUR;
+		await tick();
+		await answer(...inText);
+		expect(await listed('Concert dates')).toHaveLength(2);
 	});
 
 	it('of other bands does not hide a concert that only the text gives to this one', async () => {
@@ -369,6 +383,34 @@ describe('reading a page again', () => {
 		await readAgain();
 		expect(await all()).toEqual([1, 0]);
 		expect(await row()).toContain(note);
+	});
+
+	it('that has lost all its dates does not bring back those that it lost before', async () => {
+		pages[TOUR] = data(event('2027-02-05', 'Cluj'), event('2027-02-08', 'Sibiu'));
+		await tick();
+		pages[TOUR] = data(event('2027-02-05', 'Cluj'));
+		await readAgain();
+		pages[TOUR] = data();
+		await readAgain();
+		expect(await listed('Unconfirmed')).toEqual([expect.stringContaining('5 Feb 2027')]);
+	});
+
+	it('that was stopped says from which day its dates are', async () => {
+		pages[TOUR] = data(event('2027-02-05', 'Cluj'));
+		await tick();
+		now += 24 * HOUR;
+		await press('read-again');
+		const notes = [];
+		for (const hours of [0, 1, 24]) {
+			now += hours * HOUR;
+			const batch = vi.spyOn(env.DB, 'batch').mockRejectedValueOnce(new Error('stopped'));
+			await expect(tick()).rejects.toThrow('stopped');
+			batch.mockRestore();
+			notes.push((await row()).match(/quietcircuit\.example\.com\. ([^<]*)/)![1]);
+		}
+		const again = 'The last try to read it did not finish. It will be tried again. Its dates are from 26 Dec.';
+		expect(notes).toEqual([again, again, 'Could not be read. Its dates are from 26 Dec.']);
+		expect(await all()).toEqual([1, 0]);
 	});
 
 	it('keeps the dates that Claude read until Claude has answered again', async () => {

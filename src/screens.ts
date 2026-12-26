@@ -243,10 +243,12 @@ function progressNote(progress: Progress | undefined, count: number): string {
 	if (!progress) return 'Not read yet. That takes a few minutes.';
 	const { state, again_at, opened_at, read_at, job } = progress;
 	// A page that could not be read keeps the dates that it gave before.
-	const older = count && read_at && (read_at !== opened_at || state === 'unopened') ? ` Its dates are from ${dayOf(read_at)}.` : '';
+	const failed = state === 'trying' || state === 'unopened';
+	const from = failed ? (read_at ?? opened_at) : read_at;
+	const older = count && from && (failed || from !== opened_at) ? ` Its dates are from ${dayOf(from)}.` : '';
 	const again = `${again_at === null ? '' : ' It will be tried again.'}${older}`;
-	if (state === 'trying') return `Not read yet.${again}`;
 	if (state === 'unopened') return `Could not be opened.${again}`;
+	if (state === 'trying') return `${again_at === null ? 'Could not be read.' : older ? 'The last try to read it did not finish.' : 'Not read yet.'}${again}`;
 	if (again_at !== null) return 'Will be read again soon.';
 	const opened = `Opened on ${dayOf(opened_at!)}.`;
 	if (state === 'empty') return `${opened} The app found no coming dates in its text. It may load them with a script.${older}`;

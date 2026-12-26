@@ -49,7 +49,7 @@ async function readPage(env: Env, page: ApprovedPage, now: number): Promise<D1Pr
 	const today = dayOf(now);
 	const { events, text: paragraphs } = extract(html);
 	const own = isOwn(page);
-	const { coming, rest } = fromEvents(events, paragraphs, { band: page.name, own, now });
+	const { coming, doubts, rest } = fromEvents(events, paragraphs, { band: page.name, own, now });
 	const text = textToRead(rest, today);
 	// Event data can hold only some of the concerts, or be uncertain. Then Claude reads the text too.
 	const claude = text !== '' && (!coming.length || coming.some((one) => one.doubt) || namesMore(rest, coming.map((one) => one.date), today));
@@ -67,6 +67,7 @@ async function readPage(env: Env, page: ApprovedPage, now: number): Promise<D1Pr
 			today,
 			read_at: now,
 			text,
+			...(doubts.length && { doubts }),
 		};
 		statements.push(env.DB.prepare("INSERT INTO jobs (type, input) VALUES ('read_page', ?)").bind(JSON.stringify(input)));
 	}

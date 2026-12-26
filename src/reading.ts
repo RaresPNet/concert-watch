@@ -2,7 +2,7 @@
 // Claude only proposes. A date without a doubt here is confirmed, so in every unclear case there is one.
 
 import * as z from 'zod';
-import { dates, fold, iso, type Found } from './dates';
+import { dates, fold, iso, MAX_DAYS, type Found } from './dates';
 import { isOn, type EventData, type Paragraph } from './extract';
 
 /** What Claude reads. It never mentions this repository. */
@@ -39,7 +39,10 @@ export type Input = {
 	today: string;
 	read_at: number;
 	text: string;
+	/** Days that the event data of the page leaves in doubt. The text cannot clear them. */
+	doubts?: Doubt[];
 };
+type Doubt = { from: string; to: string; why: string };
 
 /** A concert as one page gives it. Confirmed when there is no doubt. */
 export type Reading = { date: string; end: string | null; city: string; venue: string | null; passage: string; doubt: string | null };
@@ -70,7 +73,7 @@ export const dayOf = (now: number) => new Date(now).toISOString().slice(0, 10);
 
 /** Words that make the date beside them something else than a concert that takes place. */
 const NOT_ON =
-	/\b(?:cancel\w*|annul\w*|called off|abgesagt|verschoben|postpon\w*|reschedul\w*|moved|anul(?:at|ea|ar)\w*|aman(?:a|(?:at|ar)\w*)|reprogram\w*|mut(?:a|at\w*)|suspend\w*|nu (?:(?:va|vor) )?mai (?:are|au|avea) loc|posted|published|postat\w*|publicat\w*|pre-?sale|on sale (?:from|on|starts?)|vanzare (?:din|de la|pe))\b/;
+	/\b(?:cancel\w*|annul\w*|called off|abgesagt|verschoben|postpon\w*|reschedul\w*|moved|anul(?:at|ea|ar)\w*|aman(?:a|(?:at|ar)\w*)|reprogram\w*|mut(?:a|at\w*)|suspend\w*|afgelast|aplazad\w*|rinviat\w*|odwo[lł]an\w*|nu (?:(?:va|vor) )?mai (?:are|au|avea) loc|posted|published|postat\w*|publicat\w*|pre-?sale|on sale (?:from|on|starts?)|vanzare (?:din|de la|pe))\b/;
 // 02.13.2027 has the month first, and then so can every other date with dots on the page.
 const MONTH_FIRST = /(?<![\d.])\d{1,2}\.(?:1[3-9]|2\d|3[01])\.20\d\d/;
 
@@ -141,16 +144,30 @@ const namesCity = (text: string, city: string) => {
 	return [key, ...Object.keys(CITIES).filter((other) => CITIES[other] === key)].some((name) => has(text, name));
 };
 
+/** Why the event data leaves a day in doubt, for every concert that touches it. */
+const doubtOn = (doubts: Doubt[], { date, end }: { date: string; end: string | null }) =>
+	doubts.find(({ from, to }) => from <= (end ?? date) && date <= to)?.why ?? null;
+
 /**
  * Judges the event data of a page, which is a claim like one of Claude: any doubt leaves it unconfirmed.
- * Gives the coming concerts of the artist, and what the page shows apart from their cancelled concerts.
+ * Gives the coming concerts of the artist, the days that stay in doubt whatever the text says, and what
+ * the page shows apart from their cancelled concerts.
  */
-export function fromEvents(events: EventData[], text: Paragraph[], { band, own, now }: { band: string; own: boolean; now: number }): { coming: Reading[]; rest: Paragraph[] } {
+export function fromEvents(events: EventData[], text: Paragraph[], { band, own, now }: { band: string; own: boolean; now: number }): { coming: Reading[]; doubts: Doubt[]; rest: Paragraph[] } {
 	const plays = ({ artists }: EventData) => artists.some((artist) => words(artist) === words(band));
 	const named = ({ name, artists }: EventData) => [name, ...artists].some((one) => has(one, band));
 	const isTheirs = (event: EventData) => plays(event) || (own && !event.artists.length);
+	const about = events.filter((event) => own || named(event));
 	const off = events.filter((event) => event.off && isTheirs(event));
-	const mine = events.filter((event) => !event.off && (event.end ?? event.date) >= dayOf(now) && (own || named(event)));
+	const mine = about.filter((event) => !event.off && (event.end ?? event.date) >= dayOf(now));
+	// By day and not by city, because a city can have a name in each language.
+	const gone = about.flatMap(({ date, end, previous, off, passage }) => {
+		const why = 'The page also says that a concert on this day is cancelled or moved.';
+		return [
+			...(off || NOT_ON.test(fold(passage)) ? [{ from: date, to: end ?? date, why }] : []),
+			...(previous && previous !== date ? [{ from: previous, to: previous, why }] : []),
+		];
+	});
 	const near = latestToday(now);
 	// A day until now can be the one when the page was written.
 	const shown = (events.length ? text : [])
@@ -166,29 +183,41 @@ export function fromEvents(events: EventData[], text: Paragraph[], { band, own, 
 		if (event.doubt) return event.doubt;
 		if (!isTheirs(event)) return 'The page does not say that the band itself plays.';
 		if (date <= near) return 'The date is so near that it can be the day the page was written.';
-		if (mine.some((other) => other.date === date && isTheirs(other) && cityKey(other.city) !== cityKey(city))) return 'The page names several cities for this date.';
+		if (mine.some((other) => other.date === date && isTheirs(other) && other.city && city && cityKey(other.city) !== cityKey(city))) return 'The page names several cities for this date.';
 		if (!shown.length) return null;
-		const sameDay = shown.filter(({ folded, found }) => found.some((one) => canBe(one, folded, date)));
-		if (!sameDay.length) return 'The text of the page does not show this date.';
+		const sameDay = shown.filter(({ found }) => found.some((one) => canBe(one, date)));
+		if (!sameDay.length) {
+			const swapped = shown.some(({ folded, found }) => found.some((one) => !one.sure && isOn({ ...one, month: one.day, day: one.month }, date) && /^\d+[./-]\d/.test(folded.slice(one.at))));
+			return swapped ? 'The date can be read in more than one way.' : 'The text of the page does not show this date.';
+		}
 		const withBand = sameDay.filter(({ folded }) => has(folded, band));
 		const places = withBand.length ? withBand : sameDay;
 		if (places.some(({ folded }) => NOT_ON.test(folded))) return 'The page says something else about this date.';
+		// Without the years, because the text may leave them out.
+		if (!places.some(({ found }) => found.some((one) => canBe(one, date) && one.end?.slice(-5) === event.end?.slice(-5)))) return 'The text of the page gives another last day.';
+		if (!city) return null;
 		// When the date stands alone, the city is somewhere else on the page.
 		const alone = places.every(({ folded, found }) => isAlone(folded, found)) && text.some((one) => namesCity(one.text, city));
 		return alone || places.some(({ folded }) => namesCity(folded, city)) ? null : 'The text of the page does not name this city beside the date.';
 	}
+	const judged = mine.map((event) => ({ event, doubt: doubtOf(event) ?? doubtOn(gone, event) }));
+	const doubts = judged.flatMap(({ event: { date, end }, doubt }) => {
+		// What takes longer is a tour, and says nothing about the other days.
+		const long = end !== null && Date.parse(end) - Date.parse(date) > MAX_DAYS * 86_400_000;
+		return doubt ? [{ from: date, to: end && !long ? end : date, why: 'The event data of the page leaves a doubt about this day.' }] : [];
+	});
 	return {
-		coming: mine.map((event) => ({ date: event.date, end: event.end, city: event.city, venue: event.venue, passage: event.passage, doubt: doubtOf(event) })),
+		coming: judged.flatMap(({ event: { date, end, city, venue, passage }, doubt }) => (city ? [{ date, end, city, venue, passage, doubt }] : [])),
+		doubts: [...gone, ...doubts],
 		rest: text.filter((one) => !one.dates.length || !one.dates.every((date) => off.some((event) => isOn(date, event.date) && date.end === event.end && namesCity(one.text, event.city)))),
 	};
 }
 
-/** Whether a date in a folded text can be this day, also when its month is unknown or can be the day. */
-function canBe(found: Found, text: string, date: string): boolean {
-	const { year, month, day, end, sure, at } = found;
+/** Whether a date in a text can be this day, also when it is a range around it or its month is unknown. */
+function canBe(found: Found, date: string): boolean {
+	const { year, month, day, end } = found;
 	if (year && end && iso(year, month, day) <= date && date <= end) return true;
-	if (isOn(found, date) || (!month && isOn({ ...found, month: Number(date.slice(5, 7)) }, date))) return true;
-	return !sure && isOn({ ...found, month: day, day: month }, date) && /^\d+[./-]\d/.test(text.slice(at));
+	return isOn(found, date) || (!month && isOn({ ...found, month: Number(date.slice(5, 7)) }, date));
 }
 
 /** Whether a text has nothing but its dates, days of the week and numbers. */
@@ -254,6 +283,8 @@ export function judge(text: Paragraphs, concerts: Claim[], page: { band: string;
 /** Saves what Claude read, each date judged by code. */
 export function saveResult(env: Env, input: Input, { concerts }: Result): D1PreparedStatement[] {
 	const page = { band: input.artist, own: input.own_page, now: input.read_at };
-	const coming = judge(paragraphsOf(input.text), concerts, page).filter((one) => (one.end ?? one.date) >= input.today);
+	const coming = judge(paragraphsOf(input.text), concerts, page)
+		.filter((one) => (one.end ?? one.date) >= input.today)
+		.map((one) => ({ ...one, doubt: one.doubt ?? doubtOn(input.doubts ?? [], one) }));
 	return save(env, input, coming);
 }
