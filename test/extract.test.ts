@@ -5,12 +5,13 @@ import { check, paragraphsOf } from '../src/reading';
 
 // Invented bands and pages. The page text is judged on 26 December 2026.
 const NOW = Date.UTC(2026, 11, 26, 12);
-const saved = (html: string) => textToRead(extract(html), '2026-12-26');
+const saved = (html: string) => textToRead(extract(html).text, '2026-12-26');
 /** What the code says of a claim about a page: null is confirmed. */
 function judge(html: string, date: string, city: string, passage: string, { band = 'Quiet Circuit', own = true, venue = '' } = {}) {
 	return check(paragraphsOf(saved(html)), { date, city, passage, venue }, { band, own, now: NOW });
 }
 const doubt = (...claim: Parameters<typeof judge>) => judge(...claim).doubt;
+const event = (fields: object) => `<script type="application/ld+json">${JSON.stringify({ '@type': 'MusicEvent', name: 'Quiet Circuit', location: { name: 'Form Space', address: { addressLocality: 'Cluj-Napoca' } }, ...fields })}</script>`;
 
 describe('a date in the text of a page', () => {
 	const read = (text: string) => dates(text.toLowerCase()).map((d) => `${d.year ?? '?'}-${d.month}-${d.day}${d.end ? ` to ${d.end}` : ''}${d.sure ? '' : ' unsure'}`);
@@ -142,4 +143,40 @@ describe('a date that Claude read', () => {
 		// "byron" and "Byro" are different artists.
 		expect(doubt('<p>5 Feb 2027 Cluj: byron</p>', '2027-02-05', 'Cluj', '5 Feb 2027 Cluj: byron', { own: false, band: 'Byro' })).not.toBeNull();
 	});
+});
+
+describe('event data', () => {
+	const only = (fields: object) => extract(event(fields)).events[0];
+
+	it('gives the local date as the page has it, without a time zone shift', () => {
+		expect(only({ startDate: '2027-02-05T00:30:00+02:00' })).toMatchObject({ date: '2027-02-05', city: 'Cluj-Napoca', venue: 'Form Space', doubt: null });
+		expect(only({ startDate: '2027-02-05' })).toMatchObject({ date: '2027-02-05', end: null, doubt: null });
+		expect(only({ startDate: '2027-02-05T18:00:00Z' }).doubt).toBeNull();
+	});
+
+	it('is doubtful when the time zone hides the local day', () => {
+		expect(only({ startDate: '2027-02-04T22:00:00.000Z' })).toMatchObject({ date: '2027-02-04', doubt: expect.any(String) });
+	});
+
+	it('knows a festival from a concert that ends after midnight', () => {
+		expect(only({ startDate: '2027-06-10', endDate: '2027-06-13' }).end).toBe('2027-06-13');
+		expect(only({ startDate: '2027-06-10T21:00', endDate: '2027-06-11T03:00' }).end).toBeNull();
+	});
+
+	it('is found in graphs and lists, and one broken block does not hide the next', () => {
+		const inner = { '@type': 'https://schema.org/Event', startDate: '2027-02-05', location: [{ '@type': 'VirtualLocation' }, { address: { addressLocality: 'Sibiu' } }] };
+		const html = `<script type=application/ld+json>{oops</script><SCRIPT type="application/ld+json">${JSON.stringify({ '@graph': [{ '@type': 'MusicGroup', name: 'Quiet Circuit', event: [inner] }] })}</SCRIPT>`;
+		expect(extract(html).events).toMatchObject([{ date: '2027-02-05', city: 'Sibiu', names: ['Quiet Circuit'] }]);
+	});
+
+	it('leaves out the festival that a concert is part of', () => {
+		const html = event({ startDate: '2027-06-11', superEvent: { '@type': 'Festival', startDate: '2027-06-10', location: { address: { addressLocality: 'Sibiu' } } } });
+		expect(extract(html).events).toHaveLength(1);
+	});
+
+	it.each([
+		['no city', { startDate: '2027-02-05', location: { name: 'Form Space', address: 'Somewhere 5' } }],
+		['no real date', { startDate: '2027-02-31' }],
+		['another kind of event', { '@type': 'PublicationEvent', startDate: '2027-02-05' }],
+	])('is left out with %s', (_what, fields) => expect(extract(event(fields)).events).toEqual([]));
 });

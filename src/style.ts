@@ -261,8 +261,15 @@ input[type=search], input[type=url], #add input {
 	display: block;
 	font-size: 13px;
 }
-.dates p {
+.dates:has(.decide) {
+	max-height: 480px;
+}
+.decide {
 	grid-column: 1 / -1;
+}
+.dates form:not(.sources form) {
+	gap: 8px 24px;
+	margin: 0;
 }
 .detail:has(.dates) {
 	grid-template-columns: repeat(2, minmax(0, 1fr));

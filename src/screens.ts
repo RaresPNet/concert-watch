@@ -136,7 +136,9 @@ const PAGE_KINDS = {
 	other: 'Other page',
 };
 
-const SAID: Record<Said, string> = {
+const SAID: Record<Said | 'reading' | 'decided', string> = {
+	reading: 'The page will be read again in a minute or two.',
+	decided: 'Saved.',
 	approved: 'Approved.',
 	removed: 'Removed. It will not be read.',
 	searching: 'Searching again. Nothing is removed.',
@@ -156,7 +158,7 @@ function said(query: URLSearchParams): string {
 		const count = Number(query.get('count')) || 0;
 		return count ? `Approved ${count} ${count === 1 ? 'band' : 'bands'}.` : SAID.changed;
 	}
-	return Object.hasOwn(SAID, code) ? SAID[code as Said] : '';
+	return Object.hasOwn(SAID, code) ? SAID[code as keyof typeof SAID] : '';
 }
 
 const hidden = (fields: Record<string, string | number>) =>
@@ -181,6 +183,9 @@ function sourceItem(source: { url: string; kind: Source['kind'] }, note: string,
 	// A pasted link has only its address to go by.
 	const name = source.kind === 'added' ? source.url.replace(/^https?:\/\/|\/$/g, '') : PAGE_KINDS[source.kind];
 	const buttons = actions.map((action) => {
+		if (action === 'read-again') {
+			return `<button class="link" name="do" value="read-again" formaction="/concerts/bands/dates" aria-label="Read ${escape(source.url)} again">Read again</button>`;
+		}
 		const verb = action === 'approve-page' ? 'Approve' : 'Remove';
 		return button(action, verb, 'link', `${verb} ${source.url}`);
 	});
@@ -209,14 +214,28 @@ const dayOf = (time: number) => dayText(new Date(time).toISOString().slice(0, 10
 const concertDays = ({ date, end }: Concert) => (end ? `${dayAndMonth(date)} – ${dayText(end)}` : dayText(date));
 
 /** One concert in a list, with a link to each page that lists it. */
-function concertItem(concert: Concert): string {
+function concertItem(concert: Concert, actions: [action: string, text: string][], fields: Fields): string {
 	const pages = concert.sources.map((source) => link(source.url, host(source.url))).join(' ');
-	const why = concert.doubt && `<p class="muted">${escape(concert.doubt)} Passage: “${escape(concert.passage.slice(0, 200))}”</p>`;
-	return `<li><span class="day">${concertDays(concert)}</span><span>${escape(concert.city)}</span><span>${escape(concert.venue ?? '')}</span><span class="from">${pages}</span>${why ?? ''}</li>`;
+	const about = `${concertDays(concert)}, ${concert.city}`;
+	const buttons = actions.map(([action, text]) => button(action, text, 'link', `${text}: ${about}`)).join('');
+	const why = `<p class="muted">${escape(concert.doubt ?? '')} Passage: “${escape(concert.passage.slice(0, 200))}”</p>`;
+	return `<li><span class="day">${concertDays(concert)}</span><span>${escape(concert.city)}</span><span>${escape(concert.venue ?? '')}</span><span class="from">${pages}</span>${
+		buttons ? `<div class="decide">${why}${form({ ...fields, event: concert.id }, buttons, 'dates')}</div>` : ''
+	}</li>`;
 }
 
-const concertList = (title: string, all: Concert[]) =>
-	all.length ? `<h2>${title} <span class="muted">${all.length}</span></h2>\n<ul class="dates">\n${all.map(concertItem).join('\n')}\n</ul>\n` : '';
+/** The coming concerts of a band, and the dates that a person has to decide about. */
+function concertLists(all: Concert[], fields: Fields): string {
+	const list = (title: string, status: Concert['status'], ...actions: [string, string][]) => {
+		const items = all.filter((concert) => concert.status === status).map((concert) => concertItem(concert, actions, fields));
+		return items.length ? `<h2>${title} <span class="muted">${items.length}</span></h2>\n<ul class="dates">\n${items.join('\n')}\n</ul>\n` : '';
+	};
+	return (
+		list('Concert dates', 'confirmed') +
+		list('Unconfirmed', 'unconfirmed', ['confirm-date', 'Confirm'], ['dismiss-date', 'Dismiss']) +
+		list('Dismissed', 'dismissed', ['confirm-date', 'Confirm'])
+	);
+}
 
 /** How far the reading of a watched page has come. */
 function progressNote(progress: Progress | undefined, count: number): string {
@@ -225,6 +244,7 @@ function progressNote(progress: Progress | undefined, count: number): string {
 	const again = again_at === null ? '' : ' It will be tried again.';
 	if (state === 'trying') return `Not read yet.${again}`;
 	if (state === 'unopened') return `Could not be opened.${again}`;
+	if (again_at !== null) return 'Will be read again soon.';
 	const opened = `Opened on ${dayOf(opened_at!)}.`;
 	if (state === 'empty') return `${opened} Its text has no coming dates. It may load them with a script.`;
 	if (job === 'waiting') return `${opened} Claude is reading the dates.`;
@@ -275,8 +295,10 @@ function panel(
 			`<p class="muted">Identity checked against ${found.identity_sources.map(({ url }) => link(url, host(url))).join(', ')}</p>`,
 	];
 	const watching = review.approved.map((source) => {
+		const reading = progress.get(source.id);
 		const count = dates.filter((concert) => concert.listed.includes(source.id)).length;
-		return savedItem(userId, source, review, ['remove-page'], fields, progressNote(progress.get(source.id), count));
+		const actions = reading && reading.job !== 'waiting' ? ['read-again', 'remove-page'] : ['remove-page'];
+		return savedItem(userId, source, review, actions, { ...fields, source: source.id }, progressNote(reading, count));
 	});
 	const suggested = [
 		...review.suggestions.map((source) => {
@@ -312,7 +334,7 @@ function panel(
 	const address = `<input type="url" name="url" placeholder="Paste a source URL" aria-label="Source URL for ${escape(band.name)}" autocomplete="off" required${added ? ' autofocus' : ''}>`;
 	const status = message ? `<p role="status">${message}</p>\n` : '';
 	return `<div>
-${concertList('Concert dates', dates.filter((concert) => !concert.doubt))}${concertList('Unconfirmed', dates.filter((concert) => concert.doubt))}${about.filter(Boolean).join('\n')}
+${concertLists(dates, fields)}${about.filter(Boolean).join('\n')}
 </div>
 <div>
 ${added ? '' : status}${sourceList('Watched pages', watching)}${sourceList('Suggested sources', suggested)}${sourceList('Removed', removed)}${added ? status : ''}${form(fields, `${address}${button('add', '+ Add source', 'plain')}`)}
@@ -345,7 +367,7 @@ export async function bandsPage(env: Env, userId: string, query: URLSearchParams
 	const rows = listed.map(({ band, research, review }) => {
 		const { id, name, volume } = band;
 		const opened = id === open;
-		const next = dates.get(id)?.find((concert) => !concert.doubt);
+		const next = dates.get(id)?.find((concert) => concert.status === 'confirmed');
 		// What waits for a person comes before the next concert.
 		const status = next && review.status === 'No dates yet' ? `${concertDays(next)} · ${escape(next.city)}` : review.status;
 		return `<li class="row" data-id="${id}" id="band-${id}"${review.waiting ? ' data-waiting' : ''}>

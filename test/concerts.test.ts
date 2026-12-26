@@ -46,6 +46,8 @@ beforeEach(async () => {
 });
 
 const LIST = '<ul><li>5 februarie 2027 <p>Cluj-Napoca</p><p>Form Space</p></li><li>8 februarie 2027 <p>Sibiu</p></li></ul>';
+const event = (date: string, city: string, name = 'Quiet Circuit') => ({ '@type': 'MusicEvent', name, startDate: date, location: { name: 'Hall', address: { addressLocality: city } } });
+const data = (...events: object[]) => `<script type="application/ld+json">${JSON.stringify(events)}</script>`;
 const approveVenue = () => env.DB.prepare('UPDATE sources SET approved = 1 WHERE id = 2').run();
 const tick = () => app.scheduled({} as ScheduledController, env);
 const claim = (date: string, city: string, passage: string, venue?: string) => ({ date, city, passage, venue });
@@ -64,6 +66,25 @@ async function listed(title: string) {
 	const list = (await row()).split(`<h2>${title} `)[1]?.split('</ul>')[0] ?? '';
 	return list.split('<li>').slice(1).map((item) => item.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim());
 }
+const send = async (fields: Record<string, string> | string[][], cookie = COOKIE) => {
+	const response = await app.fetch(
+		new Request('https://raresp.net/concerts/bands/dates', {
+			method: 'POST',
+			headers: { cookie: `session=${cookie}`, origin: 'https://raresp.net' },
+			body: new URLSearchParams(fields),
+		}),
+		env,
+	);
+	return new URL(response.headers.get('location')!, 'https://raresp.net').searchParams.get('said');
+};
+/** Presses a button of the band's panel, with the fields that the page shows. */
+async function press(button: string, cookie = COOKIE) {
+	const form = (await row()).match(/<form[\s\S]*?<\/form>/g)!.find((part) => part.includes(`value="${button}"`))!;
+	expect(form, `no ${button} button`).toBeDefined();
+	const fields = [...form.matchAll(/type="hidden" name="(\w+)" value="([^"]*)"/g)].map((field) => [field[1], field[2]]);
+	return send([...fields, ['do', button]], cookie);
+}
+
 describe('opening pages', () => {
 	it('opens approved pages only, one each time and each once', async () => {
 		await tick();
@@ -103,6 +124,38 @@ describe('opening pages', () => {
 		await tick();
 		expect(await row()).toContain('Opened on 26 Dec. Its text has no coming dates. It may load them with a script.');
 		expect(await nextJob(env)).toBeNull();
+	});
+});
+
+describe('event data', () => {
+	it('is read by code, and shown with its source', async () => {
+		pages[TOUR] = data(event('2027-02-05T20:00:00+02:00', 'Cluj-Napoca'), event('2020-01-01', 'Oradea'), { ...event('2027-03-01', 'Iași'), eventStatus: 'https://schema.org/EventCancelled' });
+		await tick();
+		expect(await nextJob(env)).toBeNull();
+		expect(await stored()).toBe(1);
+		expect(await listed('Concert dates')).toEqual(['5 Feb 2027 Cluj-Napoca Hall quietcircuit.example.com ↗']);
+		expect(await row()).toContain(`<span class="from"><a href="${TOUR}"`);
+		expect(await row()).toContain('<span class="why next">5 Feb 2027 · Cluj-Napoca</span>');
+		expect(await row()).toContain('Read on 26 Dec: 1 date.');
+	});
+
+	it('of a page about many bands counts only for this one', async () => {
+		pages[VENUE] = data(event('2027-02-05', 'Cluj', 'Soft Relay'), event('2027-02-06', 'Cluj', 'Quiet Circuit + guests'));
+		pages[TOUR] = data({ ...event('2027-02-07', 'Cluj', 'An evening'), performer: { name: 'Soft Relay' } });
+		await approveVenue();
+		await tick();
+		await tick();
+		expect(await listed('Concert dates')).toEqual(['6 Feb 2027 Cluj Hall venue.example.com ↗']);
+		expect(await listed('Unconfirmed')).toEqual([expect.stringMatching(/^7 Feb .*names another artist/)]);
+	});
+
+	it('that has only some of the dates leaves the rest to Claude, who cannot make a sure date unsure', async () => {
+		pages[TOUR] = `${data(event('2027-02-05', 'Cluj-Napoca'), { ...event('2027-03-01', 'Iași'), eventStatus: 'EventCancelled' })}${LIST}<p>1 martie 2027 Iași</p>`;
+		await tick();
+		const job = await answer(claim('2027-02-05', 'Cluj-Napoca', 'something else'), claim('2027-02-08', 'Sibiu', '8 februarie 2027\nSibiu'));
+		expect(job.input.text).not.toContain('martie');
+		expect((await listed('Concert dates')).map((one) => one.slice(0, 12))).toEqual(['5 Feb 2027 C', '8 Feb 2027 S']);
+		expect(await listed('Unconfirmed')).toEqual([]);
 	});
 });
 
@@ -205,5 +258,50 @@ describe('the concerts of a band', () => {
 		await env.DB.prepare('UPDATE readings SET again_at = 0').run();
 		await tick();
 		expect(await listed('Concert dates')).toHaveLength(2);
+	});
+});
+
+describe('the buttons', () => {
+	const claims = [claim('2027-02-05', 'Cluj-Napoca', 'invented'), claim('2027-02-08', 'Sibiu', 'invented')];
+
+	it('confirm or dismiss a date that code did not confirm', async () => {
+		await tick();
+		await answer(...claims);
+		expect(await press('confirm-date')).toBe('decided');
+		expect(await press('dismiss-date')).toBe('decided');
+		expect(await listed('Unconfirmed')).toEqual([]);
+		expect(await listed('Concert dates')).toEqual([expect.stringMatching(/^5 Feb 2027 Cluj-Napoca quietcircuit.example.com ↗$/)]);
+		expect(await listed('Dismissed')).toEqual([expect.stringContaining('8 Feb 2027 Sibiu')]);
+	});
+
+	it('read a page again, also after three failures, but not while Claude is reading it', async () => {
+		await env.DB.prepare("INSERT INTO readings (source_id, state, tries) VALUES (1, 'unopened', 3)").run();
+		const open = pages;
+		pages = {};
+		expect(await press('read-again')).toBe('reading');
+		await tick();
+		expect(await row()).toContain('Could not be opened. It will be tried again.');
+		pages = open;
+		expect(await press('read-again')).toBe('reading');
+		await tick();
+		expect(fetched).toEqual([TOUR, TOUR]);
+		expect(await row()).not.toContain('value="read-again"');
+		expect(await send({ id: '1', source: '1', do: 'read-again' })).toBe('changed');
+		await answer();
+		expect(await press('read-again')).toBe('reading');
+		expect(await row()).toContain('Will be read again soon.');
+	});
+
+	it('do nothing for someone who does not watch the band, and on another site', async () => {
+		await tick();
+		await answer(...claims);
+		await env.DB.prepare('INSERT INTO sessions VALUES (?, ?, ?)').bind(await hash('other'), 'someone', now + 1e11).run();
+		for (const button of ['confirm-date', 'read-again']) expect(await press(button, 'other')).toBe('changed');
+		const response = await app.fetch(
+			new Request('https://raresp.net/concerts/bands/dates', { method: 'POST', headers: { cookie: `session=${COOKIE}`, origin: 'https://example.com' }, body: 'x' }),
+			env,
+		);
+		expect(response.status).toBe(404);
+		expect(await listed('Unconfirmed')).toHaveLength(2);
 	});
 });

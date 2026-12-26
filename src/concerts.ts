@@ -1,8 +1,8 @@
 // The concerts of the bands: opening approved pages one after another, and what the pages say together.
 
-import { extract, textToRead } from './extract';
+import { extract, namesMore, textToRead } from './extract';
 import { MAX_ATTEMPTS } from './jobs';
-import { dayOf, type Input } from './reading';
+import { dayOf, fromEvents, save, type Input } from './reading';
 import { approvedPages, type ApprovedPage } from './sources';
 import { openPage } from './web';
 
@@ -45,29 +45,41 @@ async function readPage(env: Env, page: ApprovedPage, now: number): Promise<D1Pr
 	if (opened !== 'opened') return [env.DB.prepare("UPDATE readings SET state = 'unopened' WHERE source_id = ?").bind(page.source_id)];
 
 	const today = dayOf(now);
-	const text = textToRead(extract(html), today);
-	const input: Input = {
-		source_id: page.source_id,
-		artist_id: page.artist_id,
-		artist: page.name,
-		page: page.url,
-		own_page: isOwn(page),
-		today,
-		read_at: now,
-		text,
-	};
-	return [
-		...(text ? [env.DB.prepare("INSERT INTO jobs (type, input) VALUES ('read_page', ?)").bind(JSON.stringify(input))] : []),
+	const { events, text: paragraphs } = extract(html);
+	const off = events.filter((event) => event.off).map((event) => event.date);
+	const text = textToRead(paragraphs, today, off);
+	const own = isOwn(page);
+	const read = fromEvents(events, { band: page.name, own, now });
+	// Event data can hold only some of the concerts. Then Claude reads the text too.
+	const claude = text !== '' && (!events.length || namesMore(paragraphs, events.map((event) => event.date), today));
+	const state = claude ? 'claude' : events.length ? 'code' : 'empty';
+
+	const statements = events.length ? save(env, { ...page, read_at: now }, read) : [];
+	if (claude) {
+		const input: Input = {
+			source_id: page.source_id,
+			artist_id: page.artist_id,
+			artist: page.name,
+			page: page.url,
+			own_page: own,
+			today,
+			read_at: now,
+			text,
+		};
+		statements.push(env.DB.prepare("INSERT INTO jobs (type, input) VALUES ('read_page', ?)").bind(JSON.stringify(input)));
+	}
+	statements.push(
 		env.DB.prepare(
-			`UPDATE readings SET state = ?2, tries = 0, again_at = NULL, opened_at = ?3, text = ?4,
-				job_id = ${text ? 'last_insert_rowid()' : 'NULL'} WHERE source_id = ?1`,
-		).bind(page.source_id, text ? 'claude' : 'empty', now, text),
-	];
+			`UPDATE readings SET state = ?2, tries = 0, again_at = NULL, opened_at = ?3, events = ?4, text = ?5,
+				job_id = ${claude ? 'last_insert_rowid()' : 'NULL'} WHERE source_id = ?1`,
+		).bind(page.source_id, state, now, events.length ? JSON.stringify(events) : null, text),
+	);
+	return statements;
 }
 
 /** How far the reading of one page has come. */
 export type Progress = {
-	state: 'trying' | 'unopened' | 'empty' | 'claude';
+	state: 'trying' | 'unopened' | 'empty' | 'code' | 'claude';
 	again_at: number | null;
 	opened_at: number | null;
 	read_at: number | null;
@@ -95,7 +107,8 @@ export type Concert = {
 	end: string | null;
 	city: string;
 	venue: string | null;
-	/** Why code did not confirm it. Null is confirmed. */
+	status: 'confirmed' | 'unconfirmed' | 'dismissed';
+	/** Why code did not confirm it. */
 	doubt: string | null;
 	passage: string;
 	/** The approved pages that confirm the date, or, when none does, those that list it. Never none. */
@@ -104,12 +117,12 @@ export type Concert = {
 	listed: number[];
 };
 
-type Row = Omit<Concert, 'end' | 'sources' | 'listed'> & Concert['sources'][number] & { end_date: string | null };
+type Row = Omit<Concert, 'end' | 'status' | 'sources' | 'listed'> & Concert['sources'][number] & { end_date: string | null; decided: number | null };
 
 /** The coming concerts of each band, by date. Only what an approved page lists in its newest reading. */
 export async function concerts(env: Env): Promise<Map<number, Concert[]>> {
 	const { results } = await env.DB.prepare(
-		`SELECT events.id, events.artist_id, date, source_id, url, evidence.read_at, city, venue, end_date, passage, doubt
+		`SELECT events.id, events.artist_id, date, decided, source_id, url, evidence.read_at, city, venue, end_date, passage, doubt
 		FROM events JOIN evidence ON event_id = events.id JOIN readings USING (source_id) JOIN sources ON sources.id = source_id
 		WHERE sources.approved = 1 AND evidence.read_at = readings.read_at AND coalesce(end_date, date) >= ?
 		ORDER BY date, events.id, doubt IS NOT NULL, source_id`,
@@ -117,15 +130,34 @@ export async function concerts(env: Env): Promise<Map<number, Concert[]>> {
 		.bind(dayOf(Date.now()))
 		.all<Row>();
 	const byId = new Map<number, Concert>();
-	for (const { end_date, source_id, url, read_at, ...row } of results) {
+	for (const { decided, end_date, source_id, url, read_at, ...row } of results) {
 		// The first page is one that confirms the date, if any does, and says where the concert is.
 		const known = byId.get(row.id);
 		if (!known) {
-			byId.set(row.id, { ...row, end: end_date, sources: [{ source_id, url, read_at }], listed: [source_id] });
+			const status = decided === 0 ? 'dismissed' : decided === 1 || row.doubt === null ? 'confirmed' : 'unconfirmed';
+			byId.set(row.id, { ...row, end: end_date, status, sources: [{ source_id, url, read_at }], listed: [source_id] });
 			continue;
 		}
 		known.listed.push(source_id);
 		if (known.doubt !== null || row.doubt === null) known.sources.push({ source_id, url, read_at });
 	}
 	return Map.groupBy(byId.values(), (concert) => concert.artist_id);
+}
+
+/** What a person says about a date that code did not confirm, or a page to read again. False when nothing changed. */
+export async function decideConcert(env: Env, userId: string, form: FormData): Promise<boolean> {
+	const watched = 'artist_id IN (SELECT artist_id FROM watches WHERE user_id = ?2)';
+	const action = form.get('do');
+	const statement =
+		action === 'read-again'
+			? env.DB.prepare(
+					`UPDATE readings SET tries = 0, again_at = ?3 WHERE source_id = (SELECT id FROM sources WHERE id = ?1 AND ${watched})
+						AND NOT EXISTS (SELECT 1 FROM jobs WHERE jobs.id = job_id AND finished_at IS NULL AND (attempts < ${MAX_ATTEMPTS} OR expires_at > ?3))`,
+				).bind(Number(form.get('source')), userId, Date.now())
+			: env.DB.prepare(`UPDATE events SET decided = ?3 WHERE id = ?1 AND ${watched}`).bind(
+					Number(form.get('event')),
+					userId,
+					Number(action === 'confirm-date'),
+				);
+	return (await statement.run()).meta.changes > 0;
 }

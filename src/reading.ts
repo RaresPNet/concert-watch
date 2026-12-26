@@ -3,6 +3,7 @@
 
 import * as z from 'zod';
 import { dates, fold, iso } from './dates';
+import type { EventData } from './extract';
 
 /** What Claude reads. It never mentions this repository. */
 export const INSTRUCTIONS = `Read the coming concerts of one artist from the text of one web page.
@@ -111,6 +112,15 @@ export function check(text: ReturnType<typeof paragraphsOf>, claim: Claim, page:
 	return { doubt: null, end, venue };
 }
 
+/** The coming concerts of the artist in a page's event data. */
+export function fromEvents(events: EventData[], { band, own, now }: { band: string; own: boolean; now: number }): Reading[] {
+	return events.flatMap(({ date, end, city, venue, names, performed, off, doubt, passage }) => {
+		const named = names.some((name) => has(name, band));
+		if (off || (end ?? date) < dayOf(now) || (!named && !own)) return [];
+		return [{ date, end, city, venue, passage, doubt: !named && performed ? 'The page names another artist.' : doubt }];
+	});
+}
+
 /** Names of one city in two languages. Pages of one band can use either. */
 const CITIES: Record<string, string> = {
 	bucharest: 'bucuresti', cluj: 'cluj napoca', vienna: 'wien', prague: 'praha', warsaw: 'warszawa', cologne: 'koln', munich: 'munchen',
@@ -132,7 +142,7 @@ export function save(env: Env, page: { source_id: number; artist_id: number; rea
 			`INSERT INTO events (artist_id, date, city_key) SELECT ?1, value ->> 'date', value ->> 'key' FROM json_each(?2)
 			WHERE true ON CONFLICT DO NOTHING`,
 		).bind(page.artist_id, rows),
-		// Of a concert that is given twice, the one without a doubt stays.
+		// Of two readings at once, by code and by Claude, the one without a doubt stays.
 		env.DB.prepare(
 			`INSERT INTO evidence (event_id, source_id, read_at, city, venue, end_date, passage, doubt)
 			SELECT events.id, ?2, ?3, value ->> 'city', value ->> 'venue', value ->> 'end', value ->> 'passage', value ->> 'doubt'

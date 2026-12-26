@@ -3,7 +3,7 @@ import { brandFile } from './brand';
 import { findArtist, setVolume, unwatch, volumeOf, watch, watched } from './bands';
 import { queueResearch, startClaude } from './jobs';
 import { connector } from './mcp';
-import { readPages } from './concerts';
+import { decideConcert, readPages } from './concerts';
 import { importStep, restartImport, type Import } from './import';
 import { fetchPhotos } from './photos';
 import { connectPage, page, progressText } from './page';
@@ -60,13 +60,21 @@ const ACTIONS = new Map<string, (env: Env, userId: string, form: FormData) => Pr
 		},
 	],
 	[
+		'/concerts/bands/dates',
+		async (env, userId, form) => {
+			const said = !(await decideConcert(env, userId, form)) ? 'changed' : form.get('do') === 'read-again' ? 'reading' : 'decided';
+			const id = Number(form.get('id'));
+			return backToBands(form, { said, open: String(id) }, `#band-${id}`);
+		},
+	],
+	[
 		'/concerts/bands/approve-all',
 		async (env, userId, form) => backToBands(form, { said: 'all', count: String(await approveAll(env, userId, form)) }),
 	],
 ]);
 
 // Plain forms, so the browser shows whatever comes back.
-const FORMS = new Set(['/concerts/choose', '/concerts/bands/sources', '/concerts/bands/approve-all']);
+const FORMS = new Set(['/concerts/choose', '/concerts/bands/sources', '/concerts/bands/dates', '/concerts/bands/approve-all']);
 
 /** The Bands page again, with the filter that the form was on. */
 function backToBands(form: FormData, query: Record<string, string>, anchor = ''): Response {
