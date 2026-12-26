@@ -252,7 +252,7 @@ describe('a page that Claude reads', () => {
 		expect(await listed('Unconfirmed')).toEqual([
 			expect.stringMatching(/^6 Feb 2027 Sibiu .*The day of the week there does not fit this date\./),
 			expect.stringMatching(/^9 Feb 2027 Deva .*The page gives no full year there\./),
-			expect.stringMatching(/^5 Mar 2027 Oradea .*A year further up on the page also fits this day of the week\./),
+			expect.stringMatching(/^5 Mar 2027 Oradea .*An older year on the page can be the year of this date\./),
 		]);
 	});
 

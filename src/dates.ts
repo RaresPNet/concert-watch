@@ -111,8 +111,17 @@ const TWO_WEEKDAYS = /(?<![a-z])([a-z]+)([ .,]{1,2}(?:([a-z]+)[ .]{1,2})?\d\d?(?
 // On another line than the date it must be alone, because there it can be about the doors or the ticket sale.
 const WEEKDAY_BEFORE = /(?:(?:^|[\n,;|()•·]| - ) ?([a-z]+)[ .,|•·]{1,4}|(?:^|\n) ?([a-z]+)[.,]?\n)$/;
 const WEEKDAY_AFTER = /^(?:[ .,(|•·]{1,4}([a-z]+)\.?(?=$|[\n,;|()•·]| [-|(•·@\d])|[.,]?\n ?([a-z]+)[.,]?(?=$|\n))/;
-/** Every number in a text that can be a year, also '27 and the end of 05.02.27. */
-const ANY_YEAR = /(?<![\d:])(?:19[6-9]|20\d)\d(?!\d)|(?<=')\d\d(?!\d)|(?<=\d[./-]\d\d?[./-])\d\d(?!\d)/g;
+/** Every number in a text that can be a year, also '27 and the ends of 2026/27 and 05.02.27. */
+const ANY_YEAR = /(?<![\d:])(?:19[6-9]|20\d)\d(?!\d)|(?<=')\d\d(?!\d)|(?<=(?:19[6-9]|20\d)\d ?[/-] ?)\d\d(?!\d|:|[./-]\d)|(?<=(?<!\d)\d\d?[./-]\d\d?[./-])\d\d(?!\d)/g;
+/** The years in a folded text, and where they stand. */
+export const yearsIn = (text: string) =>
+	[...text.matchAll(ANY_YEAR)].map(({ 0: written, index }) => ({ year: Number(written) + (written.length === 4 ? 0 : Number(written) < 60 ? 2000 : 1900), index }));
+/**
+ * Whether a written year can be about an older concert on the same day of the week. A page from late in a year
+ * announces the next one, and one from early in a year can still list the one before.
+ */
+export const mayBeOlder = (written: number, { year, month, day, week }: Found) =>
+	[written - 1, written, written + 1].some((other) => other < year! && new Date(Date.UTC(other, month - 1, day)).getUTCDay() === week);
 
 const possible = (day: number, month: number) => month >= 1 && month <= 12 && day >= 1 && day <= 31;
 
@@ -157,10 +166,12 @@ export function withWeekdays(found: Found[], text: string, today: string): Found
 		if (date.year) return { ...date, week, sure: date.sure && fits(date.year) };
 		// From one year to the next the day of the week moves by one or two, so never both fit.
 		const year = date.clear && [thisYear, thisYear + 1].find(fits);
-		// A heading above can be out of date, but not when its year fits too.
-		const isOutdated = (other: string, place: number) => place < text.lastIndexOf('\n', at) && other.length === 4 && weekdayOf(iso(Number(other), month, day)) !== week;
-		if (!year || [...text.matchAll(ANY_YEAR)].some(({ 0: other, index }) => !String(year).endsWith(other) && !isOutdated(other, index))) return { ...date, week };
-		return { ...date, week, year, end: endIn(year), sure: true, proven: true };
+		if (!year) return { ...date, week };
+		const whole = { ...date, week, year, end: endIn(year), sure: true, proven: true };
+		// A heading above can be out of date, and 2000 and 2030 can be the time, but not when that year fits too.
+		const isTime = (other: number) => (other === 2000 || other === 2030) && weekdayOf(iso(other, month, day)) !== week;
+		const isHarmless = (other: number, place: number) => isTime(other) || (place < text.lastIndexOf('\n', at) && !mayBeOlder(other, whole));
+		return yearsIn(text).every((other) => other.year === year || isHarmless(other.year, other.index)) ? whole : { ...date, week };
 	});
 }
 

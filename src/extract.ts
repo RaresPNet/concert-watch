@@ -1,7 +1,7 @@
 // What a page says about concerts: its event data, and its text in paragraphs. Each date is in a paragraph
 // with only what the page's structure ties to it, so that a city can never slip to the next concert.
 
-import { APART, dates, fold, isDay, isMonth, iso, isWeekday, LINE_END, LINE_START, MAX_DAYS, weekdayOf, withoutLastWeekday, withWeekdays, type Found } from './dates';
+import { APART, dates, fold, isDay, isMonth, iso, isWeekday, LINE_END, LINE_START, MAX_DAYS, mayBeOlder, withoutLastWeekday, withWeekdays, yearsIn, type Found } from './dates';
 
 /** One concert in a page's event data (JSON-LD), of any artist. */
 export type EventData = {
@@ -409,22 +409,55 @@ export type Doubt = { from: string; to: string; why: string };
 
 /**
  * Doubts about years that only the day of the week gives. After 5, 6 or 11 years a date has the same one again.
- * So in a list of old concerts under "2021", the dates can look like coming ones.
+ * So in a list of old concerts under "2021", or in an old post, the dates can look like coming ones.
  */
 export function yearDoubts(all: Paragraph[]): Doubt[] {
-	const doubts: Doubt[] = [];
-	let above: string[] = [];
-	for (const { text, dates: found } of all) {
-		for (const { year, month, day, end, week, proven } of found) {
-			const from = iso(year ?? 0, month, day);
-			if (proven && above.some((other) => Number(other) !== year && weekdayOf(`${other}${from.slice(4)}`) === week)) {
-				doubts.push({ from, to: end ?? from, why: 'A year further up on the page also fits this day of the week.' });
-			}
-		}
-		const years = text.match(/(?<!\d)(?:19[6-9]|20\d)\d(?!\d)/g);
-		if (years && !COPYRIGHT.test(fold(text))) above = years;
+	if (!all.some((one) => one.dates.some((date) => date.proven))) return [];
+	const named = all.map(({ text, dates: found }) => {
+		// Most paragraphs have no year.
+		if (!/(?:19|20)\d\d|[^\w\s:]\d\d/.test(text)) return { years: [], bare: false };
+		const folded = fold(text);
+		// Beside a date, 2000 is the time.
+		const years = yearsIn(folded).flatMap(({ year }) => (year === 2000 && found.length ? [] : year));
+		// "© 2010-2026" is about now.
+		if (COPYRIGHT.test(folded)) return { years: years.length ? [Math.max(...years)] : [], bare: true };
+		return { years, bare: (folded.match(/[a-z]+/g) ?? []).length <= 3 };
+	});
+	const above = yearsBeside(all, named, 1);
+	const below = yearsBeside(all, named, -1);
+	return all.flatMap(({ dates: found }, index) =>
+		found.flatMap((date) => {
+			const own = named[index].years;
+			if (!date.proven || own.includes(date.year!)) return [];
+			// Below a list that is known to be new, a heading or a copyright line is about something else.
+			const before = [...own, ...above[index].near, ...above[index].bare];
+			const isNew = before.some((year) => year === date.year || year + 1 === date.year);
+			const others = [...above[index].near, ...above[index].bare, ...below[index].near, ...(isNew ? [] : below[index].bare)];
+			if (!others.some((year) => mayBeOlder(year, date))) return [];
+			const from = iso(date.year!, date.month, date.day);
+			return [{ from, to: date.end ?? from, why: 'An older year on the page can be the year of this date.' }];
+		}),
+	);
+}
+
+/**
+ * The years on one side of each paragraph: `bare` from the nearest heading or copyright line, and `near` from
+ * all that stands between. Below, a paragraph with a full date is the last that counts, such as the day of a post.
+ */
+function yearsBeside(all: Paragraph[], named: { years: number[]; bare: boolean }[], step: 1 | -1): { near: number[]; bare: number[] }[] {
+	const beside: { near: number[]; bare: number[] }[] = [];
+	let near: number[] = [];
+	let bare: number[] = [];
+	for (let index = step > 0 ? 0 : all.length - 1; index in all; index += step) {
+		beside[index] = { near, bare };
+		const { years, bare: isBare } = named[index];
+		const { dates: found } = all[index];
+		if (!years.length) continue;
+		if (!found.length && isBare) [near, bare] = [[], years];
+		else if (step < 0 && found.some((date) => date.year && !date.proven)) [near, bare] = [years, []];
+		else near = [...new Set([...near, ...years])];
 	}
-	return doubts;
+	return beside;
 }
 
 /** A day that cannot be a month, after a number that can: 02.13.2027, 02.13-14.2027, 02.13-03.05.2027 and 02.13.27. */

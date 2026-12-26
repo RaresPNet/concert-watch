@@ -2,9 +2,9 @@
 
 **Question:** which approved pages open, is the free Cloudflare plan enough to read them, and are the dates right?
 
-**Answer:** 15 of 17 pages opened at the first try, and the free plan was enough for them. The three confirmed dates were right. Most dates stayed unconfirmed with the first part of #9 alone.
+**Answer:** 15 of 17 pages opened at the first try, and the free plan was enough for them. Day and city were right for all 38 dates that the app found. Most of them stayed unconfirmed with the first part of #9 alone.
 
-**How:** measured on the live app on 2026-12-26 between 10:41 and 11:02 local time, with 18 approved pages of 6 bands. One page belongs to a band that nobody watches any more, so it was rightly not opened. Two pages were compared with screenshots. The event data and the computing time were measured on the owner's computer, with saved copies of the pages.
+**How:** measured on the live app on 2026-12-26 between 10:41 and 11:02 local time, with 18 approved pages of 6 bands. One page belongs to a band that nobody watches any more, so it was rightly not opened. The dates of the other five bands were compared with what their pages show in a browser. The event data and the computing time were measured on the owner's computer, with saved copies of the pages.
 
 **Pages:**
 
@@ -31,21 +31,27 @@
 | Unconfirmed | 29 | Code could not tie the city to the date |
 | Unconfirmed | 6 | The page does not name the band beside the date |
 
-- 6 dates on a band's own tour page and 14 on one ticket page were compared with a screenshot. Day and city were right for all that the screenshot showed. On the ticket page a cookie notice covered the first one or two rows, so those were compared with the text of the page.
+- Day and city are right for all 38 dates, confirmed or not. They belong to four of the five watched bands. 2 dates on a ticket page and 6 on a band's own tour page were compared with screenshots. 30 dates from four ticket pages were compared with the band's own tour page, loaded in a browser.
+- The fifth band is off tour. Its ticket page says so, and the app found nothing.
+- In three cases the pages name the place of the same concert in another way, such as a district for the city. With more pages for one band, the same concert can then be listed twice.
 - One band's own tour page is made of loose boxes, one for each line. Nothing holds a concert together, and there is no year and no day of the week. Its dates stay unconfirmed, and a person confirms them.
 
-**Dates, with the event data (second part of #9), on saved copies of three ticket pages:**
+**Dates, with the event data (second part of #9), on saved copies of pages:**
 
 | Page | Confirmed by code |
 |---|---|
 | Ticket service A, first page | 14 of 14 |
 | Ticket service A, second page | 9 of 9 |
 | Ticket service B | 3 of 6. The other 3 have their time in UTC, so the day is not certain |
+| Tour page with a script, first band | 31 of 31 |
+| Tour page with a script, second band | 10 of 10 |
+
+The two tour pages were loaded in a browser on the owner's computer and then saved. They hold complete event data, with the year.
 
 **Not measured:**
 
 - The computing time on Cloudflare itself.
 - The live pages with the event data. A page is read again only with the button "Read again".
-- The pages whose list comes from a script, in a browser.
+- Pages with a script in the headless browser of Cloudflare.
 
-**Recommendation:** stay on the free plan. Open the pages that load their list with a script in the headless browser (#51). Their dates have no year, but the day of the week, so take the year from that (#57).
+**Recommendation:** stay on the free plan. Open the pages that load their list with a script in the headless browser (#51): their event data gives the full dates. The text of these pages has no year, but the day of the week, so take the year from that (#57).

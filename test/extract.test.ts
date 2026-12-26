@@ -233,12 +233,62 @@ describe('a year from the day of the week', () => {
 	it('leaves a doubt when an older year above the date fits too', () => {
 		const days = (html: string) => yearDoubts(extract(html, '2026-12-26').text).map((one) => one.from);
 		// 2021 and 1999 have the same days of the week as 2027.
-		for (const year of ['2021', 'Shows 1999', 'Sat 6 Mar 2021 Sibiu']) expect(days(`<h2>2027</h2><ul><li>Sat 6 Feb Arad</li></ul><h2>${year}</h2><ul><li>Fri 5 Feb Cluj</li><li>Sat 5 Jun Deva</li></ul>`), year).toEqual(['2027-02-05', '2027-06-05']);
-		for (const year of ['2026', '2027', '© 2021', 'Soon']) {
+		const page = (year: string) => `<h2>2027</h2><ul><li>Sat 6 Feb Arad</li></ul><h2>${year}</h2><ul><li>Fri 5 Feb Cluj</li><li>Sat 5 Jun Deva</li></ul>`;
+		for (const year of ['2021', 'Shows 1999']) expect(days(page(year)), year).toEqual(['2027-02-05', '2027-06-05']);
+		// A full date can also be the day of the post above it.
+		expect(days(page('Sat 6 Mar 2021 Sibiu'))).toEqual(['2027-02-06', '2027-02-05', '2027-06-05']);
+		for (const year of ['2026', '2027', '© 2026']) {
 			const { text } = extract(`<h2>${year}</h2><ul><li>Fri 5 Feb Cluj</li><li>Sat 6 Feb Arad</li></ul><p>Album 2021</p>`, '2026-12-26');
 			expect(text.flatMap((one) => one.dates.map((date) => date.year)), year).toEqual([2027, 2027]);
 			expect(yearDoubts(text), year).toEqual([]);
 		}
+	});
+
+	const shows = '<ul><li>Fri 12 Mar, Cluj</li><li>Sat 13 Mar, Sibiu</li></ul>';
+	it.each([
+		// 12 March was a Friday in 2021 too.
+		['a post from late in the year before', `<h2>News</h2><time>3 November 2026</time><p>Album</p><h2>Spring</h2><time>15 December 2020</time>${shows}`, []],
+		['a post date below', `<article><h2>Spring tour</h2>${shows}<footer>Posted on 15 January 2021</footer></article>`, []],
+		['a post date below, under a new heading', `<h1>Tour 2027</h1><article>${shows}<footer>Posted on 15 January 2021</footer></article><p>© 2026</p>`, []],
+		['a heading that is one year behind', `<h2>LIVE DATES 2020</h2>${shows}`, []],
+		['the same over one concert', '<h2>LIVE DATES 2020</h2><ul><li>Fri 12 Mar, Cluj</li></ul>', []],
+		['a heading that is one year ahead', `<h2>LIVE DATES 2022</h2>${shows}`, []],
+		...['2020/21', '2020-21', '2020–21', '2020/2021', "'21"].map((years): [string, string, number[]] => [`a heading with ${years}`, `<h2>TOUR ${years}</h2>${shows}`, []]),
+		// Only the second year is near to 2021.
+		['a heading with a long time', `<h2>TOUR 2017-20</h2>${shows}`, []],
+		['a copyright line that nobody updated', `${shows}<footer>© 2021 Quiet Circuit</footer>`, []],
+		['a line with an old year below, and nothing that says the page is new', `${shows}<p>Album 2021</p>`, []],
+		['a row that names another year', '<h2>2021</h2><ul><li>Sun 7 Mar, Turda, 10 years of the album from 2016</li><li>Fri 12 Mar, Cluj</li><li>Sat 13 Mar, Sibiu</li></ul>', []],
+		['a line that names another year', `<h2>2021</h2><p>We play all the songs of the album from 2016</p>${shows}`, []],
+		['a row below that names another year', `${shows}<ul><li>Mon 15 Mar, Turda, 10 years of the album from 2016</li><li>Tue 16 Mar, Arad</li></ul><p>Posted on 15 January 2021</p>`, []],
+		// The page is new.
+		['a heading of this year', `<h2>LIVE DATES 2026</h2>${shows}`, [12, 13]],
+		['the same over one concert', '<h2>LIVE DATES 2026</h2><ul><li>Fri 12 Mar, Cluj</li></ul>', [12]],
+		['a season', `<h2>TOUR 2026/27</h2>${shows}`, [12, 13]],
+		['a copyright line', `${shows}<footer>© 2026 Quiet Circuit</footer>`, [12, 13]],
+		['a copyright line with the first year', `${shows}<footer>© 2010-2026 Quiet Circuit</footer>`, [12, 13]],
+		['the day of a new post', `<time>15 December 2026</time>${shows}`, [12, 13]],
+		['a heading, before old concerts and an old copyright line', `<h2>2027</h2>${shows}<h2>2021</h2><p>All over</p><footer>© 2021</footer>`, [12, 13]],
+		['the time as a year, which has the same days of the week a year before', `<ul><li>Thu 11 Mar 2000, Arad</li></ul>${shows}`, [12, 13]],
+		['the day of a new post in numbers', `<time>2026-10-21</time>${shows}`, [12, 13]],
+		['a new post before an old one', `${shows}<footer>Posted on 15 December 2026</footer><p>Posted on 15 January 2021</p>`, [12, 13]],
+		['a new heading, before a long copyright line that nobody updated', `<h2>2027</h2>${shows}<footer>© 2021 Quiet Circuit, all rights reserved by the band</footer>`, [12, 13]],
+		['the year in its own lines, after old concerts', '<h2>2021</h2><ul><li>Tour 2027<br>Fri 12 Mar, Cluj</li><li>Sat 13 Mar, Sibiu</li></ul>', [12]],
+		['no year at all', shows, [12, 13]],
+	])('is confirmed only when no older year can be meant: %s', (_what, html, days) => {
+		const { text } = extract(html, '2026-12-26');
+		const doubts = yearDoubts(text);
+		const sure = [12, 13].filter((day) => {
+			const [date, city] = [`2027-03-${day}`, day === 12 ? 'Cluj' : 'Sibiu'];
+			return doubt(html, date, city, `${day === 12 ? 'Fri' : 'Sat'} ${day} Mar, ${city}`) === null && !doubts.some((one) => one.from === date);
+		});
+		expect(sure).toEqual(days);
+	});
+
+	it('is not hidden by a time that looks like a year', () => {
+		expect(read('JAN 21 THU 2000, Cluj')).toBe('2027-1-21');
+		expect(read('Fri 5 Feb 2030')).toBe('2027-2-5');
+		expect(read('JAN 21 THU 2015, Cluj')).toBe('?-1-21 unsure');
 	});
 
 	it('agrees with event data, or speaks against it', () => {
