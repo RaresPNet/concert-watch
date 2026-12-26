@@ -28,6 +28,7 @@ beforeEach(async () => {
 	vi.spyOn(Date, 'now').mockImplementation(() => now);
 	// In one call: each call to the local database takes about 50 ms.
 	await env.DB.batch(['jobs', 'artists', 'watches', 'sessions', 'sources'].map((table) => env.DB.prepare(`DELETE FROM ${table}`)));
+	await env.DB.prepare("INSERT OR IGNORE INTO people VALUES ('Rareș', 'listener')").run();
 	await env.DB.prepare('INSERT INTO sessions VALUES (?, ?, ?)').bind(await hash(COOKIE), 'listener', now + 1e10).run();
 	fetched = [];
 	web = () => new Response('<p>Invented page</p>', { headers: { 'content-type': 'text/html' } });

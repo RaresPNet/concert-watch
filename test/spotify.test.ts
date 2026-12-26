@@ -37,7 +37,7 @@ beforeEach(async () => {
 	calls = [];
 	spotify = { allowed: true, saved: 620, topPages: 2, limited: false, retryAfter: '7', quota: false, down: '', refused: () => undefined };
 	grants = [];
-	for (const table of ['users', 'sessions', 'imports', 'spotify_artists', 'watches']) await env.DB.prepare(`DELETE FROM ${table}`).run();
+	for (const table of ['users', 'sessions', 'imports', 'spotify_artists', 'watches', 'people']) await env.DB.prepare(`DELETE FROM ${table}`).run();
 	vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
 		const url = new URL(input);
 		calls.push(url.pathname + url.search);
@@ -157,7 +157,7 @@ describe('connecting Spotify', () => {
 		await expire();
 		spotify.refused = (url) => (url.pathname === '/api/token' ? 400 : undefined);
 		expect(await step(headers)).toEqual({ goto: '/concerts?problem=expired' });
-		expect(await (await send(SITE, { headers })).text()).toContain('Connect Spotify</a>');
+		expect(await (await send(SITE, { headers })).text()).toContain('Login with Spotify</a>');
 	});
 
 	it('reads nothing for a session that has expired', async () => {
@@ -181,7 +181,7 @@ describe('connecting Spotify', () => {
 describe('without a connection', () => {
 	it.each(['', '/bands'])('shows only the connect screen on /concerts%s', async (path) => {
 		const html = await (await send(SITE + path, { headers: { cookie: 'session=made-up' } })).text();
-		expect(html).toContain('Connect Spotify</a>');
+		expect(html).toContain('Login with Spotify</a>');
 		expect(html).not.toMatch(/Hello|<nav>|Found/);
 	});
 

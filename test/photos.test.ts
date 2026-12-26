@@ -195,6 +195,7 @@ describe('the photo in a row', () => {
 
 	beforeEach(async () => {
 		await connect();
+		await env.DB.prepare("INSERT OR IGNORE INTO people VALUES ('Rareș', 'listener')").run();
 		await env.DB.prepare('INSERT OR REPLACE INTO sessions VALUES (?, ?, ?)').bind(await hash(COOKIE), 'listener', NOW + DAY).run();
 	});
 
@@ -298,6 +299,7 @@ it('keeps the photo of followed and most played artists while reading the librar
 	const artist = (id: string) => ({ id, name: `Band ${id}`, images: sizes(id, 640, 320, 160) });
 	await connect();
 	await env.DB.prepare('INSERT INTO imports (user_id) VALUES (?)').bind('listener').run();
+	await env.DB.prepare("INSERT OR IGNORE INTO people VALUES ('Rareș', 'listener')").run();
 	await env.DB.prepare('INSERT OR REPLACE INTO sessions VALUES (?, ?, ?)').bind(await hash('s'), 'listener', NOW + DAY).run();
 	vi.stubGlobal('fetch', async (input: string) => {
 		const url = new URL(input);

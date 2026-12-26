@@ -7,6 +7,7 @@ import { importOf, type Import } from './import';
 import { researchJobs, type Research } from './jobs';
 import { withoutName, type Unopened } from './research';
 import { header, page, progressText, shell } from './page';
+import type { Name } from './people';
 import { photoMayCome } from './photos';
 import { BANDS_SCRIPT, CHOOSE_SCRIPT, PHOTO_SCRIPT, PLAYER_SCRIPT, PROGRESS_SCRIPT, VOLUME_SCRIPT } from './scripts';
 import { allSources, approvedPages, identities, MAX_PAGES, reviewOf, type Said, type Source } from './sources';
@@ -226,9 +227,9 @@ ${slider(field('volume'), artist?.name ?? '', volume)}
 </li>`;
 }
 
-export async function choosePage(env: Env, userId: string, query: URLSearchParams): Promise<string> {
+export async function choosePage(env: Env, userId: string, name: Name, query: URLSearchParams): Promise<string> {
 	const state = await importOf(env, userId);
-	const top = header('<p class="connected">✓ Spotify connected</p>');
+	const top = header(name, '<p class="connected">✓ Spotify connected</p>');
 	const back = '<a href="/concerts/bands">Back to Bands</a>';
 	if (state && state.phase !== 'done') {
 		const leave = (await watched(env, userId)).length ? `<p>${back}</p>\n` : '';
@@ -544,7 +545,7 @@ async function syncSpotify(env: Env, userId: string): Promise<string> {
 		: '<form method="post" action="/concerts/sync"><button class="plain">Sync Spotify</button></form>';
 }
 
-export async function bandsPage(env: Env, userId: string, query: URLSearchParams): Promise<string> {
+export async function bandsPage(env: Env, userId: string, person: Name, query: URLSearchParams): Promise<string> {
 	const sync = await syncSpotify(env, userId);
 	const bands = await watched(env, userId);
 	const research = await researchJobs(env);
@@ -616,5 +617,5 @@ ${volumeScript()}
 <p><a class="button" href="/concerts/choose">Choose bands to watch</a></p>
 ${sync}
 `;
-	return page('Bands', `<h1>Bands</h1>\n${list}`);
+	return page('Bands', person, `<h1>Bands</h1>\n${list}`);
 }

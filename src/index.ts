@@ -6,6 +6,7 @@ import { queueResearch, startClaude } from './jobs';
 import { connector } from './mcp';
 import { decideConcert, readPages } from './concerts';
 import { importOf, importStep, restartImport, type Import } from './import';
+import { admit, personOf, type Name } from './people';
 import { fetchPhotos, photoStates } from './photos';
 import { connectPage, page, progressText, waitText } from './page';
 import { bandsPage, choosePage, homeContent } from './screens';
@@ -17,8 +18,8 @@ const APP_HOST = 'raresp.net';
 // A developer's computer: `npm run dev` presents requests under this address.
 const LOCAL_HOST = '127.0.0.1';
 
-const VIEWS = new Map<string, (env: Env, userId: string, query: URLSearchParams) => Promise<string>>([
-	['/concerts', async (env, userId) => page('Home', await homeContent(env, userId))],
+const VIEWS = new Map<string, (env: Env, userId: string, name: Name, query: URLSearchParams) => Promise<string>>([
+	['/concerts', async (env, userId, name) => page('Home', name, await homeContent(env, userId))],
 	['/concerts/bands', bandsPage],
 	['/concerts/choose', choosePage],
 ]);
@@ -158,7 +159,9 @@ export default {
 		if (!view) return notFound();
 		const userId = await sessionUser(env, request);
 		if (!userId) return html(connectPage('/concerts/spotify/login', url.searchParams.get('problem')));
-		return html(await view(env, userId, url.searchParams));
+		// A session only counts when its account is one of the two.
+		const { name } = (await personOf(env, userId))!;
+		return html(await view(env, userId, name, url.searchParams));
 	},
 
 	// Every minute: see `crons` in wrangler.jsonc.
@@ -193,6 +196,8 @@ async function callback(env: Env, request: Request, url: URL): Promise<Response>
 		const tokens = await requestTokens(env, { grant_type: 'authorization_code', code, redirect_uri: redirectUri(url) });
 		// The first data request: here Spotify refuses an account it does not allow.
 		({ id: userId } = await read<{ id: string }>(tokens.access_token, '/me'));
+		// Before anything is written: of any other account, nothing is kept, not even in the log.
+		if (!(await admit(env, userId))) return redirect('/concerts?problem=other', cookie(url, 'spotify_state', '', 0));
 		await env.DB.prepare('INSERT OR REPLACE INTO users (id, access_token, refresh_token, expires_at) VALUES (?, ?, ?, ?)')
 			.bind(userId, tokens.access_token, tokens.refresh_token, Date.now() + tokens.expires_in * 1000)
 			.run();

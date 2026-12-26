@@ -39,6 +39,7 @@ beforeEach(async () => {
 	const { DB } = env;
 	await DB.batch([
 		...['jobs', 'artists', 'watches', 'sessions', 'sources', 'readings', 'events', 'evidence', 'browser_calls'].map((table) => DB.prepare(`DELETE FROM ${table}`)),
+		DB.prepare("INSERT OR IGNORE INTO people VALUES ('Rareș', 'listener')"),
 		DB.prepare('INSERT INTO sessions VALUES (?, ?, ?)').bind(await hash(COOKIE), 'listener', now + 1e11),
 		DB.prepare("INSERT INTO artists (id, name) VALUES (1, 'Quiet Circuit')"),
 		DB.prepare("INSERT INTO watches (user_id, artist_id, volume, set_by_hand) VALUES ('listener', 1, 50, 0)"),
@@ -1085,6 +1086,7 @@ describe('the buttons', () => {
 	it('do nothing for someone who does not watch the band, and on another site', async () => {
 		await tick();
 		await answer(...claims);
+		await env.DB.prepare("INSERT OR IGNORE INTO people VALUES ('Paula', 'someone')").run();
 		await env.DB.prepare('INSERT INTO sessions VALUES (?, ?, ?)').bind(await hash('other'), 'someone', now + 1e11).run();
 		for (const button of ['confirm-date', 'check-now']) expect(await press(button, 'other')).toBe('changed');
 		const response = await app.fetch(

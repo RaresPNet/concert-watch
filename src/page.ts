@@ -1,5 +1,6 @@
 import { FAVICON, FAVICON_PNG, LOGO, MOTION } from './brand';
 import type { Import } from './import';
+import type { Name } from './people';
 import { EYE_SCRIPT } from './scripts';
 import { BANDS_STYLE, PLAYER_STYLE } from './style';
 
@@ -10,13 +11,13 @@ const LINKS: [View, string][] = [
 	['Bands', '/concerts/bands'],
 ];
 
-export function page(view: View, content: string): string {
+export function page(view: View, name: Name, content: string): string {
 	const links = LINKS.map(([name, path]) => `<a href="${path}"${name === view ? ' aria-current="page"' : ''}>${name}</a>`);
-	return shell(view, `${header(`<nav>${links.join('')}</nav>`)}\n<main>\n${content}</main>`);
+	return shell(view, `${header(name, `<nav>${links.join('')}</nav>`)}\n<main>\n${content}</main>`);
 }
 
-export const header = (right: string) => `<header>
-<p class="greeting"><a id="home" href="/concerts"><span class="concert-eye" data-eye-logo data-sprite="${MOTION}" aria-hidden="true"><img src="${LOGO}" width="48" height="32" alt=""><canvas width="144" height="96"></canvas></span><span>Hello, Rareș</span></a></p>
+export const header = (name: Name, right: string) => `<header>
+<p class="greeting"><a id="home" href="/concerts"><span class="concert-eye" data-eye-logo data-sprite="${MOTION}" aria-hidden="true"><img src="${LOGO}" width="48" height="32" alt=""><canvas width="144" height="96"></canvas></span><span>Hello, ${name}</span></a></p>
 ${right}
 </header>
 <script>${EYE_SCRIPT}</script>`;
@@ -26,18 +27,17 @@ const PROBLEMS = new Map([
 	['refused', 'Spotify does not allow this account to use this app. Nothing was read.'],
 	['cancelled', 'Spotify was not connected.'],
 	['failed', 'Connecting to Spotify did not work. Please try again.'],
-	['expired', 'Your Spotify login has expired. Connect again. Watching carries on meanwhile.'],
+	['expired', 'Your Spotify login has expired. Log in again. Watching carries on meanwhile.'],
+	['other', 'This app is for two people, and this Spotify account is not one of them. Nothing was saved.'],
 ]);
 
-/** The first visit, and all that anyone sees without a connection. */
+/** All that anyone sees without being logged in. */
 export function connectPage(loginHref: string, problem: string | null): string {
 	const message = PROBLEMS.get(problem ?? '');
 	return shell(
-		'Connect Spotify',
+		'Log in',
 		`<main class="connect">
-<h1>Concert watch</h1>
-${message ? `<p role="alert">${message}</p>\n` : ''}<p>Connect Spotify to choose your bands. The app reads the artists you follow, your most played artists and your saved songs. It uses them to suggest bands and how closely to watch each one, and changes nothing in your account.</p>
-<a class="button" href="${loginHref}">Connect Spotify</a>
+${message ? `<p role="alert">${message}</p>\n` : ''}<a class="button" href="${loginHref}">Login with Spotify</a>
 </main>`,
 	);
 }
@@ -162,6 +162,7 @@ nav a[aria-current] {
 	max-width: 32rem;
 	margin: 0 auto;
 	padding-top: clamp(48px, 12vh, 128px);
+	text-align: center;
 }
 .button {
 	display: inline-block;

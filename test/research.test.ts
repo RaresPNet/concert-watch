@@ -23,6 +23,7 @@ beforeEach(async () => {
 	now = 1_800_000_000_000;
 	vi.spyOn(Date, 'now').mockImplementation(() => now);
 	for (const table of ['jobs', 'artists', 'watches', 'sessions']) await env.DB.prepare(`DELETE FROM ${table}`).run();
+	await env.DB.prepare("INSERT OR IGNORE INTO people VALUES ('Rareș', 'listener')").run();
 	await env.DB.prepare('INSERT INTO sessions VALUES (?, ?, ?)').bind(await hash(COOKIE), 'listener', now + 1e10).run();
 });
 
