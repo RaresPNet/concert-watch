@@ -5,7 +5,7 @@ import { importOf, type Import } from './import';
 import { researchJobs, type Research } from './jobs';
 import type { Unopened } from './research';
 import { header, page, progressText, shell } from './page';
-import { BANDS_SCRIPT, CHOOSE_SCRIPT, PROGRESS_SCRIPT, VOLUME_SCRIPT } from './scripts';
+import { BANDS_SCRIPT, CHOOSE_SCRIPT, PHOTO_SCRIPT, PROGRESS_SCRIPT, VOLUME_SCRIPT } from './scripts';
 import { allSources, identities, MAX_PAGES, reviewOf, type Said, type Source } from './sources';
 import { checkedText } from './volume';
 import { publicUrl } from './web';
@@ -56,14 +56,25 @@ function why({ saved_songs, year_rank, half_rank }: Suggestion): string {
 	return reasons.filter(Boolean).join(', ');
 }
 
+/** The square photo of a row, and the link to the artist. It is plain until the browser has treated the photo. */
+function photo(spotifyId: string | null, name: string, address: string | null): string {
+	if (!spotifyId) return '<span class="photo"></span>';
+	const href = `https://open.spotify.com/artist/${encodeURIComponent(spotifyId)}`;
+	const data = address ? ` data-photo="${escape(address)}"` : '';
+	return `<a class="photo" href="${href}" target="_blank" rel="noopener noreferrer" aria-label="${escape(name)} on Spotify"${data}></a>`;
+}
+
 /** A row of the choose screen. With no artist it is the empty row that "Add band" fills in. */
 function chooseRow(artist?: Suggestion): string {
 	const id = artist?.spotify_id ?? '';
 	const name = escape(artist?.name ?? '');
 	const volume = artist?.volume ?? 0;
 	const field = (key: string) => (artist ? ` name="${key}:${escape(id)}"` : ` data-field="${key}"`);
+	// The photo is a link of its own, so it stands between the box and its label, not inside it.
+	const tile = artist ? photo(id, artist.name, artist.photo) : '<a class="photo" target="_blank" rel="noopener noreferrer"></a>';
+	const box = artist ? ` id="pick-${escape(id)}"` : '';
 	return `<li class="row" data-id="${escape(id)}">
-<label class="pick"><input type="checkbox" name="pick" value="${escape(id)}" autocomplete="off"><span class="name">${name}</span>${artist?.followed ? ' <span class="tag">Followed</span>' : ''}</label>
+<span class="who"><input type="checkbox"${box} name="pick" value="${escape(id)}" autocomplete="off">${tile}<label class="pick"${artist ? ` for="pick-${escape(id)}"` : ''}><span class="name">${name}</span>${artist?.followed ? ' <span class="tag">Followed</span>' : ''}</label></span>
 <span class="why">${artist ? why(artist) : 'Added by name'}</span>
 ${slider(field('volume'), artist?.name ?? '', volume)}
 <input type="hidden"${field('name')} value="${name}"><input type="hidden"${field('was')} value="${volume}">
@@ -102,6 +113,7 @@ ${artists.map(chooseRow).join('\n')}
 <template id="row">${chooseRow()}</template>
 </main>
 ${volumeScript()}
+<script>${PHOTO_SCRIPT}</script>
 <script>${CHOOSE_SCRIPT}</script>`,
 	);
 }
@@ -293,7 +305,7 @@ export async function bandsPage(env: Env, userId: string, query: URLSearchParams
 		const { id, name, volume } = band;
 		const opened = id === open;
 		return `<li class="row" data-id="${id}" id="band-${id}"${review.waiting ? ' data-waiting' : ''}>
-<span class="who"><button type="button" class="open" aria-expanded="${opened}" aria-controls="detail-${id}" aria-label="Sources of ${escape(name)}">›</button><span class="name">${escape(name)}</span></span>
+<span class="who"><button type="button" class="open" aria-expanded="${opened}" aria-controls="detail-${id}" aria-label="Sources of ${escape(name)}">›</button>${photo(band.spotify_id, name, band.photo)}<span class="name">${escape(name)}</span></span>
 <span class="why">${review.status}</span>
 ${slider('', name, volume)}
 <button type="button" class="link remove" aria-label="Remove ${escape(name)}">Remove</button>
@@ -321,6 +333,7 @@ ${approveAll}<div class="columns removable" aria-hidden="true"><span>Artist</spa
 ${rows.join('\n')}
 </ul>
 ${volumeScript()}
+<script>${PHOTO_SCRIPT}</script>
 <script>${BANDS_SCRIPT}</script>
 `
 		: `<p>You are not watching any band yet.</p>

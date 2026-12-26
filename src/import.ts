@@ -1,6 +1,7 @@
 // Reads one library in small steps. A free Worker may make 50 outgoing calls and use 10 ms of
 // processing per request, so the page asks for one step after another until the phase is "done".
 
+import { photoOf, type Image } from './photos';
 import { read, requestTokens, SpotifyError } from './spotify';
 
 export const PAGES_PER_STEP = 4;
@@ -18,9 +19,10 @@ export type Import = {
 };
 
 type Artist = { id: string | null; name: string };
-type Found = { id: string; name: string; followed?: 1; year?: number; half?: number; saved?: 1 };
-type Followed = { artists: { items: (Artist & { id: string })[]; cursors: { after: string | null } | null } };
-type Top = { items: (Artist & { id: string })[]; total: number };
+type Listed = Artist & { id: string; images?: Image[] };
+type Found = { id: string; name: string; followed?: 1; year?: number; half?: number; saved?: 1; photo?: string | null };
+type Followed = { artists: { items: Listed[]; cursors: { after: string | null } | null } };
+type Top = { items: Listed[]; total: number };
 type Saved = { items: { track: { artists: Artist[] } | null }[]; total: number; next: string | null };
 
 export function importOf(env: Env, userId: string): Promise<Import | null> {
@@ -46,7 +48,7 @@ export async function importStep(env: Env, userId: string): Promise<Import> {
 		for (let page = 0; page < PAGES_PER_STEP && next.phase === 'followed'; page++) {
 			const after = next.cursor ? `&after=${encodeURIComponent(next.cursor)}` : '';
 			const { artists } = await read<Followed>(token, `/me/following?type=artist&limit=50${after}`);
-			for (const { id, name } of artists.items) found.push({ id, name, followed: 1 });
+			for (const { id, name, images } of artists.items) found.push({ id, name, followed: 1, photo: photoOf(images) });
 			next.cursor = artists.cursors?.after ?? '';
 			if (!next.cursor) next.phase = 'top';
 		}
@@ -63,10 +65,10 @@ export async function importStep(env: Env, userId: string): Promise<Import> {
 				});
 				if (!top) continue;
 				if (!offset) next[`${key}_total`] = top.total;
-				for (const { id, name } of top.items) {
+				for (const { id, name, images } of top.items) {
 					if (seen.has(id)) continue;
 					seen.add(id);
-					found.push({ id, name, [key]: seen.size });
+					found.push({ id, name, [key]: seen.size, photo: photoOf(images) });
 				}
 			}
 			next[`${key}_ranks`] = seen.size;
@@ -88,16 +90,17 @@ export async function importStep(env: Env, userId: string): Promise<Import> {
 
 	await env.DB.batch([
 		env.DB.prepare(
-			`INSERT INTO spotify_artists (user_id, artist_id, name, followed, year_rank, half_rank, saved_songs)
+			`INSERT INTO spotify_artists (user_id, artist_id, name, followed, year_rank, half_rank, saved_songs, photo)
 			SELECT ?1, value ->> 'id', value ->> 'name', coalesce(value ->> 'followed', 0),
-				value ->> 'year', value ->> 'half', coalesce(value ->> 'saved', 0)
+				value ->> 'year', value ->> 'half', coalesce(value ->> 'saved', 0), value ->> 'photo'
 			FROM json_each(?2)
 			WHERE EXISTS (SELECT 1 FROM imports WHERE user_id = ?1 AND step = ?3)
 			ON CONFLICT (user_id, artist_id) DO UPDATE SET
 				followed = max(followed, excluded.followed),
 				year_rank = coalesce(year_rank, excluded.year_rank),
 				half_rank = coalesce(half_rank, excluded.half_rank),
-				saved_songs = saved_songs + excluded.saved_songs`,
+				saved_songs = saved_songs + excluded.saved_songs,
+				photo = coalesce(photo, excluded.photo)`,
 		).bind(userId, JSON.stringify(found), state.step),
 		env.DB.prepare(
 			`UPDATE imports SET step = ?, phase = ?, cursor = ?, saved_read = ?, saved_total = ?,

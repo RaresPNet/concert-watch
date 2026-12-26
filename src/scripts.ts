@@ -1,5 +1,7 @@
 // The code that runs in the browser.
 
+import { PHOTO_TREATMENT } from './brand';
+
 // Asks for one step of the reading after another.
 export const PROGRESS_SCRIPT = `
 const progress = document.getElementById('progress');
@@ -50,6 +52,68 @@ function search() {
 document.getElementById('find').addEventListener('input', search);
 `;
 
+// Crops and tints each photo, in both tones, so that ticking or opening a row only changes which one
+// shows. A photo is loaded when its row comes near the window, and they are treated one at a time.
+// Without one, or when the image server does not let the pixels be read, the tile stays plain.
+export const PHOTO_SCRIPT = `
+const treatment = import('${PHOTO_TREATMENT}');
+const near = new Set();
+const loaded = new Map();
+let treating = false;
+const nearby = new IntersectionObserver((entries) => {
+	for (const { target, isIntersecting } of entries) {
+		if (!isIntersecting) near.delete(target);
+		else {
+			near.add(target);
+			load(target);
+		}
+	}
+	treat();
+}, { rootMargin: '600px 0px' });
+function load(tile) {
+	if (loaded.has(tile)) return;
+	const image = new Image();
+	image.crossOrigin = 'anonymous';
+	loaded.set(tile, null);
+	image.onload = () => {
+		loaded.set(tile, image);
+		treat();
+	};
+	image.onerror = () => nearby.unobserve(tile);
+	image.src = tile.dataset.photo;
+}
+async function treat() {
+	if (treating) return;
+	treating = true;
+	let tile;
+	while ((tile = [...near].find((tile) => loaded.get(tile)))) {
+		near.delete(tile);
+		nearby.unobserve(tile);
+		try {
+			const { treatPhoto } = await treatment;
+			const pictures = [];
+			for (const tone of ['sepia', 'pink']) {
+				const canvas = treatPhoto(loaded.get(tile), { size: { width: 144, height: 144 }, tone });
+				const picture = new Image();
+				picture.className = tone;
+				picture.alt = '';
+				picture.src = URL.createObjectURL(await new Promise((done) => canvas.toBlob(done, 'image/jpeg', 0.82)));
+				pictures.push(picture);
+			}
+			tile.append(...pictures);
+		} catch {
+			// The tile stays plain.
+		}
+		loaded.delete(tile);
+		// Lets the browser scroll and answer between two photos.
+		await new Promise((done) => setTimeout(done));
+	}
+	treating = false;
+}
+const watchPhoto = (tile) => tile.dataset.photo && nearby.observe(tile);
+document.querySelectorAll('.bands .photo').forEach(watchPhoto);
+`;
+
 export const CHOOSE_SCRIPT = `
 const form = document.getElementById('choose');
 const list = form.querySelector('.bands');
@@ -83,13 +147,20 @@ function tick(row) {
 	added.textContent = row.querySelector('.name').textContent + ' is ticked.';
 	count();
 }
-function insert({ id, name, volume }) {
+function insert({ id, name, volume, photo }) {
 	const listed = [...list.children].find((row) => row.dataset.id === id);
 	if (listed) return tick(listed);
 	const row = document.getElementById('row').content.firstElementChild.cloneNode(true);
 	row.dataset.id = id;
 	row.querySelector('.name').textContent = name;
-	row.querySelector('input[type=checkbox]').value = id;
+	const box = row.querySelector('input[type=checkbox]');
+	box.value = id;
+	box.id = 'pick-' + id;
+	row.querySelector('.pick').htmlFor = box.id;
+	const tile = row.querySelector('.photo');
+	tile.href = 'https://open.spotify.com/artist/' + encodeURIComponent(id);
+	tile.setAttribute('aria-label', name + ' on Spotify');
+	if (photo) tile.dataset.photo = photo;
 	for (const input of row.querySelectorAll('[data-field]')) {
 		input.name = input.dataset.field + ':' + id;
 		input.value = input.dataset.field === 'name' ? name : volume;
@@ -98,6 +169,7 @@ function insert({ id, name, volume }) {
 	slider.setAttribute('aria-label', 'Volume of ' + name);
 	show(slider);
 	list.prepend(row);
+	watchPhoto(tile);
 	tick(row);
 }
 document.getElementById('add').addEventListener('submit', async (event) => {

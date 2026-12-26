@@ -1,0 +1,102 @@
+// The photos of the bands: which of Spotify's addresses is kept, and asking for the missing ones.
+// Only the address is stored, never the image.
+
+import { accessToken } from './import';
+import { read, SpotifyError } from './spotify';
+
+/** A thumbnail is 48 CSS pixels, and the densest screens have 3 pixels for each. */
+const SHARP = 144;
+const IMAGE_HOST = 'i.scdn.co';
+
+export type Image = { url?: string; width?: number | null; height?: number | null };
+
+/** The address, if it is one on Spotify's image server. It is text from outside. */
+function imageAddress(url: string | undefined): string | null {
+	if (!url || !URL.canParse(url)) return null;
+	const { protocol, hostname, port, username, password, href } = new URL(url);
+	return protocol === 'https:' && hostname === IMAGE_HOST && !port && !username && !password ? href : null;
+}
+
+/**
+ * The smallest photo that is sharp enough, or else the largest. Without sizes, the first one,
+ * because Spotify lists the widest first.
+ */
+export function photoOf(images: Image[] | undefined): string | null {
+	const usable = (images ?? []).flatMap((image) => {
+		const url = imageAddress(image.url);
+		return url ? [{ url, side: Math.min(image.width ?? 0, image.height ?? 0) }] : [];
+	});
+	usable.sort((a, b) => b.side - a.side);
+	return (usable.findLast((image) => image.side >= SHARP) ?? usable[0])?.url ?? null;
+}
+
+export const PHOTOS_PER_RUN = 5;
+const HOUR = 60 * 60 * 1000;
+const DAY = 24 * HOUR;
+/** The clock runs every minute, so a shorter wait needs nothing written down. */
+const RUN_MS = 60 * 1000;
+
+/**
+ * Asks Spotify for a few watched bands that lack a photo, one call each: the free plan limits the
+ * calls of one run, and Spotify those of one app. A band is asked about again only after a while.
+ */
+export async function fetchPhotos(env: Env): Promise<void> {
+	const now = Date.now();
+	const { results: bands } = await env.DB.prepare(
+		`SELECT id, spotify_id FROM artists
+		WHERE photo IS NULL AND spotify_id IS NOT NULL AND photo_after <= ?
+			AND EXISTS (SELECT 1 FROM watches WHERE artist_id = artists.id)
+		ORDER BY photo_after, id LIMIT ${PHOTOS_PER_RUN}`,
+	)
+		.bind(now)
+		.all<{ id: number; spotify_id: string }>();
+	if (!bands.length) return;
+	const token = await anyToken(env);
+	if (token === null) return;
+
+	const asked: { id: number; photo: string | null; after: number }[] = [];
+	let pause = token ? 0 : HOUR;
+	for (const { id, spotify_id } of token ? bands : []) {
+		try {
+			const artist = await read<{ images?: Image[] }>(token, `/artists/${encodeURIComponent(spotify_id)}`);
+			const photo = photoOf(artist.images);
+			asked.push({ id, photo, after: photo ? 0 : now + 30 * DAY });
+		} catch (error) {
+			const status = error instanceof SpotifyError ? error.status : 0;
+			if (error instanceof SpotifyError && [401, 403, 429].includes(status)) {
+				// A rate limit says how long to wait. An exhausted quota does not, and lasts longer.
+				pause = status !== 429 ? HOUR : error.wait === undefined ? DAY : error.wait * 1000;
+				console.log(`Reading photos stopped with status ${status}`);
+				break;
+			}
+			// An unknown ID will stay unknown. Anything else may pass.
+			asked.push({ id, photo: null, after: now + (status === 400 || status === 404 ? 30 : 1) * DAY });
+		}
+	}
+
+	await env.DB.prepare(
+		`UPDATE artists SET photo = value ->> 'photo', photo_after = value ->> 'after'
+		FROM json_each(?) WHERE artists.id = value ->> 'id'`,
+	)
+		.bind(JSON.stringify(asked))
+		.run();
+	if (pause > RUN_MS) {
+		await env.DB.prepare('UPDATE artists SET photo_after = ?1 WHERE photo IS NULL AND spotify_id IS NOT NULL AND photo_after < ?1')
+			.bind(now + pause)
+			.run();
+	}
+}
+
+/** A token of whoever is connected. Null when nobody is, and empty when no login can be renewed. */
+async function anyToken(env: Env): Promise<string | null> {
+	const { results } = await env.DB.prepare('SELECT id FROM users').all<{ id: string }>();
+	for (const { id } of results) {
+		try {
+			return await accessToken(env, id);
+		} catch (error) {
+			if (!(error instanceof SpotifyError)) throw error;
+			console.log(`Renewing a login for photos failed with status ${error.status}`);
+		}
+	}
+	return results.length ? '' : null;
+}
