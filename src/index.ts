@@ -1,4 +1,5 @@
 import { approveAll, changeSources } from './sources';
+import { brandFile } from './brand';
 import { findArtist, setVolume, unwatch, volumeOf, watch, watched } from './bands';
 import { queueResearch, startClaude } from './jobs';
 import { connector } from './mcp';
@@ -86,6 +87,9 @@ export default {
 			url.pathname = '/concerts';
 			return Response.redirect(url.toString(), 301);
 		}
+		// The logo and the tab icon. Without a login: the page that asks for one has the icon too.
+		const file = brandFile(url.pathname);
+		if (file) return file;
 		if (url.pathname === '/concerts/spotify/login') {
 			if (safe) return login(env, url);
 			url.protocol = 'https:';

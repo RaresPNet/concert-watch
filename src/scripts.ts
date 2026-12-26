@@ -189,3 +189,57 @@ list.addEventListener('click', (event) => {
 	});
 });
 `;
+
+// Plays the eye's animation once, on mouse hover and on keyboard focus. From the logo kit's eye-hover.mjs.
+// In a function of its own, so that its names cannot meet those of the other scripts on the page.
+export const EYE_SCRIPT = `
+(() => {
+	const link = document.getElementById('home');
+	const logo = link.querySelector('[data-eye-logo]');
+	const canvas = logo.querySelector('canvas');
+	const context = canvas.getContext('2d');
+	// The sprite sheet: tiles of 144 x 96, six to a row. How long each of its frames stays, in milliseconds.
+	const take = [20, ...Array(11).fill(20), 500, ...Array(11).fill(20), 500, ...Array(8).fill(20)];
+	let duration = 0;
+	const frameEnds = take.map((delay) => (duration += delay));
+	const sprite = new Image();
+	const ready = new Promise((resolve) => {
+		sprite.onload = () => resolve(true);
+		sprite.onerror = () => resolve(false);
+	});
+	sprite.src = logo.dataset.sprite;
+	const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
+	let animation = 0;
+	let busy = false;
+
+	function draw(index) {
+		context.clearRect(0, 0, 144, 96);
+		context.drawImage(sprite, (index % 6) * 144, Math.floor(index / 6) * 96, 144, 96, 0, 0, 144, 96);
+	}
+	function stop() {
+		cancelAnimationFrame(animation);
+		logo.removeAttribute('data-playing');
+		busy = false;
+	}
+	async function play() {
+		if (busy || reduceMotion.matches) return;
+		busy = true;
+		if (!(await ready) || reduceMotion.matches) return stop();
+		draw(0);
+		logo.setAttribute('data-playing', '');
+		let start;
+		let index = 0;
+		animation = requestAnimationFrame(function tick(now) {
+			start ??= now;
+			if (now - start >= duration) return stop();
+			const previous = index;
+			while (now - start >= frameEnds[index]) index++;
+			if (previous !== index) draw(index);
+			animation = requestAnimationFrame(tick);
+		});
+	}
+	link.addEventListener('pointerenter', (event) => event.pointerType !== 'touch' && play());
+	link.addEventListener('focus', () => link.matches(':focus-visible') && play());
+	reduceMotion.addEventListener('change', () => reduceMotion.matches && stop());
+})();
+`;
