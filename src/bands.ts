@@ -16,7 +16,7 @@ export type Suggestion = {
 	volume: number;
 	photo: string | null;
 };
-export type Band = { id: number; spotify_id: string | null; name: string; volume: number; photo: string | null };
+export type Band = { id: number; spotify_id: string | null; name: string; volume: number; muted: number; photo: string | null };
 export type Candidate = { id: string; name: string; volume: number; photo?: string };
 
 const byLoudness = (a: { volume: number; name: string }, b: { volume: number; name: string }) =>
@@ -41,7 +41,7 @@ export async function suggestions(env: Env, userId: string): Promise<Suggestion[
 
 export async function watched(env: Env, userId: string): Promise<Band[]> {
 	const { results } = await env.DB.prepare(
-		'SELECT id, spotify_id, name, volume, photo FROM watches JOIN artists ON id = artist_id WHERE user_id = ?',
+		'SELECT id, spotify_id, name, volume, muted, photo FROM watches JOIN artists ON id = artist_id WHERE user_id = ?',
 	)
 		.bind(userId)
 		.all<Band>();
@@ -90,6 +90,23 @@ export async function setVolume(env: Env, userId: string, id: string, volume: nu
 		.bind(volume, userId, id)
 		.run();
 	return meta.changes > 0;
+}
+
+/** Mutes a band for one person, or ends that. The volume stays. False when the band is not watched. */
+export async function setMuted(env: Env, userId: string, id: string, muted: boolean): Promise<boolean> {
+	const { meta } = await env.DB.prepare('UPDATE watches SET muted = ? WHERE user_id = ? AND artist_id = ?')
+		.bind(Number(muted), userId, id)
+		.run();
+	return meta.changes > 0;
+}
+
+/** The volume that decides how often each band is checked. A band that everyone muted is not in it. */
+export async function loudness(env: Env): Promise<Map<number, number>> {
+	const { results } = await env.DB.prepare('SELECT artist_id, max(volume) AS volume FROM watches WHERE muted = 0 GROUP BY artist_id').all<{
+		artist_id: number;
+		volume: number;
+	}>();
+	return new Map(results.map((row) => [row.artist_id, row.volume]));
 }
 
 export async function unwatch(env: Env, userId: string, id: string): Promise<void> {

@@ -21,9 +21,10 @@ export const VOLUME_SCRIPT = String.raw`
 function show(input) {
 	const volume = input.closest('.volume');
 	volume.style.setProperty('--v', input.value);
-	volume.querySelector('output').textContent = input.value;
-	volume.querySelector('.tip').textContent = CHECKED[input.value];
-	input.setAttribute('aria-valuetext', input.value + '. ' + CHECKED[input.value]);
+	volume.dataset.level = Math.ceil((input.value * 3) / 100);
+	const checked = input.disabled ? MUTED : CHECKED[input.value];
+	volume.querySelector('.tip').textContent = checked;
+	input.setAttribute('aria-valuetext', input.value + '. ' + checked);
 }
 document.addEventListener('input', (event) => event.target.type === 'range' && show(event.target));
 // A finger gives a slider neither hover nor focus, so the popup is shown from the touch itself,
@@ -232,6 +233,20 @@ list.addEventListener('change', (event) => {
 	send('/concerts/bands/volume', { id: row.dataset.id, volume: event.target.value }, () => 'Saved the volume of ' + name + '.');
 });
 list.addEventListener('click', (event) => {
+	const speaker = event.target.closest('button.speaker');
+	if (speaker) {
+		const row = speaker.closest('.row');
+		const volume = speaker.closest('.volume');
+		const input = volume.querySelector('input');
+		const muted = speaker.getAttribute('aria-pressed') !== 'true';
+		speaker.setAttribute('aria-pressed', muted);
+		volume.toggleAttribute('data-muted', muted);
+		input.disabled = muted;
+		show(input);
+		const name = row.querySelector('.name').textContent;
+		send('/concerts/bands/mute', { id: row.dataset.id, muted: muted ? 1 : 0 }, () => (muted ? 'Muted ' : 'Unmuted ') + name + '.');
+		return;
+	}
 	if (event.target.matches('.open')) {
 		const open = event.target.getAttribute('aria-expanded') !== 'true';
 		event.target.setAttribute('aria-expanded', open);

@@ -41,7 +41,7 @@ beforeEach(async () => {
 		...['jobs', 'artists', 'watches', 'sessions', 'sources', 'readings', 'events', 'evidence', 'browser_calls'].map((table) => DB.prepare(`DELETE FROM ${table}`)),
 		DB.prepare('INSERT INTO sessions VALUES (?, ?, ?)').bind(await hash(COOKIE), 'listener', now + 1e11),
 		DB.prepare("INSERT INTO artists (id, name) VALUES (1, 'Quiet Circuit')"),
-		DB.prepare("INSERT INTO watches VALUES ('listener', 1, 50, 0)"),
+		DB.prepare("INSERT INTO watches (user_id, artist_id, volume, set_by_hand) VALUES ('listener', 1, 50, 0)"),
 		DB.prepare(`INSERT INTO jobs (type, input, attempts, finished_at) VALUES ('research', '{"artist_id":1,"name":"Quiet Circuit"}', 1, 1)`),
 		DB.prepare("INSERT INTO sources (id, artist_id, url, kind, approved) VALUES (1, 1, ?, 'tour_page', 1), (2, 1, ?, 'promoter_or_venue', 0)").bind(TOUR, VENUE),
 	]);
@@ -118,15 +118,16 @@ describe('opening pages', () => {
 		expect(fetched).toEqual([TOUR, VENUE]);
 	});
 
-	it('tries a page that does not open again after an hour and after a day, and then no more', async () => {
+	it('tries a page that does not open again after an hour and after a day, and then at its normal time', async () => {
 		pages = {};
 		const opened = [];
-		for (const hours of [0, 0.5, 0.6, 23, 2, 24, 900]) {
+		// The volume of 50 makes the normal time 9 days.
+		for (const hours of [0, 0.5, 0.6, 23, 2, 24, 190, 3, 1]) {
 			now += hours * HOUR;
 			await tick();
 			opened.push(fetched.length);
 		}
-		expect(opened).toEqual([1, 1, 2, 2, 3, 3, 3]);
+		expect(opened).toEqual([1, 1, 2, 2, 3, 3, 3, 4, 5]);
 		expect(await row()).toContain('Could not be opened.');
 	});
 
@@ -205,7 +206,7 @@ describe('event data', () => {
 		expect(await listed('Unconfirmed')).toContainEqual(expect.stringMatching(/^5 Feb 2027 Firenze/));
 		// The next reading starts afresh.
 		pages[TOUR] = text;
-		await press('read-again');
+		await press('check-now');
 		now += HOUR;
 		await tick();
 		await answer(...inText);
@@ -260,9 +261,26 @@ describe('a page that loads its dates with a script', () => {
 		expect(await used()).toEqual({ ms: 5000, calls: 1 });
 		// "Read again" begins with the text, which has the dates now.
 		pages[TOUR] = LOADED;
-		await press('read-again');
+		await press('check-now');
 		await tick();
 		expect([fetched, rendered]).toEqual([[TOUR, TOUR], [TOUR]]);
+	});
+
+	it('is opened there at each check, and read again only when its list changed', async () => {
+		browser = () => finished(SHELL + LIST);
+		await open();
+		await answer();
+		const check = async () => {
+			now += 9 * 24 * HOUR;
+			await open();
+		};
+		await check();
+		expect(rendered).toHaveLength(2);
+		expect(await nextJob(env)).toBeNull();
+		browser = () => finished(SHELL + LIST.replace('8 februarie', '9 februarie'));
+		await check();
+		expect(rendered).toHaveLength(3);
+		expect(await nextJob(env)).not.toBeNull();
 	});
 
 	it('is read by Claude when it has no event data', async () => {
@@ -273,7 +291,8 @@ describe('a page that loads its dates with a script', () => {
 		expect((await answer(claim('2027-02-08', 'Sibiu', '8 februarie 2027\nSibiu'))).input.text).toContain('8 februarie 2027');
 		expect(await listed('Concert dates')).toHaveLength(1);
 		now += HOUR;
-		await press('read-again');
+		await press('check-now');
+		await env.DB.prepare('UPDATE readings SET full = 1').run();
 		await open();
 		await answer();
 		expect(await row()).toMatch(/Read on 26 Dec: no coming dates\.(?! If)/);
@@ -316,7 +335,7 @@ describe('a page that loads its dates with a script', () => {
 		await tick();
 		pages[TOUR] = SHELL;
 		await usedBefore(341);
-		await press('read-again');
+		await press('check-now');
 		await open();
 		expect(rendered).toEqual([]);
 		const note = "Its text has no coming dates, and the app's browser time for the day was used up. It will be tried again on 27 Dec. Its dates are from 26 Dec.";
@@ -328,7 +347,9 @@ describe('a page that loads its dates with a script', () => {
 		now += 5 * 60_000;
 		await open();
 		expect(rendered).toEqual([TOUR]);
-		expect(await row()).toContain('Read on 27 Dec: 2 dates.');
+		// The list is as it was.
+		expect(await row()).toContain('Read on 26 Dec: 2 dates.');
+		expect(await row()).toContain('Last check 27 Dec.');
 	});
 
 	it('is opened when just enough of the time is left', async () => {
@@ -400,7 +421,7 @@ describe('a page that loads its dates with a script', () => {
 		await tick();
 		pages[TOUR] = SHELL;
 		browser = failing;
-		await press('read-again');
+		await press('check-now');
 		await open();
 		const none = 'Its text has no coming dates, and it could not be opened in a browser.';
 		expect(await row()).toContain(`${none} It will be tried again later today. Its dates are from 26 Dec.`);
@@ -412,9 +433,10 @@ describe('a page that loads its dates with a script', () => {
 		now += 24 * HOUR;
 		await open();
 		expect(await row()).toContain(`${none} Its dates are from 26 Dec.`);
+		// And then at its normal time.
 		now += 900 * HOUR;
 		await open();
-		expect(rendered).toHaveLength(3);
+		expect(rendered).toHaveLength(4);
 	});
 
 	it.each([
@@ -427,7 +449,7 @@ describe('a page that loads its dates with a script', () => {
 		expect(await listed('Concert dates')).toHaveLength(2);
 		browser = () => finished(without);
 		now += 24 * HOUR;
-		await press('read-again');
+		await press('check-now');
 		const notes = ['later today', 'on 28 Dec'].map((when) => `It showed no coming dates this time. It will be tried again ${when}. Its dates are from 26 Dec.`);
 		for (const [index, hours] of [0, 1].entries()) {
 			now += hours * HOUR;
@@ -443,7 +465,8 @@ describe('a page that loads its dates with a script', () => {
 		expect(await nextJob(env)).toBeNull();
 		now += 900 * HOUR;
 		await open();
-		expect(rendered).toHaveLength(4);
+		expect(rendered).toHaveLength(5);
+		expect(await listed('Unconfirmed')).toHaveLength(2);
 	});
 
 	it.each([
@@ -453,13 +476,13 @@ describe('a page that loads its dates with a script', () => {
 		await open();
 		now += HOUR;
 		browser = () => finished(second);
-		await press('read-again');
+		await press('check-now');
 		await open();
 		now = day;
 		browser = () => finished(SHELL);
-		await press('read-again');
+		await press('check-now');
 		await open();
-		expect(await row()).toMatch(/Read on (?:10 Feb|28 Dec): no coming dates\./);
+		expect(await row()).toMatch(/Read on (?:26 Dec 2026|28 Dec): no coming dates\./);
 		expect([await listed('Concert dates'), await listed('Unconfirmed')]).toEqual([[], []]);
 	});
 
@@ -467,7 +490,7 @@ describe('a page that loads its dates with a script', () => {
 		await open();
 		browser = () => finished(SHELL);
 		now += HOUR;
-		await press('read-again');
+		await press('check-now');
 		await open();
 		browser = () => finished(LOADED);
 		now += HOUR;
@@ -527,7 +550,7 @@ describe('a page that loads its dates with a script', () => {
 	it('is opened at most three times a day, however often someone presses "Read again"', async () => {
 		await open();
 		for (let presses = 0; presses < 5; presses++) {
-			expect(await press('read-again')).toBe('reading');
+			expect(await press('check-now')).toBe('checking');
 			await open();
 		}
 		expect(rendered).toHaveLength(3);
@@ -549,7 +572,7 @@ describe('a page that loads its dates with a script', () => {
 				old.DB.prepare("INSERT INTO events (id, artist_id, date, city_key) VALUES (1, 1, '2999-02-05', 'cluj'), (2, 1, '2020-02-05', 'cluj')"),
 				old.DB.prepare("INSERT INTO evidence (event_id, source_id, read_at, city, passage) VALUES (1, 2, 5, '', ''), (1, 3, 5, '', ''), (1, 6, 4, '', ''), (2, 7, 5, '', '')"),
 			]);
-			await old.migrate();
+			await old.migrate('0011');
 			const { results } = await old.DB.prepare('SELECT source_id FROM readings WHERE again_at IS NOT NULL AND browser = 0 ORDER BY source_id').all();
 			expect(results.map((one) => one.source_id)).toEqual([1, 6, 7]);
 		} finally {
@@ -693,7 +716,7 @@ describe('a page that Claude reads', () => {
 		pages[TOUR] = `${data(nowhere)}<p>5 februarie 2027</p><p>8 februarie 2027</p>`;
 		const readAgain = async (...concerts: object[]) => {
 			now += HOUR;
-			await env.DB.prepare('UPDATE readings SET again_at = 0').run();
+			await env.DB.prepare('UPDATE readings SET again_at = 0, full = 1').run();
 			await tick();
 			await answer(...concerts);
 		};
@@ -718,12 +741,13 @@ describe('a page that Claude reads', () => {
 		const readAgain = async (location: object, startDate = '2027-02-05') => {
 			now += HOUR;
 			pages[TOUR] = data({ ...event(startDate, ''), location });
-			await env.DB.prepare('UPDATE readings SET again_at = 0').run();
+			await env.DB.prepare('UPDATE readings SET again_at = 0, full = 1').run();
 			await tick();
 		};
 		const lists = async () => [(await listed('Concert dates')).length, (await listed('Unconfirmed')).length, (await listed('Dismissed')).length];
 		const cluj = { address: { addressLocality: 'Cluj' } };
 		await tick();
+		await answer();
 		await readAgain({ '@type': 'VirtualLocation' });
 		await press('dismiss-date');
 		await readAgain({ '@type': 'VirtualLocation' }, '2027-02-05T21:00');
@@ -799,7 +823,7 @@ describe('the concerts of a band', () => {
 	/** Reads the tour page again, and Claude finds these. */
 	async function readAgain(...concerts: [string, string][]) {
 		now += HOUR;
-		await env.DB.prepare('UPDATE readings SET again_at = 0').run();
+		await env.DB.prepare('UPDATE readings SET again_at = 0, full = 1').run();
 		await tick();
 		await answer(...concerts.map(([date, city]) => claim(date, city, `${date} ${city} Quiet Circuit`)));
 	}
@@ -833,7 +857,7 @@ describe('the concerts of a band', () => {
 	});
 
 	it('are gone with the approval of their page, which is not read again', async () => {
-		await env.DB.batch([env.DB.prepare('UPDATE sources SET approved = 0'), env.DB.prepare('UPDATE readings SET again_at = 0')]);
+		await env.DB.batch([env.DB.prepare('UPDATE sources SET approved = 0'), env.DB.prepare('UPDATE readings SET again_at = 0, full = 1')]);
 		await tick();
 		expect(fetched).toEqual([TOUR]);
 		expect(await listed('Concert dates')).toEqual([]);
@@ -852,16 +876,18 @@ describe('the concerts of a band', () => {
 		await readAgain(['2027-06-10', 'Sibiu'], ['2027-07-01', 'Brașov']);
 		expect((await listed('Concert dates')).map((one) => one.slice(0, 5))).toEqual(['10 Ju', '1 Jul']);
 		pages = {};
-		await env.DB.prepare('UPDATE readings SET again_at = 0').run();
+		await env.DB.prepare('UPDATE readings SET again_at = 0, full = 1').run();
 		await tick();
 		expect(await listed('Concert dates')).toHaveLength(2);
 	});
 });
 
 describe('reading a page again', () => {
-	const readAgain = async () => {
+	/** `full`: read the page in full, although it may be unchanged. */
+	const readAgain = async (full = true) => {
 		now += 24 * HOUR;
-		expect(await press('read-again')).toBe('reading');
+		expect(await press('check-now')).toBe('checking');
+		if (full) await env.DB.prepare('UPDATE readings SET full = 1').run();
 		await tick();
 	};
 	const all = async () => [await listed('Concert dates'), await listed('Unconfirmed')].map((list) => list.length);
@@ -932,7 +958,7 @@ describe('reading a page again', () => {
 		pages[TOUR] = data(event('2027-02-05', 'Cluj'));
 		await tick();
 		now += 24 * HOUR;
-		await press('read-again');
+		await press('check-now');
 		const notes = [];
 		for (const hours of [0, 1, 24]) {
 			now += hours * HOUR;
@@ -969,8 +995,10 @@ describe('reading a page again', () => {
 		}
 		expect(await all()).toEqual([2, 0]);
 		expect(await row()).toContain('Claude did not finish reading it. Its dates are from 26 Dec.');
-		await readAgain();
+		// The page is unchanged, but Claude never read it, so it is read in full.
+		await readAgain(false);
 		expect(fetched).toHaveLength(3);
+		expect(await nextJob(env)).not.toBeNull();
 	});
 });
 
@@ -1005,7 +1033,8 @@ describe('the buttons', () => {
 		await tick();
 		await answer(claim('2027-02-08', 'Sibiu', 'invented'));
 		await press('dismiss-date');
-		await press('read-again');
+		await press('check-now');
+		await env.DB.prepare('UPDATE readings SET full = 1').run();
 		await tick();
 		await answer(claim('2027-02-08', 'Sibiu', '8 februarie 2027 Sibiu'));
 		expect(await listed('Dismissed')).toHaveLength(1);
@@ -1028,25 +1057,25 @@ describe('the buttons', () => {
 		await env.DB.prepare("INSERT INTO readings (source_id, state, tries) VALUES (1, 'unopened', 3)").run();
 		const open = pages;
 		pages = {};
-		expect(await press('read-again')).toBe('reading');
+		expect(await press('check-now')).toBe('checking');
 		await tick();
 		expect(await row()).toContain('Could not be opened. It will be tried again.');
 		pages = open;
-		expect(await press('read-again')).toBe('reading');
+		expect(await press('check-now')).toBe('checking');
 		await tick();
 		expect(fetched).toEqual([TOUR, TOUR]);
-		expect(await row()).not.toContain('value="read-again"');
-		expect(await send({ id: '1', source: '1', do: 'read-again' })).toBe('changed');
+		expect(await row()).not.toContain('value="check-now"');
+		expect(await send({ id: '1', source: '1', do: 'check-now' })).toBe('changed');
 		await answer();
-		expect(await press('read-again')).toBe('reading');
-		expect(await row()).toContain('Will be read again soon.');
+		expect(await press('check-now')).toBe('checking');
+		expect(await row()).toContain('Will be checked again soon.');
 	});
 
 	it('do nothing for someone who does not watch the band, and on another site', async () => {
 		await tick();
 		await answer(...claims);
 		await env.DB.prepare('INSERT INTO sessions VALUES (?, ?, ?)').bind(await hash('other'), 'someone', now + 1e11).run();
-		for (const button of ['confirm-date', 'read-again']) expect(await press(button, 'other')).toBe('changed');
+		for (const button of ['confirm-date', 'check-now']) expect(await press(button, 'other')).toBe('changed');
 		const response = await app.fetch(
 			new Request('https://raresp.net/concerts/bands/dates', { method: 'POST', headers: { cookie: `session=${COOKIE}`, origin: 'https://example.com' }, body: 'x' }),
 			env,
@@ -1054,4 +1083,201 @@ describe('the buttons', () => {
 		expect(response.status).toBe(404);
 		expect(await listed('Unconfirmed')).toHaveLength(2);
 	});
+});
+
+describe('checking for changes', () => {
+	const DAY = 24 * HOUR;
+	/** The volume of 50 makes this the time between two checks. */
+	const NORMAL = 9 * DAY;
+	const jobs = async () => (await env.DB.prepare("SELECT count(*) AS count FROM jobs WHERE type = 'read_page'").first<{ count: number }>())!.count;
+	const listing = (advert: string, ...days: [string, string][]) =>
+		`<p>${advert}</p><ul>${days.map(([date, city]) => `<li>${date} <p>${city}</p></li>`).join('')}</ul>`;
+	const two: [string, string][] = [['5 februarie 2027', 'Cluj-Napoca'], ['8 februarie 2027', 'Sibiu']];
+	const claims = two.map(([, city], index) => claim(['2027-02-05', '2027-02-08'][index], city, `${two[index][0]}\n${city}`));
+	const after = async (time = NORMAL) => {
+		now += time;
+		await tick();
+	};
+
+	beforeEach(async () => {
+		pages[TOUR] = listing('Buy our shirt', ...two);
+		await tick();
+		await answer(...claims);
+	});
+
+	it('happens at the time that the volume gives, and then not before', async () => {
+		await after(NORMAL - HOUR);
+		expect(fetched).toHaveLength(1);
+		await after(HOUR);
+		expect(fetched).toHaveLength(2);
+		await tick();
+		expect(fetched).toHaveLength(2);
+		expect(await row()).toContain('Last check 4 Jan.');
+	});
+
+	it('comes sooner when the slider is raised, and follows the louder of two people', async () => {
+		await env.DB.prepare("INSERT INTO watches (user_id, artist_id, volume, set_by_hand) VALUES ('other', 1, 100, 1)").run();
+		await after(DAY);
+		expect(fetched).toHaveLength(2);
+		// The louder one has muted the band, so the other counts again.
+		await env.DB.prepare("UPDATE watches SET muted = 1 WHERE user_id = 'other'").run();
+		await after(DAY);
+		expect(fetched).toHaveLength(2);
+	});
+
+	it('does not happen while everyone has muted the band', async () => {
+		await env.DB.prepare('UPDATE watches SET muted = 1').run();
+		await after(400 * DAY);
+		expect(fetched).toHaveLength(1);
+		expect(await row()).toContain('Muted: not checked.');
+		expect(await row()).not.toContain('value="check-now"');
+		await env.DB.prepare('UPDATE watches SET muted = 0').run();
+		await tick();
+		expect(fetched).toHaveLength(2);
+	});
+
+	it('starts nothing when only an advert changed, and keeps the dates and what a person decided', async () => {
+		await env.DB.prepare("UPDATE events SET decided = 0 WHERE date = '2027-02-05'").run();
+		pages[TOUR] = listing('A new record is out', ...two);
+		await after();
+		expect(await jobs()).toBe(1);
+		expect(await listed('Concert dates')).toHaveLength(1);
+		expect(await listed('Dismissed')).toHaveLength(1);
+	});
+
+	it('starts nothing when a concert passed and left the page', async () => {
+		now = Date.UTC(2027, 1, 6);
+		pages[TOUR] = listing('Buy our shirt', two[1]);
+		await tick();
+		expect(fetched).toHaveLength(2);
+		expect(await jobs()).toBe(1);
+		expect(await listed('Concert dates')).toHaveLength(1);
+		expect(await listed('No longer listed')).toEqual([]);
+	});
+
+	it('starts exactly one reading when a date changes, and shows the old one as no longer listed', async () => {
+		await after();
+		pages[TOUR] = listing('Buy our shirt', two[0], ['9 februarie 2027', 'Sibiu']);
+		await after();
+		await tick();
+		await after();
+		expect(await jobs()).toBe(2);
+		// Until Claude has answered, the older dates count.
+		expect(await listed('Concert dates')).toHaveLength(2);
+		await answer(claims[0], claim('2027-02-09', 'Sibiu', '9 februarie 2027\nSibiu'));
+		expect(await listed('Concert dates')).toHaveLength(2);
+		// Seen last by the check before the one that found the change.
+		expect(await listed('No longer listed')).toEqual(['8 Feb Sibiu quietcircuit.example.com ↗ Last seen on 4 Jan.']);
+		now = Date.UTC(2027, 1, 9);
+		expect(await listed('No longer listed')).toEqual([]);
+	});
+
+	it('lets a date go that no page ever confirmed', async () => {
+		pages[TOUR] = listing('Buy our shirt', two[0], ['9 februarie 2027', 'Sibiu']);
+		await after();
+		await answer(claims[0], claim('2027-02-09', 'Sibiu', 'invented'));
+		pages[TOUR] = listing('Buy our shirt', two[0]);
+		await after();
+		await answer(claims[0]);
+		expect(await listed('Unconfirmed')).toEqual([]);
+		expect(await listed('No longer listed')).toEqual([expect.stringMatching(/^8 Feb/)]);
+	});
+
+	it('keeps the dates when it fails, tries after an hour and a day, and then at the normal time', async () => {
+		pages = {};
+		await after();
+		expect(await row()).toContain('Could not be opened. It will be tried again.');
+		await after(HOUR);
+		await after(DAY);
+		expect(fetched).toHaveLength(4);
+		expect(await row()).toContain('Next check 14 Jan.');
+		await after(NORMAL - HOUR);
+		expect(fetched).toHaveLength(4);
+		await after(HOUR);
+		expect(fetched).toHaveLength(5);
+		expect(await listed('Concert dates')).toHaveLength(2);
+		expect(await listed('No longer listed')).toEqual([]);
+	});
+
+	it('of one broken page does not stop the others', async () => {
+		await approveVenue();
+		delete pages[VENUE];
+		await tick();
+		await env.DB.prepare('UPDATE readings SET again_at = 0').run();
+		delete pages[TOUR];
+		pages[VENUE] = '<p>5 Feb 2027, Cluj: Quiet Circuit</p>';
+		await tick();
+		await tick();
+		expect(fetched.slice(-2).toSorted()).toEqual([TOUR, VENUE]);
+		expect(await jobs()).toBe(2);
+	});
+
+	it('of a page about many bands starts nothing when only other bands changed', async () => {
+		await approveVenue();
+		pages[VENUE] = '<ul><li>5 Feb 2027, Cluj: Quiet Circuit</li><li>6 Feb 2027, Cluj: Soft Relay</li></ul>';
+		await tick();
+		await answer(claim('2027-02-05', 'Cluj', '5 Feb 2027, Cluj: Quiet Circuit'));
+		pages[VENUE] = '<ul><li>5 Feb 2027, Cluj: Quiet Circuit</li><li>7 Feb 2027, Cluj: Loud Friday</li></ul>';
+		await after();
+		await tick();
+		expect(fetched.filter((url) => url === VENUE)).toHaveLength(2);
+		expect(await jobs()).toBe(2);
+	});
+
+	it('does not read a page again while Claude is reading it', async () => {
+		pages[TOUR] = listing('Buy our shirt', two[0]);
+		await after();
+		now += NORMAL;
+		await tick();
+		expect(fetched).toHaveLength(2);
+	});
+
+	it('asks the site whether the page changed, and ends with a 304', async () => {
+		const asked: (string | null)[][] = [];
+		vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
+			const headers = new Headers(init.headers);
+			asked.push([headers.get('if-none-match'), headers.get('if-modified-since')]);
+			if (headers.has('if-none-match')) return new Response(null, { status: 304 });
+			return new Response(pages[TOUR], { headers: { 'content-type': 'text/html', etag: '"v1"', 'last-modified': 'Sat, 26 Dec 2026 10:00:00 GMT' } });
+		});
+		// The first reading had no ETag. This one notes it.
+		await after();
+		await after();
+		await after();
+		const version = ['"v1"', 'Sat, 26 Dec 2026 10:00:00 GMT'];
+		expect(asked).toEqual([[null, null], version, version]);
+		expect(await jobs()).toBe(1);
+		expect(await listed('Concert dates')).toHaveLength(2);
+		expect(await row()).toContain('Last check 22 Jan.');
+	});
+
+	it('reads a page in full on "Check now" when a date is unconfirmed, and else only when it changed', async () => {
+		await press('check-now');
+		await tick();
+		expect(await jobs()).toBe(1);
+		await env.DB.prepare("UPDATE evidence SET doubt = 'Invented.' WHERE event_id = (SELECT min(id) FROM events)").run();
+		await press('check-now');
+		await tick();
+		expect(await jobs()).toBe(2);
+	});
+
+	it('reads pages of the time before at different times in the coming week', async () => {
+		const old = await testDatabase('0011');
+		try {
+			await old.DB.batch([
+				old.DB.prepare("INSERT INTO watches VALUES ('listener', 1, 0, 0), ('listener', 2, 40, 0)"),
+				old.DB.prepare("INSERT INTO readings (source_id, state, tries, read_at, opened_at) VALUES (1, 'code', 0, 5, 5), (2, 'claude', 0, 5, 5), (3, 'unopened', 3, NULL, NULL)"),
+				old.DB.prepare("INSERT INTO evidence (event_id, source_id, read_at, city, passage, doubt) VALUES (1, 1, 5, '', '', NULL), (2, 1, 5, '', '', 'Invented.')"),
+			]);
+			await old.migrate();
+			const { results } = await old.DB.prepare('SELECT done, again_at - unixepoch() * 1000 AS wait FROM readings ORDER BY source_id').all<{ done: string | null; wait: number }>();
+			expect(results.map((one) => one.done)).toEqual(['code', 'claude', null]);
+			for (const { wait } of results) expect(wait > 0 && wait < 8 * DAY).toBe(true);
+			expect(new Set(results.map((one) => one.wait)).size).toBe(3);
+			expect((await old.DB.prepare('SELECT muted FROM watches ORDER BY artist_id').all()).results).toEqual([{ muted: 1 }, { muted: 0 }]);
+			expect((await old.DB.prepare('SELECT sure FROM evidence ORDER BY event_id').all()).results).toEqual([{ sure: 1 }, { sure: 0 }]);
+		} finally {
+			await old.dispose();
+		}
+	}, 60_000);
 });

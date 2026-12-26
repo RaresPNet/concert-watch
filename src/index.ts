@@ -1,6 +1,6 @@
 import { approveAll, changeSources } from './sources';
 import { brandFile } from './brand';
-import { findArtist, setVolume, unwatch, volumeOf, watch, watched } from './bands';
+import { findArtist, setMuted, setVolume, unwatch, volumeOf, watch, watched } from './bands';
 import { queueResearch, startClaude } from './jobs';
 import { connector } from './mcp';
 import { decideConcert, readPages } from './concerts';
@@ -42,6 +42,14 @@ const ACTIONS = new Map<string, (env: Env, userId: string, form: FormData) => Pr
 		},
 	],
 	[
+		'/concerts/bands/mute',
+		async (env, userId, form) => {
+			const muted = String(form.get('muted'));
+			if (muted !== '0' && muted !== '1') return new Response('Bad request', { status: 400 });
+			return (await setMuted(env, userId, String(form.get('id')), muted === '1')) ? new Response(null, { status: 204 }) : notFound();
+		},
+	],
+	[
 		'/concerts/bands/remove',
 		async (env, userId, form) => {
 			await unwatch(env, userId, String(form.get('id')));
@@ -62,7 +70,7 @@ const ACTIONS = new Map<string, (env: Env, userId: string, form: FormData) => Pr
 	[
 		'/concerts/bands/dates',
 		async (env, userId, form) => {
-			const said = !(await decideConcert(env, userId, form)) ? 'changed' : form.get('do') === 'read-again' ? 'reading' : 'decided';
+			const said = !(await decideConcert(env, userId, form)) ? 'changed' : form.get('do') === 'check-now' ? 'checking' : 'decided';
 			const id = Number(form.get('id'));
 			return backToBands(form, { said, open: String(id) }, `#band-${id}`);
 		},

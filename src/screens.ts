@@ -1,15 +1,15 @@
 // What a connected person sees: Home, "Choose bands to watch" and Bands.
 
-import { suggestions, watched, type Band, type Suggestion } from './bands';
+import { loudness, suggestions, watched, type Band, type Suggestion } from './bands';
 import { PAGE_CALLS } from './browser';
-import { concerts, progressOfPages, type Concert, type Progress } from './concerts';
+import { concerts, dueAt, progressOfPages, type Concert, type Progress } from './concerts';
 import { importOf, type Import } from './import';
 import { researchJobs, type Research } from './jobs';
 import type { Unopened } from './research';
 import { header, page, progressText, shell } from './page';
 import { BANDS_SCRIPT, CHOOSE_SCRIPT, PHOTO_SCRIPT, PROGRESS_SCRIPT, VOLUME_SCRIPT } from './scripts';
 import { allSources, identities, MAX_PAGES, reviewOf, type Said, type Source } from './sources';
-import { checkedText } from './volume';
+import { checkedText, MUTED_TEXT } from './volume';
 import { publicUrl } from './web';
 
 const ENTITIES: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
@@ -39,15 +39,28 @@ export async function homeContent(env: Env, userId: string): Promise<string> {
 ${choose}`;
 }
 
-/** The slider, its number, and the popup that says how often the band is then checked. */
-function slider(field: string, name: string, volume: number): string {
-	const checked = checkedText(volume);
-	return `<span class="volume" style="--v:${volume}"><span class="track"><input type="range" min="0" max="100"${field} value="${volume}" autocomplete="off" aria-label="Volume of ${escape(name)}" aria-valuetext="${volume}. ${checked}"><span class="tip" aria-hidden="true">${checked}</span></span><output>${volume}</output></span>`;
+/** A speaker with a line for each third of the volume, and a cross for a muted band. */
+const SPEAKER = `<svg viewBox="0 0 24 24" aria-hidden="true"><path class="horn" d="M3 9v6h4l5 4V5L7 9z"/><path class="w1" d="M14.5 10a3 3 0 0 1 0 4"/><path class="w2" d="M16.5 8a6 6 0 0 1 0 8"/><path class="w3" d="M18.5 6a9 9 0 0 1 0 12"/><path class="cross" d="M15 9l6 6M21 9l-6 6"/></svg>`;
+
+/** How many lines the speaker has. */
+const level = (volume: number) => Math.ceil((volume * 3) / 100);
+
+/**
+ * The slider, the speaker, and the popup that says how often the band is then checked. With `muted`, the
+ * speaker is the button that mutes.
+ */
+function slider(field: string, name: string, volume: number, muted?: boolean): string {
+	const checked = muted ? MUTED_TEXT : checkedText(volume);
+	const speaker =
+		muted === undefined
+			? `<span class="speaker">${SPEAKER}</span>`
+			: `<button type="button" class="speaker" aria-pressed="${muted}" aria-label="Mute ${escape(name)}">${SPEAKER}</button>`;
+	return `<span class="volume" style="--v:${volume}" data-level="${level(volume)}"${muted ? ' data-muted' : ''}><span class="track"><input type="range" min="0" max="100"${field} value="${volume}"${muted ? ' disabled' : ''} autocomplete="off" aria-label="Volume of ${escape(name)}" aria-valuetext="${volume}. ${checked}"><span class="tip" aria-hidden="true">${checked}</span></span>${speaker}</span>`;
 }
 
 // One text for each volume, so that the browser never works out a cadence itself.
 const volumeScript = () =>
-	`<script>const CHECKED = ${JSON.stringify(Array.from({ length: 101 }, (_, volume) => checkedText(volume)))};${VOLUME_SCRIPT}</script>`;
+	`<script>const CHECKED = ${JSON.stringify(Array.from({ length: 101 }, (_, volume) => checkedText(volume)))};const MUTED = ${JSON.stringify(MUTED_TEXT)};${VOLUME_SCRIPT}</script>`;
 
 function why({ saved_songs, year_rank, half_rank }: Suggestion): string {
 	const reasons = [
@@ -137,8 +150,8 @@ const PAGE_KINDS = {
 	other: 'Other page',
 };
 
-const SAID: Record<Said | 'reading' | 'decided', string> = {
-	reading: 'The page will be read again in a minute or two.',
+const SAID: Record<Said | 'checking' | 'decided', string> = {
+	checking: 'The page will be checked in a minute or two.',
 	decided: 'Saved.',
 	approved: 'Approved.',
 	removed: 'Removed. It will not be read.',
@@ -180,17 +193,17 @@ const button = (action: string, text: string, kind: string, label = text) =>
 	`<button class="${kind}" name="do" value="${action}" aria-label="${escape(label)}">${text}</button>`;
 
 /** One page in a list, with the buttons that decide about it. */
-function sourceItem(source: { url: string; kind: Source['kind'] }, note: string, actions: string[], fields: Fields): string {
+function sourceItem(source: { url: string; kind: Source['kind'] }, note: string, actions: string[], fields: Fields, checks = ''): string {
 	// A pasted link has only its address to go by.
 	const name = source.kind === 'added' ? source.url.replace(/^https?:\/\/|\/$/g, '') : PAGE_KINDS[source.kind];
 	const buttons = actions.map((action) => {
-		if (action === 'read-again') {
-			return `<button class="link" name="do" value="read-again" formaction="/concerts/bands/dates" aria-label="Read ${escape(source.url)} again">Read again</button>`;
+		if (action === 'check-now') {
+			return `<button class="link" name="do" value="check-now" formaction="/concerts/bands/dates" aria-label="Check ${escape(source.url)} now">Check now</button>`;
 		}
 		const verb = action === 'approve-page' ? 'Approve' : 'Remove';
 		return button(action, verb, 'link', `${verb} ${source.url}`);
 	});
-	return `<li><span>${link(source.url, name)} <span class="muted">${note}</span></span>${form({ ...fields, url: source.url }, buttons.join(''))}</li>`;
+	return `<li><span>${link(source.url, name)} <span class="muted">${note}</span>${checks && ` <span class="muted checks">${checks}</span>`}</span>${form({ ...fields, url: source.url }, buttons.join(''))}</li>`;
 }
 
 /** What a page in a list says when Claude could not open it. */
@@ -224,7 +237,8 @@ function concertItem(concert: Concert, actions: [action: string, text: string][]
 	const buttons = actions.map(([action, text]) => button(action, text, 'link', `${text}: ${about}`)).join('');
 	const you = concert.decided && concert.status === 'confirmed' ? 'Confirmed by you. ' : '';
 	const why = `<p class="muted">${you}${escape(concert.doubt ?? '')} Passage: “${escape(concert.passage.slice(0, 200))}”</p>`;
-	return `<li><span class="day">${concertDays(concert)}</span><span>${escape(concert.city)}</span><span>${escape(concert.venue ?? '')}</span><span class="from">${pages}</span>${
+	const seen = concert.status === 'gone' ? `<div class="decide"><p class="muted">Last seen on ${dayOf(concert.seen)}.</p></div>` : '';
+	return `<li><span class="day">${concertDays(concert)}</span><span>${escape(concert.city)}</span><span>${escape(concert.venue ?? '')}</span><span class="from">${pages}</span>${seen}${
 		buttons ? `<div class="decide">${why}${form({ ...fields, event: concert.id }, buttons, 'dates')}</div>` : ''
 	}</li>`;
 }
@@ -238,6 +252,7 @@ function concertLists(all: Concert[], fields: Fields): string {
 	return (
 		list('Concert dates', 'confirmed') +
 		list('Unconfirmed', 'unconfirmed', ['confirm-date', 'Confirm'], ['dismiss-date', 'Dismiss']) +
+		list('No longer listed', 'gone') +
 		list('Dismissed', 'dismissed')
 	);
 }
@@ -245,7 +260,9 @@ function concertLists(all: Concert[], fields: Fields): string {
 /** How far the reading of a watched page has come. */
 function progressNote(progress: Progress | undefined, count: number): string {
 	if (!progress) return 'Not read yet. That takes a few minutes.';
-	const { state, browser, again_at, opened_at, read_at, job } = progress;
+	const { state, browser, opened_at, read_at, job, tries } = progress;
+	// After the third try it waits for its normal time, which stands beside the note.
+	const again_at = tries < 3 ? progress.again_at : null;
 	// A page that could not be read keeps the dates that it gave before.
 	const failed = ['trying', 'unopened', 'browser', 'missing', 'unrendered', 'used_up', 'too_often'].includes(state);
 	const from = failed ? (read_at ?? opened_at) : read_at;
@@ -260,7 +277,7 @@ function progressNote(progress: Progress | undefined, count: number): string {
 	if (state === 'unrendered') return `${none}, and it could not be opened in a browser.${next}${older}`;
 	if (state === 'used_up') return `${none}, and the app's browser time for the day was used up.${next}${older}`;
 	if (state === 'too_often') return `${none}, and a browser had already tried it ${PAGE_CALLS} times that day.${next}${older}`;
-	if (again_at !== null) return 'Will be read again soon.';
+	if (progress.again_at !== null && progress.again_at <= Date.now()) return 'Will be checked again soon.';
 	const opened = `Opened on ${dayOf(opened_at!)}.`;
 	if (state === 'empty') return `Read on ${dayOf(opened_at!)}: no coming dates.`;
 	if (state === 'bare') return `Read on ${dayOf(opened_at!)}: no coming dates. If the page has a list of them, it may not have loaded.`;
@@ -270,15 +287,24 @@ function progressNote(progress: Progress | undefined, count: number): string {
 	return `Read on ${dayOf(opened_at!)}: ${count} ${count === 1 ? 'date' : 'dates'}.`;
 }
 
+/** When a watched page was last checked, and when it is checked next. */
+function checkNote(progress: Progress | undefined, volume: number | undefined): string {
+	const last = progress && (progress.checked_at ?? progress.opened_at);
+	const before = last ? `Last check ${dayOf(last)}. ` : '';
+	if (volume === undefined) return `${before}${MUTED_TEXT}.`;
+	const next = progress ? dueAt(progress, volume) : 0;
+	return `${before}Next check ${next <= Date.now() ? 'soon' : dayOf(next)}.`;
+}
+
 /** What a page that has its own row says: an approved one, or a pasted link that waits. */
-function savedItem(userId: string, source: Source, review: ReturnType<typeof reviewOf>, actions: string[], fields: Fields, reading = ''): string {
+function savedItem(userId: string, source: Source, review: ReturnType<typeof reviewOf>, actions: string[], fields: Fields, reading = '', checks = ''): string {
 	const notes = [
 		source.kind !== 'added' && host(source.url),
 		source.added_by === userId && 'Added by you',
 		reading || (source.reachable === 0 && 'Could not be opened'),
 	];
 	const note = escape(notes.filter(Boolean).join('. ')) + unopenedNote(review.known.get(source.url)?.could_not_open);
-	return sourceItem(source, note, actions, fields);
+	return sourceItem(source, note, actions, fields, checks);
 }
 
 /** The panel that a band's row opens: what was found, and what the person can decide about it. */
@@ -292,6 +318,8 @@ function panel(
 	added: boolean,
 	dates: Concert[],
 	progress: Map<number, Progress>,
+	/** How loud the band is for checking. Undefined when everyone muted it. */
+	volume: number | undefined,
 ): string {
 	const result = research?.result;
 	const found = review.latest;
@@ -315,8 +343,8 @@ function panel(
 	const watching = review.approved.map((source) => {
 		const reading = progress.get(source.id);
 		const count = dates.filter((concert) => concert.listed.includes(source.id)).length;
-		const actions = reading && reading.job !== 'waiting' ? ['read-again', 'remove-page'] : ['remove-page'];
-		return savedItem(userId, source, review, actions, { ...fields, source: source.id }, progressNote(reading, count));
+		const actions = reading && reading.job !== 'waiting' && volume !== undefined ? ['check-now', 'remove-page'] : ['remove-page'];
+		return savedItem(userId, source, review, actions, { ...fields, source: source.id }, progressNote(reading, count), checkNote(reading, volume));
 	});
 	const suggested = [
 		...review.suggestions.map((source) => {
@@ -366,6 +394,7 @@ export async function bandsPage(env: Env, userId: string, query: URLSearchParams
 	const sources = await allSources(env);
 	const dates = await concerts(env);
 	const progress = await progressOfPages(env);
+	const volumes = await loudness(env);
 	const others = identities(research, sources);
 	const reviewed = bands.map((band) => ({
 		band,
@@ -395,10 +424,10 @@ export async function bandsPage(env: Env, userId: string, query: URLSearchParams
 		return `<li class="row" data-id="${id}" id="band-${id}"${review.waiting ? ' data-waiting' : ''}>
 <span class="who"><button type="button" class="open" aria-expanded="${opened}" aria-controls="detail-${id}" aria-label="Sources of ${escape(name)}">›</button>${photo(band.spotify_id, name, band.photo)}<span class="name">${escape(name)}</span></span>
 <span class="why${status === review.status || !next ? '' : ' next'}">${status}</span>
-${slider('', name, volume)}
+${slider('', name, volume, band.muted === 1)}
 <button type="button" class="link remove" aria-label="Remove ${escape(name)}">Remove</button>
 <div class="detail" id="detail-${id}"${opened ? '' : ' hidden'}>
-${panel(userId, band, research, review, show, opened ? message : '', opened && query.has('add'), found, progress)}
+${panel(userId, band, research, review, show, opened ? message : '', opened && query.has('add'), found, progress, volumes.get(id))}
 </div>
 </li>`;
 	});

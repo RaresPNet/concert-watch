@@ -307,10 +307,43 @@ button[value=add] {
 	align-items: center;
 	gap: 16px;
 }
-.volume output {
-	width: 3ch;
-	text-align: right;
-	font: 16px var(--mono);
+.speaker {
+	display: flex;
+	padding: 4px;
+	border: 0;
+	background: none;
+	color: var(--text);
+}
+button.speaker {
+	cursor: pointer;
+}
+.speaker svg {
+	width: 24px;
+	height: 24px;
+	fill: none;
+	stroke: currentColor;
+	stroke-width: 1.8;
+	stroke-linecap: round;
+	stroke-linejoin: round;
+	pointer-events: none;
+}
+.speaker .horn {
+	fill: currentColor;
+}
+.speaker .cross, [data-level="0"] :is(.w1, .w2, .w3), [data-level="1"] :is(.w2, .w3), [data-level="2"] .w3, [data-muted] :is(.w1, .w2, .w3) {
+	display: none;
+}
+[data-muted] .cross {
+	display: inline;
+}
+[data-muted] .speaker, .row:has([data-muted]) .name, .row:has([data-muted]) .why {
+	color: var(--muted);
+}
+[data-muted] .track {
+	opacity: 0.4;
+}
+[data-muted] .track input {
+	cursor: default;
 }
 .track {
 	position: relative;

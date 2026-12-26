@@ -270,12 +270,14 @@ export function save(env: Env, page: { source_id: number; artist_id: number; rea
 		).bind(page.artist_id, rows),
 		// Of two readings at once, by code and by Claude, the one without a doubt stays.
 		env.DB.prepare(
-			`INSERT INTO evidence (event_id, source_id, read_at, city, venue, end_date, passage, doubt)
-			SELECT events.id, ?2, ?3, value ->> 'city', value ->> 'venue', value ->> 'end', value ->> 'passage', value ->> 'doubt'
+			`INSERT INTO evidence (event_id, source_id, read_at, city, venue, end_date, passage, doubt, sure, seen_at)
+			SELECT events.id, ?2, ?3, value ->> 'city', value ->> 'venue', value ->> 'end', value ->> 'passage', value ->> 'doubt',
+				value ->> 'doubt' IS NULL, ?3
 			FROM json_each(?4) JOIN events ON artist_id = ?1 AND date = value ->> 'date' AND city_key = value ->> 'key'
 			WHERE true
 			ON CONFLICT (event_id, source_id) DO UPDATE SET read_at = excluded.read_at, city = excluded.city, venue = excluded.venue,
-				end_date = excluded.end_date, passage = excluded.passage, doubt = excluded.doubt
+				end_date = excluded.end_date, passage = excluded.passage, doubt = excluded.doubt,
+				sure = max(evidence.sure, excluded.sure), seen_at = excluded.seen_at
 			WHERE evidence.read_at < excluded.read_at OR (evidence.doubt IS NOT NULL AND excluded.doubt IS NULL)`,
 		).bind(page.artist_id, page.source_id, page.read_at, rows),
 		...(complete ? [env.DB.prepare('UPDATE readings SET read_at = ?2 WHERE source_id = ?1').bind(page.source_id, page.read_at)] : []),

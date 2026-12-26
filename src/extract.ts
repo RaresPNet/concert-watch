@@ -568,6 +568,29 @@ export const namesMore = (all: Paragraph[], days: string[], today: string, month
 		return worth(one, today, monthFirst).date && (/\d/.test(one.text.replace(YEARS, '')) || fold(one.text).split('\n').some(hasMonth));
 	});
 
+/** Words of a notice that takes concerts back, also when no date stands beside it. */
+const CALLED_OFF = /\b(?:cancel|postpon|reschedul|abgesagt|verschoben|anulat|amanat)/;
+
+/**
+ * The paragraphs of a saved text that are about concerts still to come, to compare two readings of a page.
+ * A date without a year is taken as the next one after `since`, so that it too can be over.
+ */
+export function concertPart(text: string, since: string, today: string, monthFirst: boolean): string[] {
+	let month = false;
+	return text.split('\n\n').flatMap((one) => {
+		const folded = fold(one);
+		const found = dates(folded, since).map((date) => {
+			if (date.year || !date.month) return date;
+			const year = Number(since.slice(0, 4));
+			return { ...date, year: iso(year, date.month, date.day) < since ? year + 1 : year, end: null };
+		});
+		const day = !found.length && month && DAY_ALONE.test(one);
+		if (!found.length && one.length <= 40) month ||= folded.split('\n').some(hasMonth);
+		const about = day || CALLED_OFF.test(folded) || worth({ text: one, dates: found }, today, monthFirst).date;
+		return about ? [one.replace(/\s+/g, ' ').trim()] : [];
+	}).sort();
+}
+
 const EVENTS = new Set(['Event', 'MusicEvent', 'Festival', 'TheaterEvent', 'SocialEvent']);
 const ARTISTS = new Set(['MusicGroup', 'Person', 'PerformingGroup', 'Organization']);
 type Data = Record<string, unknown>;

@@ -26,11 +26,11 @@ describe('the starting volume', () => {
 
 describe('how often a band is checked', () => {
 	it.each([
-		[100, 1, 5],
-		[75, 2, 8],
-		[50, 5, 13],
-		[25, 13, 20],
-		[1, 29, 29],
+		[100, 1, 9],
+		[75, 3, 17],
+		[50, 9, 29],
+		[25, 29, 51],
+		[0, 90, 90],
 	])('at volume %i is every %i days, and every %i with the master at 50', (volume, days, halved) => {
 		expect(daysBetweenChecks(volume)).toBe(days);
 		expect(daysBetweenChecks(volume, 50)).toBe(halved);
@@ -38,7 +38,7 @@ describe('how often a band is checked', () => {
 
 	it('is said in words', () => {
 		expect(checkedText(100)).toBe('Checked every day');
-		expect(checkedText(50)).toBe('Checked every 5 days');
-		expect(checkedText(0)).toBe('Muted: not checked');
+		expect(checkedText(50)).toBe('Checked every 9 days');
+		expect(checkedText(0)).toBe('Checked every 90 days');
 	});
 });

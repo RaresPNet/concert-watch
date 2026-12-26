@@ -70,11 +70,13 @@ After approval, the first check records dates that are already announced. They a
 
 Each approved source is checked on the schedule set by the artist's volume (section 4). An artist watched by both people is checked once, at the louder of the two volumes.
 
-1. Ask the site whether the page changed, when it supports that. If so, or if it cannot say, fetch the page. Use a headless browser only when the text of the page has no coming date.
-2. Extract the relevant content: structured event data if present, otherwise the readable text of the tour section.
-3. Compare it with the last version. If nothing changed, stop.
-4. If structured data changed, code reads the dates.
-5. If only text changed, queue a reading job for Claude.
+1. Ask the site whether the page changed, when it gave an `ETag` or `Last-Modified`. If it says no, stop. Else fetch the page. Use a headless browser only when the text of the page has no coming date; such a page is opened there at each check.
+2. Extract the relevant content: the structured event data and the text about concerts.
+3. Compare what is still to come with the last version. On a page about many bands, only what names this one counts. If nothing changed, note the time of the check and stop.
+4. If something changed, code reads the event data.
+5. Where that is not enough, queue a reading job for Claude.
+
+One page is checked each minute, so a page that is due waits for its turn. A page that Claude is still reading is not checked. A check that fails keeps the dates and is tried again after an hour and after a day, and then at the normal time. "Check now" checks a page at once; a page whose last reading failed, or that has unconfirmed dates, is then read in full.
 
 The raw page is never hashed, because ads, banners and scripts change constantly.
 
@@ -88,7 +90,7 @@ A date is **confirmed** only when all of these are true:
 
 Everything else is **unconfirmed**. It is shown in the app with its source and is never emailed as a concert. A user can confirm or dismiss it.
 
-A date that disappears from a page is marked "no longer listed". It is not reported as cancelled unless the source says so.
+A confirmed date that a complete new reading no longer finds on any page is shown as "No longer listed", with the day it was last seen, until it is over. It is not reported as cancelled unless the source says so. A date that no page ever confirmed may disappear.
 
 ### 3.6 Email
 
@@ -155,20 +157,20 @@ A = 0.9 and B = 0.6 by default
 The admin page has one **master volume**, 100 by default.
 
 ```
-days between checks = 30 ^ (1 - (volume / 100) x (master / 100)), rounded
+days between checks = 90 ^ (1 - (volume / 100) x (master / 100)), rounded
 ```
 
 | Artist volume | Master at 100 | Master at 50 |
 |---|---|---|
-| 100 | every day | every 5 days |
-| 75 | every 2 days | every 8 days |
-| 50 | every 5 days | every 13 days |
-| 25 | every 13 days | every 20 days |
-| 1 | every 29 days | every 29 days |
+| 100 | every day | every 9 days |
+| 75 | every 3 days | every 17 days |
+| 50 | every 9 days | every 29 days |
+| 25 | every 29 days | every 51 days |
+| 0 | every 90 days | every 90 days |
 
-- No watched artist is ever checked less than once in 30 days.
+- No watched artist that is not muted is checked less than once in 90 days.
 - Raising a slider brings the next check forward immediately.
-- Hovering, focusing or dragging a slider shows a popup with the result, such as "Checked every 5 days". On a phone it appears while touching.
+- Hovering, focusing or dragging a slider shows a popup with the result, such as "Checked every 9 days". On a phone it appears while touching.
 - Master at 0 pauses all checks, and every page shows that clearly.
 
 ### Artists you both watch
@@ -182,7 +184,7 @@ days between checks = 30 ^ (1 - (volume / 100) x (master / 100)), rounded
 
 ### Mute
 
-Each row has a speaker icon. Muting stops all emails about that artist to that person. It works on shared artists too: the other person's emails and the checks continue, and a muted person's setting no longer limits the other slider. Dragging an unshared slider to 0 does the same. If everyone watching an artist mutes it, checks stop.
+Each row has a speaker icon, which shows the volume: no lines at 0, then one, two or three, and a cross when muted. It is a button that mutes and unmutes. Mute is stored apart from the volume, so unmuting brings the same volume back, and a muted slider does not move. A volume of 0 is not muted. Muting stops all emails about that artist to that person. It works on shared artists too: the other person's emails and the checks continue, and a muted person's setting no longer limits the other slider. If everyone watching an artist mutes it, checks stop.
 
 ### Best date
 

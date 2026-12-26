@@ -44,7 +44,7 @@ const connect = (expires = NOW + 365 * DAY) =>
 
 async function band(id: number, watched = true, spotifyId: string | null = `band${id}`) {
 	await env.DB.prepare('INSERT INTO artists (id, spotify_id, name) VALUES (?, ?, ?)').bind(id, spotifyId, `Invented Band ${id}`).run();
-	if (watched) await env.DB.prepare('INSERT INTO watches VALUES (?, ?, ?, ?)').bind('listener', id, 50, 0).run();
+	if (watched) await env.DB.prepare('INSERT INTO watches (user_id, artist_id, volume, set_by_hand) VALUES (?, ?, ?, ?)').bind('listener', id, 50, 0).run();
 }
 
 const bands = async (count: number) => {

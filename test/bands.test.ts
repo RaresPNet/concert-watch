@@ -186,6 +186,58 @@ describe('the Bands page', () => {
 	});
 });
 
+describe('muting a band', () => {
+	it('is kept after a reload, apart from the volume, and is undone with the same volume', async () => {
+		const headers = await connected();
+		await post('/choose', headers, pick(year, 68));
+		const { id } = (await env.DB.prepare("SELECT id FROM artists WHERE spotify_id = 'year1'").first<{ id: number }>())!;
+		const row = async () => rows(await show('/bands', headers))[0][0];
+		const muted = async () => (await env.DB.prepare('SELECT volume, muted FROM watches').first())!;
+		// A button with a name and a state, so that the keyboard and a screen reader can use it.
+		expect(await row()).toContain('<button type="button" class="speaker" aria-pressed="false" aria-label="Mute Soft Relay">');
+		expect(await row()).toContain('data-level="3"');
+
+		expect((await post('/bands/mute', headers, [['id', id], ['muted', 1]])).status).toBe(204);
+		expect(await muted()).toEqual({ volume: 68, muted: 1 });
+		expect(await row()).toContain('aria-pressed="true"');
+		expect(await row()).toMatch(/<input type="range"[^>]* value="68" disabled [^>]*aria-valuetext="68. Muted: not checked"/);
+		expect(await row()).toContain('data-muted');
+
+		expect((await post('/bands/mute', headers, [['id', id], ['muted', 0]])).status).toBe(204);
+		expect(await muted()).toEqual({ volume: 68, muted: 0 });
+		expect(await row()).not.toContain('disabled');
+	});
+
+	it('is not the same as a volume of 0', async () => {
+		const headers = await connected();
+		await post('/choose', headers, pick(year, 0, 68));
+		const html = rows(await show('/bands', headers))[0][0];
+		expect(html).toContain('data-level="0"');
+		expect(html).toContain('aria-pressed="false"');
+		expect(html).toContain('Checked every 90 days');
+	});
+
+	it.each([
+		[1, 1],
+		[33, 1],
+		[34, 2],
+		[66, 2],
+		[67, 3],
+		[100, 3],
+	])('shows at volume %i a speaker with %i lines, and no button before the band is watched', async (volume, lines) => {
+		const headers = await connected();
+		await post('/choose', headers, pick(year, volume, 68));
+		expect(rows(await show('/bands', headers))[0][0]).toContain(`data-level="${lines}"`);
+		expect(await show('/choose', headers)).toContain('<span class="speaker">');
+	});
+
+	it('refuses a band that is not watched, and a value that is neither', async () => {
+		const headers = await connected();
+		expect((await post('/bands/mute', headers, [['id', 99], ['muted', 1]])).status).toBe(404);
+		expect((await post('/bands/mute', headers, [['id', 99], ['muted', 'yes']])).status).toBe(400);
+	});
+});
+
 describe('adding a band by name', () => {
 	const add = async (headers: Browser, name: string) => (await post('/choose/add', headers, [['name', name]])).json();
 
