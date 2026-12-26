@@ -17,7 +17,7 @@ const send = vi.fn();
 
 beforeAll(async () => {
 	const database = await testDatabase();
-	env = { DB: database.DB, EMAIL: { send }, OWNER_EMAIL: 'owner@example.com', DIGEST_FROM_ADDRESS: 'news@example.com' } as unknown as Env;
+	env = { DB: database.DB, EMAIL: { send }, OWNER_EMAIL: 'owner@example.com', PAULA_EMAIL: 'paula@example.com', DIGEST_FROM_ADDRESS: 'news@example.com' } as unknown as Env;
 	dispose = database.dispose;
 }, 60_000);
 
@@ -30,8 +30,8 @@ beforeEach(async () => {
 	send.mockReset().mockResolvedValue({ messageId: 'invented' });
 	const { DB } = env;
 	await DB.batch([
-		...['jobs', 'artists', 'watches', 'sources', 'readings', 'events', 'evidence', 'emails', 'owner'].map((table) => DB.prepare(`DELETE FROM ${table}`)),
-		DB.prepare("INSERT INTO owner (user_id) VALUES ('owner')"),
+		...['jobs', 'artists', 'watches', 'sources', 'readings', 'events', 'evidence', 'emails', 'people', 'waiting'].map((table) => DB.prepare(`DELETE FROM ${table}`)),
+		DB.prepare("INSERT INTO people VALUES ('Rareș', 'owner')"),
 		DB.prepare("INSERT INTO artists (id, name) VALUES (1, 'Quiet Circuit'), (2, 'Paper Harbour')"),
 		DB.prepare("INSERT INTO watches (user_id, artist_id, volume, set_by_hand) VALUES ('owner', 1, 50, 0), ('other', 2, 90, 0)"),
 		DB.prepare("INSERT INTO sources (id, artist_id, url, kind, approved) VALUES (1, 1, ?1, 'tour_page', 1), (2, 2, 'https://paperharbour.example.com/', 'tour_page', 1)").bind(TOUR),
@@ -103,9 +103,9 @@ describe('the daily email', () => {
 		expect(send).not.toHaveBeenCalled();
 	});
 
-	it('sends nothing when nobody is noted as the owner', async () => {
+	it('sends nothing when nobody has logged in', async () => {
 		await concert(1, '2027-02-05', 'Sibiu');
-		await env.DB.prepare('DELETE FROM owner').run();
+		await env.DB.prepare('DELETE FROM people').run();
 		await sendDigest(env);
 		expect(send).not.toHaveBeenCalled();
 	});
@@ -168,7 +168,7 @@ describe('the daily email', () => {
 
 	it.each([
 		['a page has not been read yet', "DELETE FROM readings WHERE source_id = 3"],
-		['Claude has a reading to do', "INSERT INTO jobs (type, input) VALUES ('read_page', '{}')"],
+		['Claude has a reading to do', `INSERT INTO jobs (type, input) VALUES ('read_page', '{"artist_id":1}')`],
 	])('waits while %s, at most 3 hours', async (_why, sql) => {
 		await concert(1, '2027-02-05', 'Sibiu');
 		await env.DB.prepare("INSERT INTO sources (id, artist_id, url, kind, approved) VALUES (3, 1, 'https://venue.example.com/', 'added', 1)").run();
@@ -300,11 +300,11 @@ describe('dates to check', () => {
 
 	it('names one band or counts the others in the subject, and escapes names', () => {
 		const one = { id: 1, name: 'Quiet\r\n<b>', count: 1 };
-		const { subject, html } = compose([], [one]);
+		const { subject, html } = compose('Rareș', [], [one]);
 		expect(subject).toBe('Dates to check: Quiet <b>');
 		expect(html).not.toContain('<b>');
-		expect(compose([], [one, one]).subject).toBe('Dates to check for Quiet <b> and 1 more band');
-		expect(compose([], [one, one, one]).subject).toBe('Dates to check for Quiet <b> and 2 more bands');
+		expect(compose('Rareș', [], [one, one]).subject).toBe('Dates to check for Quiet <b> and 1 more band');
+		expect(compose('Rareș', [], [one, one, one]).subject).toBe('Dates to check for Quiet <b> and 2 more bands');
 	});
 });
 
@@ -313,7 +313,7 @@ describe('the logo and the photos', () => {
 	const news = (photo: string | null): News[] => [{ name: 'Quiet Circuit', photo, dates: [day('2027-02-05', 'Sibiu')] }];
 
 	it('has the eye at the top, loaded without a login, and no app name', async () => {
-		const { subject, html, text } = compose(news(null));
+		const { subject, html, text } = compose('Rareș', news(null));
 		const logo = images(html)[0]!;
 		expect(logo).toContain('alt=""');
 		const address = logo.match(/src="([^"]+)"/)![1];
@@ -326,13 +326,13 @@ describe('the logo and the photos', () => {
 	});
 
 	it("shows a band's Spotify photo beside its name", () => {
-		const photo = images(compose(news(PHOTO)).html)[1];
+		const photo = images(compose('Rareș', news(PHOTO)).html)[1];
 		expect(photo).toContain(`src="${PHOTO}"`);
 		expect(photo).toContain('width="64" height="64" alt=""');
 	});
 
 	it.each([null, 'https://elsewhere.example.com/a.jpg'])('shows only the name of a band with the photo %s', (photo) => {
-		const { html } = compose(news(photo));
+		const { html } = compose('Rareș', news(photo));
 		expect(images(html)).toHaveLength(1);
 		expect(html).toContain('Quiet Circuit</h2>');
 	});
@@ -349,13 +349,13 @@ const day = (date: string, city: string, url = TOUR) => ({ date, end: null, anno
 
 describe('the content of the email', () => {
 	it.each(['', 'javascript:alert(1)', 'quietcircuit.example.com'])('refuses a date whose source is "%s" (the source test)', (url) => {
-		expect(() => compose([{ name: 'Quiet Circuit', dates: [day('2027-02-05', 'Sibiu', url)] }])).toThrow('source link');
-		expect(() => compose([{ name: 'Quiet Circuit', dates: [{ ...day('2027-02-05', 'Sibiu'), places: [] }] }])).toThrow('source link');
+		expect(() => compose('Rareș', [{ name: 'Quiet Circuit', dates: [day('2027-02-05', 'Sibiu', url)] }])).toThrow('source link');
+		expect(() => compose('Rareș', [{ name: 'Quiet Circuit', dates: [{ ...day('2027-02-05', 'Sibiu'), places: [] }] }])).toThrow('source link');
 	});
 
 	it('shows 5 dates of a band, Romania first, and counts the rest', () => {
 		const dates = [1, 2, 3, 4, 5, 6].map((n) => day(`2027-02-0${n}`, 'Lyon'));
-		const { subject, text } = compose([{ name: 'Quiet Circuit', dates: [...dates, day('2027-05-01', 'Cluj-Napoca')] }]);
+		const { subject, text } = compose('Rareș', [{ name: 'Quiet Circuit', dates: [...dates, day('2027-05-01', 'Cluj-Napoca')] }]);
 		expect(subject).toBe('Quiet Circuit announced 7 dates');
 		expect(text.indexOf('Cluj-Napoca')).toBeLessThan(text.indexOf('Lyon'));
 		expect(text.match(/Lyon/g)).toHaveLength(4);
@@ -365,17 +365,181 @@ describe('the content of the email', () => {
 	it('says "announced" only of dates that are new, else names the bands', () => {
 		const old = { ...day('2027-02-05', 'Sibiu'), announced: true };
 		const loud = { name: 'Quiet Circuit', dates: [old] };
-		expect(compose([loud]).subject).toBe('Coming concerts of Quiet Circuit');
-		expect(compose([loud, { name: 'Paper Harbour', dates: [old] }]).subject).toBe('Coming concerts of Quiet Circuit and 1 more band');
-		expect(compose([loud, { name: 'Paper Harbour', dates: [old, day('2027-03-05', 'Sibiu')] }]).subject).toBe('Paper Harbour announced 1 date');
+		expect(compose('Rareș', [loud]).subject).toBe('Coming concerts of Quiet Circuit');
+		expect(compose('Rareș', [loud, { name: 'Paper Harbour', dates: [old] }]).subject).toBe('Coming concerts of Quiet Circuit and 1 more band');
+		expect(compose('Rareș', [loud, { name: 'Paper Harbour', dates: [old, day('2027-03-05', 'Sibiu')] }]).subject).toBe('Paper Harbour announced 1 date');
 	});
 
 	it('escapes text from pages and keeps the subject on one line', () => {
 		const news: News[] = [{ name: 'Quiet\r\nBcc: <b>', dates: [day('2027-02-05', '<script>alert(1)</script>')] }];
-		const { subject, html } = compose(news);
+		const { subject, html } = compose('Rareș', news);
 		expect(subject).toBe('Quiet Bcc: <b> announced 1 date');
 		expect(html).not.toContain('<script>');
 		expect(html).toContain('&lt;script&gt;');
 		expect(html).not.toContain('<b>');
 	});
+});
+
+/** Paula is the account `other`, who watches Paper Harbour. */
+const addPaula = () => env.DB.prepare("INSERT INTO people VALUES ('Paula', 'other')").run();
+const bothWatch = (muted: number) => env.DB.prepare("INSERT INTO watches (user_id, artist_id, volume, set_by_hand, muted) VALUES ('other', 1, 10, 0, ?)").bind(muted).run();
+const run = async (times: number) => {
+	for (let i = 0; i < times; i++) await sendDigest(env);
+};
+const to = (address: string) => sent().filter((email) => email.to === `${address}@example.com`);
+
+describe('two people', () => {
+	beforeEach(async () => {
+		await addPaula();
+		await concert(1, '2027-02-05', 'Sibiu');
+		await concert(2, '2027-03-05', 'Arad', { artist: 2 });
+	});
+
+	it('sends each their own bands at their own address, once, one in a run', async () => {
+		await run(1);
+		expect(send).toHaveBeenCalledTimes(1);
+		await run(3);
+		expect(sent().map((email) => email.to)).toEqual(['owner@example.com', 'paula@example.com']);
+		const [his, hers] = sent();
+		expect(his.text).toMatch(/^Hello, Rareș\n\nQUIET CIRCUIT/);
+		expect(hers.text).toMatch(/^Hello, Paula\n\nPAPER HARBOUR/);
+		expect(his.html.indexOf('Hello, Rareș')).toBeGreaterThan(his.html.indexOf('<img'));
+		expect(hers.html).toContain('Hello, Paula');
+		expect(JSON.stringify(his)).not.toMatch(/Paper|Arad|paula@|follow|9829/);
+		expect(JSON.stringify(hers)).not.toMatch(/Quiet|Sibiu|owner@|follow|9829/);
+	});
+
+	it.each([0, 1])('marks a band that both watch, muted by the other: %i', async (muted) => {
+		await bothWatch(muted);
+		await run(3);
+		const [his] = to('owner');
+		expect(his.html).toContain('Quiet Circuit <span style="color:#F2A5B6">&#9829;&#65038;</span></h2>');
+		expect(his.text).toContain('QUIET CIRCUIT\nYou both follow them\n');
+		expect(his.text).not.toContain('\u2665');
+		const [hers] = to('paula');
+		expect(hers.text.includes('QUIET CIRCUIT\nYou both follow them')).toBe(!muted);
+		expect(hers.text.includes('QUIET CIRCUIT')).toBe(!muted);
+		expect(hers.text).not.toContain('PAPER HARBOUR\nYou both');
+	});
+
+	it('gives a shared band only the heart in "Dates to check"', async () => {
+		await bothWatch(1);
+		await env.DB.prepare("UPDATE evidence SET doubt = 'Not clear.' WHERE event_id = 1").run();
+		await run(1);
+		expect(sent()[0].html).toContain('Quiet Circuit &#9829;&#65038;: 1 date</a>');
+		expect(JSON.stringify(sent()[0])).not.toContain('follow');
+	});
+
+	it('sends the other when one send fails, and tries only the failed one again', async () => {
+		send.mockRejectedValueOnce(Object.assign(new Error('owner@example.com'), { code: 'E_DELIVERY_FAILED' }));
+		await run(3);
+		expect(to('paula')).toHaveLength(1);
+		now += HOUR;
+		await run(2);
+		expect(to('owner')).toHaveLength(2);
+		expect(to('paula')).toHaveLength(1);
+		expect(JSON.stringify(vi.mocked(console.log).mock.calls)).not.toContain('@');
+	});
+
+	it('sends the other while one waits, each for at most 3 hours', async () => {
+		await env.DB.prepare("INSERT INTO sources (id, artist_id, url, kind, approved) VALUES (3, 1, 'https://venue.example.com/', 'added', 1)").run();
+		await run(2);
+		expect(sent().map((email) => email.to)).toEqual(['paula@example.com']);
+		now += 3 * HOUR;
+		await run(1);
+		expect(to('owner')).toHaveLength(1);
+	});
+
+	const reading = (artist: number) => env.DB.prepare("INSERT INTO jobs (type, input) VALUES ('read_page', json_object('artist_id', ?))").bind(artist).run();
+
+	it("does not wait, or start to wait, for a reading of the other person's band", async () => {
+		await reading(2);
+		await run(1);
+		expect(sent().map((email) => email.to)).toEqual(['owner@example.com']);
+		expect((await env.DB.prepare('SELECT user_id FROM waiting').all()).results).toEqual([]);
+		await run(1);
+		expect((await env.DB.prepare('SELECT user_id FROM waiting').all()).results).toEqual([{ user_id: 'other' }]);
+		expect(send).toHaveBeenCalledTimes(1);
+	});
+
+	it('waits for a reading of a shared band, at most 3 hours for each from when their own wait began', async () => {
+		await bothWatch(0);
+		await reading(1);
+		await run(1);
+		now += 3 * HOUR;
+		await run(3);
+		expect(sent().map((email) => email.to)).toEqual(['owner@example.com', 'paula@example.com']);
+	});
+
+	it('sends each once when two runs come at once', async () => {
+		await Promise.all([sendDigest(env), sendDigest(env)]);
+		await Promise.all([sendDigest(env), sendDigest(env)]);
+		expect(sent().map((email) => email.to)).toEqual(['owner@example.com', 'paula@example.com']);
+	});
+
+	it.each([
+		['PAULA_EMAIL', 'owner'],
+		['OWNER_EMAIL', 'paula'],
+	] as const)('sends the other email without %s', async (secret, other) => {
+		const kept = env[secret];
+		delete (env as Partial<Env>)[secret];
+		await run(3);
+		env[secret] = kept!;
+		expect(sent().map((email) => email.to)).toEqual([`${other}@example.com`]);
+	});
+
+	it('sends the email to Rareș before Paula has connected', async () => {
+		await env.DB.prepare("DELETE FROM people WHERE name = 'Paula'").run();
+		await run(3);
+		expect(sent().map((email) => email.to)).toEqual(['owner@example.com']);
+	});
+
+	it('sends the other when one email cannot be made', async () => {
+		await env.DB.prepare("UPDATE sources SET url = 'no link' WHERE id = 1").run();
+		await run(2);
+		expect(sent().map((email) => email.to)).toEqual(['paula@example.com']);
+	});
+
+	it('asks the database twice in a minute with nothing to send, and once when both were sent', async () => {
+		await run(2);
+		const prepare = vi.spyOn(env.DB, 'prepare');
+		await run(1);
+		expect(prepare).toHaveBeenCalledTimes(1);
+		now += 24 * HOUR;
+		prepare.mockClear();
+		await run(1);
+		expect(prepare).toHaveBeenCalledTimes(2);
+		prepare.mockRestore();
+	});
+});
+
+describe('the migration to two emails', () => {
+	it('keeps what Rareș was sent and since when his email waits', async () => {
+		const database = await testDatabase('0017');
+		const kept = env.DB;
+		env.DB = database.DB;
+		await env.DB.batch([
+			env.DB.prepare("INSERT INTO owner (user_id, waiting_since) VALUES ('owner', ?)").bind(MORNING),
+			env.DB.prepare("INSERT INTO people VALUES ('Rareș', 'owner')"),
+			env.DB.prepare("INSERT INTO artists (id, name) VALUES (1, 'Quiet Circuit')"),
+			env.DB.prepare("INSERT INTO watches (user_id, artist_id, volume, set_by_hand) VALUES ('owner', 1, 50, 0)"),
+			env.DB.prepare("INSERT INTO sources (id, artist_id, url, kind, approved) VALUES (1, 1, ?, 'tour_page', 1)").bind(TOUR),
+			env.DB.prepare("INSERT INTO readings (source_id, state, done, read_at) VALUES (1, 'code', 'code', 5)"),
+			env.DB.prepare(`INSERT INTO emails VALUES ('owner', '2026-12-25', 'sent', 1, 1, '["1:2027-02-05"]'), ('owner', '2026-12-26', 'sent', 1, 2, '["1:2027-03-05"]')`),
+		]);
+		await concert(1, '2027-02-05', 'Sibiu');
+		await concert(2, '2027-03-05', 'Arad');
+		await database.migrate();
+		expect(await env.DB.prepare('SELECT * FROM waiting').first()).toEqual({ user_id: 'owner', since: MORNING });
+		await run(1);
+		now += 24 * HOUR;
+		await run(1);
+		expect(send).not.toHaveBeenCalled();
+		await concert(3, '2027-04-05', 'Deva');
+		await run(1);
+		expect(sent()[0].text).toContain('Deva');
+		expect(sent()[0].text).not.toMatch(/Sibiu|Arad/);
+		env.DB = kept;
+		await database.dispose();
+	}, 60_000);
 });
