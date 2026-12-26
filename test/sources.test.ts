@@ -207,6 +207,7 @@ describe('the review', () => {
 		expect(await show('?show=review')).toContain('Approve all that look right (<span id="right">1</span>)');
 		await post('approve-all', await seen());
 		expect(await approved()).toEqual([site, tour]);
+		expect(await env.DB.prepare('SELECT min(seen) > 0 AS known FROM sources').first('known')).toBe(1);
 	});
 
 	it('decides at that moment what looks right', async () => {
@@ -1296,6 +1297,19 @@ describe('"Search again"', { timeout: 30_000 }, () => {
 			await quiet();
 			await again({ ...found(), similar_names: true });
 			await quiet();
+		});
+
+		it.each(['approve-page', 'approve'])('does not come back after "%s" of a pasted link beside a new page, also when that is removed', async (button) => {
+			await answer();
+			await press('Quiet Circuit', 'approve');
+			await again({ ...found(), pages: [{ ...found().pages[1], url: `${tour}/2`, could_not_open: { found_on: 'A database' } }] });
+			await add('Quiet Circuit', link(1));
+			expect(await row('Quiet Circuit')).toContain('Needs a look');
+			await press('Quiet Circuit', button, button === 'approve' ? undefined : link(1));
+			expect(await approved()).toEqual([site, tour, link(1)]);
+			expect(await show()).not.toContain('To review');
+			await press('Quiet Circuit', 'remove-page', link(1));
+			expect(await show()).not.toContain('To review');
 		});
 
 		it('shows what the search found after a page was approved while it ran', async () => {
