@@ -134,7 +134,10 @@ async function readPage(env: Env, page: ApprovedPage, { now, next, browser, last
 	if (!shows && !browser) return later('browser', now);
 	const { coming, doubts: ofEvents, rest } = fromEvents(events, paragraphs, { band: page.name, own, now, month_first });
 	const text = textToRead(rest, today, month_first);
+	const data = events.length ? JSON.stringify(events) : null;
 	if (quick && answered) {
+		// Most often all of it is as before, and then nothing needs to be worked out.
+		if (text === (saved.text ?? '') && data === saved.events) return unchanged(etag, modified);
 		const since = dayOf(saved.opened_at ?? now);
 		const before = concertsOn(page, saved.text ?? '', JSON.parse(saved.events ?? '[]') as EventData[], since, today, month_first);
 		if (before === concertsOn(page, text, events, since, today, month_first)) return unchanged(etag, modified);
@@ -175,7 +178,7 @@ async function readPage(env: Env, page: ApprovedPage, { now, next, browser, last
 		env.DB.prepare(
 			`UPDATE readings SET state = ?2, done = ?2, full = 0, tries = 0, again_at = ?6, opened_at = ?3, events = ?4, text = ?5,
 				etag = ?7, modified = ?8, job_id = ${claude ? 'last_insert_rowid()' : 'NULL'} WHERE source_id = ?1`,
-		).bind(page.source_id, claude ? 'claude' : 'code', now, events.length ? JSON.stringify(events) : null, text, next, etag, modified),
+		).bind(page.source_id, claude ? 'claude' : 'code', now, data, text, next, etag, modified),
 	);
 	return statements;
 }
