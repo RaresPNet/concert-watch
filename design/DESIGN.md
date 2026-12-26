@@ -53,7 +53,7 @@ Spotify logins expire after 6 months. This only affects syncing. Watching contin
 - the official website and tour page
 - the Ticketmaster artist ID, if there is one
 - other pages worth watching, such as a promoter or venue
-- photos and a logo
+- a logo
 
 An official site or tour page that Claude knows of but cannot open is suggested too, marked as such. The app tries to open it and says when it links to the band's Spotify artist. Such a band always needs a look, and only a press on that one page approves it.
 
@@ -251,7 +251,8 @@ If milestone 1 shows that parsing does not fit, move to the $5 plan instead of d
 | Table | Holds |
 |---|---|
 | `users` | The two people and their Spotify connection |
-| `artists` | Identity, status, approved photo and logo |
+| `artists` | Identity, status, photo addresses, focus point and logo |
+| `photos` | The stored versions of the photos |
 | `watches` | Who watches which artist, own setting, whether it was set by hand or matches the other person, and mute |
 | `sources` | Pages per artist: type, approval, how to fetch, last content, health |
 | `events` | Date, city, venue, price, sale date, status, confirmed or not |
@@ -264,7 +265,7 @@ Rules:
 - An event is unique by artist, local date and city.
 - Concert dates are stored as local dates, with the time separate and optional.
 - A notification is marked as sent only after the send succeeds.
-- Spotify provides the artist's ID, name and, for now, the address of a photo for the thumbnails. The image itself is not stored. Other details come from elsewhere.
+- Spotify provides the artist's ID, name and the addresses of its photos. Only tinted versions of them are stored (see Band photos). Other details come from elsewhere.
 
 ## 7. User flow and screens
 
@@ -335,14 +336,16 @@ The images in `design/` set the mood. Colours come from `design/design_guide.md`
 
 **Band photos.** `design/photo-treatment.js` is a working version, and `design/photo-treatment.png` shows its results.
 
-**Thumbnails come from Spotify for now**, until the full look of round 3 (milestone 3). Each row of Choose bands and Bands has a square thumbnail, pink when the row is ticked or open and sepia otherwise. The browser makes it from Spotify's image as the row comes near, with the crop, levels and tones of `photo-treatment.js`, and no focus point. The app stores only the address: it keeps it while reading followed and most played artists, and asks Spotify for those of watched bands that lack one, a few each minute. The thumbnail is no link: a click on it ticks the band in Choose bands and opens the row in Bands, whose open row links to the artist on Spotify. While Bands is open, it asks the app for the addresses that are still missing. A band without a photo, or one whose photo cannot be read, has no square, only its space.
+**Thumbnails.** Each row of Choose bands and Bands has a square thumbnail, pink when the row is ticked or open and sepia otherwise. Bands shows the stored thumbnails when they exist. Else, and in Choose bands, the browser makes it from Spotify's image as the row comes near, with the crop, levels and tones of `photo-treatment.js`, and no focus point. For that the app stores the address: it keeps it while reading followed and most played artists, and asks Spotify for those of watched bands that lack one, a few each minute. The thumbnail is no link: a click on it ticks the band in Choose bands and opens the row in Bands, whose open row links to the artist on Spotify. While Bands is open, it asks the app for the addresses that are still missing. A band without a photo, or one whose photo cannot be read, has no square, only its space.
 
-For the full look, with stored photos:
+**Wide photos** are the header images of Spotify's artist pages, found through [Spotify Cover API](https://rapidapi.com/karottenbunker/api/spotify-cover-api) (decided by Rareș on 2026-12-26). A band without a header, or whose header cannot be loaded, uses the largest square photo from Spotify's own API.
 
-1. Research finds one photo at least 1,120 px wide. The Worker stores the original and serves it from the app's own domain, because browsers refuse to edit images from other sites. Claude looks at it to confirm it shows the right band, and marks a focus point, usually a face.
-2. When the user approves the band, their browser makes every version and uploads them: three sizes (player, email, row), each in pink and sepia. This costs nothing and avoids Cloudflare's processing limit.
-3. Each version is cropped around the focus point, its levels are evened out so all photos are equally dark, and its brightness is mapped to the two-tone palette.
-4. The review card shows the result. Clicking the photo moves the focus point, and the user can paste a different image URL.
+1. The clock asks about each watched band once, a few bands per run and never more than 100 calls a day. A failure is tried again a day later, a band without a header after a month. After status 401, 403 or 429, nothing is asked for a day. Only addresses on `i.scdn.co` and `image-cdn-fa.spotifycdn.com` are kept.
+2. Home and Bands, in the browser of a logged-in person, make the versions that their watched bands lack, one band at a time, and upload them: the player at 1120 x 440 in pink, the email at 600 x 336 and the thumbnail at 144 x 144 (from today's square) in pink and sepia. A band that fails is left alone for a day.
+3. Each wide version is cropped around the focus point, its levels are evened out so all photos are equally dark, and its brightness is mapped to the two-tone palette. A new photo or focus point gives new versions under new addresses.
+4. The app stores only the finished versions, never an original. It serves them without a login, under random names, because emails need them. They are deleted when nobody watches the band.
+
+The owner will be able to move the focus point and to switch between the wide and the square photo.
 
 Automatic cropping without a focus point was tested and rejected, because it cut off heads. Without a photo, the band gets a plain tile with its name.
 

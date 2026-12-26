@@ -6,6 +6,8 @@ Settings in `wrangler.jsonc` and database migrations are recorded by git and are
 
 | Date | Change | How |
 |---|---|---|
+| 2026-12-26 | First use of the image storage `IMAGES`: the tinted band photos. At most five small JPEGs per watched band and source, far below the free 10 GB, 1 million writes and 10 million reads a month. | The app |
+| 2026-12-26 | New secret `RAPIDAPI_KEY`: asks Spotify Cover API for header images. | Owner, `npx wrangler secret put RAPIDAPI_KEY` |
 | 2026-12-26 | New secret `PAULA_EMAIL`: where Paula's daily email goes. | Owner, `npx wrangler secret put PAULA_EMAIL` |
 | 2026-12-26 | New optional secret `WELCOME_MESSAGE`: the message on Paula's first visit. Not stored yet. | Owner, `npx wrangler secret put WELCOME_MESSAGE < welcome-message.txt` |
 | 2026-12-25 | Added a proxied placeholder record (`AAAA`, `100::`) for `raresp.net`, so that a Worker route can answer there. Email records were not changed. | Owner, dashboard |

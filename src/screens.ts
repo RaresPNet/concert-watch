@@ -9,9 +9,10 @@ import { withoutName, type Unopened } from './research';
 import { header, page, PROBLEMS, progressText, shell } from './page';
 import type { Name, Person } from './people';
 import { photoMayCome } from './photos';
-import { BANDS_SCRIPT, CHOOSE_SCRIPT, PHOTO_SCRIPT, PLAYER_SCRIPT, PROGRESS_SCRIPT, VOLUME_SCRIPT, WELCOME_SCRIPT } from './scripts';
+import { BANDS_SCRIPT, CHOOSE_SCRIPT, MAKE_PHOTOS_SCRIPT, PHOTO_SCRIPT, PLAYER_SCRIPT, PROGRESS_SCRIPT, VOLUME_SCRIPT, WELCOME_SCRIPT } from './scripts';
 import { allSources, approvedPages, identities, MAX_PAGES, reviewOf, type Said, type Source } from './sources';
 import { checkedText, MUTED_TEXT, popupText, type Theirs } from './volume';
+import { thumbnails } from './versions';
 import { publicUrl } from './web';
 
 const ENTITIES: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
@@ -187,6 +188,7 @@ ${shown.map(({ item }) => item).join('\n')}
 </aside>
 </div>
 <script>${PLAYER_SCRIPT}</script>
+<script>${MAKE_PHOTOS_SCRIPT}</script>
 `;
 }
 
@@ -234,7 +236,11 @@ function why({ saved_songs, year_rank, half_rank }: Suggestion): string {
  * The square photo of a row. The browser fills it from the address. With `waits` the address may still
  * come, and without either there is no square, only its space.
  */
-function photo(address: string | null, waits = false): string {
+function photo(address: string | null, waits = false, stored?: { pink: string; sepia: string }): string {
+	if (stored) {
+		const picture = (tone: 'sepia' | 'pink') => `<img class="${tone}" src="${stored[tone]}" alt="" loading="lazy">`;
+		return `<span class="photo">${picture('sepia')}${picture('pink')}</span>`;
+	}
 	if (address) return `<span class="photo" data-photo="${escape(address)}"></span>`;
 	return waits ? '<span class="photo" data-wait></span>' : '<span class="photo none"></span>';
 }
@@ -608,6 +614,7 @@ async function syncSpotify(env: Env, userId: string): Promise<string> {
 export async function bandsPage(env: Env, userId: string, person: Person, query: URLSearchParams): Promise<string> {
 	const sync = await syncSpotify(env, userId);
 	const bands = await watched(env, userId);
+	const thumbs = await thumbnails(env, bands.map((band) => band.id));
 	const research = await researchJobs(env);
 	const sources = await allSources(env);
 	const dates = await concerts(env);
@@ -648,7 +655,7 @@ export async function bandsPage(env: Env, userId: string, person: Person, query:
 		if (status === 'No dates yet' && next) status = `${concertDays(next)} · ${escape(placeOf(next))}`;
 		else if (status === 'No dates yet' && unsure) status = `${unsure} unconfirmed ${unsure === 1 ? 'date' : 'dates'}`;
 		return `<li class="row" data-id="${id}" id="band-${id}"${review.waiting ? ' data-waiting' : ''}${theirs.has(id) ? ' data-common' : ''}>
-<span class="who"><button type="button" class="open" aria-expanded="${opened}" aria-controls="detail-${id}" aria-label="Sources of ${escape(name)}">›</button>${photo(band.photo, photoMayCome(band.spotify_id, band.photo_after))}<span class="name">${escape(name)}</span>${theirs.has(id) ? heart(`${person.other.name} watches this too`) : ''}</span>
+<span class="who"><button type="button" class="open" aria-expanded="${opened}" aria-controls="detail-${id}" aria-label="Sources of ${escape(name)}">›</button>${photo(band.photo, photoMayCome(band.spotify_id, band.photo_after), thumbs.get(band.id))}<span class="name">${escape(name)}</span>${theirs.has(id) ? heart(`${person.other.name} watches this too`) : ''}</span>
 <span class="why${status === review.status || !next ? '' : ' next'}">${status}</span>
 ${slider('', name, volume, band.muted === 1, counted(id))}
 <button type="button" class="x remove" aria-label="Remove ${escape(name)}" title="Remove">${CROSS}</button>
@@ -680,6 +687,7 @@ ${ASK}
 ${volumeScript(person.other.name)}
 <script>${PHOTO_SCRIPT}</script>
 <script>${BANDS_SCRIPT}</script>
+<script>${MAKE_PHOTOS_SCRIPT}</script>
 `
 		: `<p>You are not watching any band yet.</p>
 <p><a class="button" href="/concerts/choose">Choose bands to watch</a></p>
@@ -695,6 +703,7 @@ export async function theirsPage(env: Env, userId: string, person: Person, query
 	const bands = await watched(env, id);
 	const mine = new Set((await watched(env, userId)).map((band) => band.id));
 	const dates = await concerts(env);
+	const thumbs = await thumbnails(env, bands.map((band) => band.id));
 	const added = Number(query.get('added'));
 	const rows = bands.map((band) => {
 		const next = (dates.get(band.id) ?? []).find((concert) => concert.status === 'confirmed');
@@ -702,7 +711,7 @@ export async function theirsPage(env: Env, userId: string, person: Person, query
 		let action = `<form method="post" action="/concerts/theirs">${hidden({ id: band.id })}<button class="plain" aria-label="Add ${escape(band.name)}">Add</button></form>`;
 		if (shared) action = band.id === added ? '<span class="muted" role="status">Added</span>' : '<span></span>';
 		return `<li class="row" data-id="${band.id}" id="band-${band.id}">
-<span class="who">${photo(band.photo)}<span class="name">${escape(band.name)}</span>${shared ? heart('You watch this too') : ''}</span>
+<span class="who">${photo(band.photo, false, thumbs.get(band.id))}<span class="name">${escape(band.name)}</span>${shared ? heart('You watch this too') : ''}</span>
 <span class="why${next ? ' next' : ''}">${next ? `${concertDays(next)} · ${escape(placeOf(next))}` : 'No dates yet'}</span>
 <span class="loud"${band.muted ? ' data-quiet' : ''}><span class="number">${band.volume}</span><span class="meter" style="--v:${band.volume}" aria-hidden="true"></span>${band.muted ? '<span class="muted">Muted</span>' : ''}</span>
 ${action}
