@@ -187,14 +187,20 @@ const load = async (address) => {
 // The bands whose photo was changed on this page and that are not made yet.
 const changed = new Set();
 const seen = new Set();
-const report = (fields) => fetch('/concerts/bands/photos/failed', { method: 'POST', body: new URLSearchParams(fields) });
+// The browser ends the requests of a page that is left, which is no failure: the next page carries on.
+let leaving = false;
+addEventListener('pagehide', () => (leaving = true));
+addEventListener('pageshow', () => (leaving = false));
+// Nothing either about a band whose crop was changed meanwhile: a new try is waiting.
+const report = (fields) =>
+	!leaving && !changed.has(fields.id) && fetch('/concerts/bands/photos/failed', { method: 'POST', body: new URLSearchParams(fields) });
 async function make(band) {
 	const { treatPhoto } = await import('${PHOTO_TREATMENT}');
 	const images = new Map();
 	for (const { kind, width, height, tone, source, from } of band.versions) {
 		await shown();
 		// Changed again, so what was asked for is old.
-		if (changed.has(band.id)) return;
+		if (leaving || changed.has(band.id)) return;
 		if (!images.has(source)) {
 			try {
 				images.set(source, await load(source));
@@ -208,15 +214,26 @@ async function make(band) {
 		}
 		const canvas = treatPhoto(images.get(source), { size: { width, height }, tone, focus: band.focus });
 		const body = await new Promise((done) => canvas.toBlob(done, 'image/jpeg', 0.82));
-		const response = await fetch('/concerts/bands/photos/upload?' + new URLSearchParams({ id: band.id, kind, from }), { method: 'POST', body });
+		const send = () =>
+			fetch('/concerts/bands/photos/upload?' + new URLSearchParams({ id: band.id, kind, from }), { method: 'POST', body }).catch(() => null);
+		let response = await send();
+		// No answer, or a server that failed, can pass, so it is tried once more.
+		if (!response || response.status >= 500) {
+			await new Promise((done) => setTimeout(done, 5000));
+			if (leaving || changed.has(band.id)) return;
+			response = await send();
+		}
 		// 409: the photo changed meanwhile. 404: the band was removed.
-		if (response.status === 409 || response.status === 404) return;
-		if (!response.ok) throw new Error('not stored');
+		if (response?.status === 409 || response?.status === 404) return;
+		// 400 and 413: what was made is not taken, so it will not be next time either.
+		if (response?.status === 400 || response?.status === 413) throw new Error('not taken');
+		if (!response?.ok) return report({ id: band.id, upload: 1 });
 	}
 }
 async function makeAll() {
 	for (;;) {
 		await shown();
+		if (leaving) return;
 		const [id] = changed;
 		changed.delete(id);
 		const response = await fetch('/concerts/bands/photos/missing' + (id === undefined ? '' : '?id=' + id));

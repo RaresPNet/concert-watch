@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { PLAYER_SCRIPT } from '../src/scripts';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { MAKE_PHOTOS_SCRIPT, PLAYER_SCRIPT } from '../src/scripts';
 
 // The page scripts, run with stand-ins for the parts of the browser that they use.
 
@@ -81,5 +81,87 @@ describe('the photos on Home', () => {
 
 	it('goes on after a photo that fails to load', async () => {
 		expect((await home(tour, { broken: 'B' })).asked).toEqual(['A', 'B', 'C']);
+	});
+});
+
+type Sent = { address: string; body: string };
+
+/**
+ * A page that makes the photo of one band. `uploads` gives each upload its status, or null when no answer
+ * comes. `during` runs in the middle of the first upload.
+ */
+async function makes(uploads: (number | null)[], { during = (_: (type: string) => void) => {}, loads = true } = {}) {
+	vi.useFakeTimers();
+	const sent: Sent[] = [];
+	const on = new Map<string, (event: unknown) => void>();
+	const emit = (type: string, detail?: unknown) => on.get(type)?.({ detail });
+	let listed = false;
+	const fetch = async (address: string, init?: { body: unknown }) => {
+		if (address.includes('/missing')) {
+			const versions = listed ? [] : [{ kind: 'player-pink', width: 1, height: 1, tone: 'pink', source: 'wide', from: 'wide' }];
+			listed = true;
+			return { ok: true, json: async () => (versions.length ? [{ id: 1, focus: {}, header: null, square: null, versions }] : []) };
+		}
+		sent.push({ address: address.split(/[/?]/)[4], body: String(init!.body) });
+		if (!address.includes('/upload')) return { ok: true };
+		const first = sent.filter((one) => one.address === 'upload').length === 1;
+		if (first) during(emit);
+		const status = uploads.shift();
+		if (!status) throw new TypeError('ended');
+		return { ok: status < 300, status };
+	};
+	// The module of the treatment, which the script imports, is replaced.
+	const script = MAKE_PHOTOS_SCRIPT.replace(/await import\('[^']*'\)/, 'await treatment');
+	const treatment = { treatPhoto: () => ({ toBlob: (done: (blob: string) => void) => done('image') }) };
+	class Image {
+		decode = async () => {
+			if (!loads) throw new Error('not loaded');
+		};
+	}
+	// One run at a time, as the browser's locks see to it.
+	let held = Promise.resolve();
+	const locks = { request: (_: string, ...rest: unknown[]) => (held = held.then(() => (rest.at(-1) as (lock: object) => Promise<void>)({}))) };
+	new Function('document', 'navigator', 'addEventListener', 'fetch', 'Image', 'treatment', 'setTimeout', script)(
+		{ readyState: 'complete', hidden: false, addEventListener() {}, removeEventListener() {} },
+		{ locks },
+		(type: string, run: (event: unknown) => void) => on.set(type, run),
+		fetch,
+		Image,
+		treatment,
+		setTimeout,
+	);
+	await vi.advanceTimersByTimeAsync(60_000);
+	return sent.map(({ address, body }) => (address === 'upload' ? 'upload' : body));
+}
+
+describe('making photos', () => {
+	afterEach(() => vi.useRealTimers());
+
+	it.each([null, 500])('tries an upload that gets %s once more', async (status) => {
+		expect(await makes([status, 204])).toEqual(['upload', 'upload']);
+	});
+
+	it('reports an upload that fails twice, once, as an upload', async () => {
+		expect(await makes([null, 500])).toEqual(['upload', 'upload', 'id=1&upload=1']);
+	});
+
+	it.each([400, 413])('does not try again when the image is not taken (%s), and reports it', async (status) => {
+		expect(await makes([status])).toEqual(['upload', 'id=1']);
+	});
+
+	it('reports a photo that cannot be loaded', async () => {
+		expect(await makes([], { loads: false })).toEqual(['id=1']);
+	});
+
+	it.each([409, 404])('stops without a report at %s', async (status) => {
+		expect(await makes([status])).toEqual(['upload']);
+	});
+
+	it('neither tries again nor reports once the page is being left', async () => {
+		expect(await makes([null], { during: (emit) => emit('pagehide') })).toEqual(['upload']);
+	});
+
+	it('does not report an older upload after a change of the crop', async () => {
+		expect(await makes([null], { during: (emit) => emit('recrop', 1) })).toEqual(['upload']);
 	});
 });

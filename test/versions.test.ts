@@ -297,6 +297,30 @@ describe('making the versions', () => {
 		expect(await todo()).toHaveLength(1);
 	});
 
+	it('leaves a band whose upload failed alone for an hour', async () => {
+		await band(1, { header: wide(1) });
+		await send('/bands/photos/failed', { method: 'POST', headers: { origin: ORIGIN }, body: new URLSearchParams({ id: '1', upload: '1' }) });
+		vi.advanceTimersByTime(DAY / 24 - 1);
+		expect(await todo()).toEqual([]);
+		vi.advanceTimersByTime(1);
+		expect(await todo()).toHaveLength(1);
+	});
+
+	it('finishes an upload also when the browser ends the request', async () => {
+		await band(1, { header: wide(1) });
+		const kept: Promise<unknown>[] = [];
+		const [{ versions }] = await todo();
+		const { kind, from } = versions[0];
+		const body = fitting(kind);
+		const request = new Request(`${ORIGIN}/concerts/bands/photos/upload?${new URLSearchParams({ id: '1', kind, from })}`, {
+			method: 'POST',
+			headers: { cookie: 'session=one', origin: ORIGIN, 'content-length': String(body.length) },
+			body,
+		});
+		await app.fetch(request, env, { waitUntil: (work: Promise<unknown>) => void kept.push(work) } as unknown as ExecutionContext);
+		expect(kept).toHaveLength(1);
+	});
+
 	it('uses the square for a month when the header cannot be loaded', async () => {
 		await band(1, { header: wide(1) });
 		await send('/bands/photos/failed', { method: 'POST', headers: { origin: ORIGIN }, body: new URLSearchParams({ id: '1', header: wide(1) }) });
