@@ -66,7 +66,7 @@ const DATE = new RegExp(
 const LINE_START = /(?:^|\n)\s*(?:(?:mon|tue|wed|thu|fri|sat|sun|lun|mar|mie|joi|vin|sam|dum)[a-z]*[.,]?\s*)?$/;
 const JOINT = new RegExp(`^${TO}$`);
 /** Longer ranges are whole tours or seasons, not a festival. */
-const MAX_DAYS = 14;
+export const MAX_DAYS = 14;
 
 export const iso = (year: number, month: number, day: number) =>
 	`${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;

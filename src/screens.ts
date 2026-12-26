@@ -218,7 +218,8 @@ function concertItem(concert: Concert, actions: [action: string, text: string][]
 	const pages = concert.sources.map((source) => link(source.url, host(source.url))).join(' ');
 	const about = `${concertDays(concert)}, ${concert.city}`;
 	const buttons = actions.map(([action, text]) => button(action, text, 'link', `${text}: ${about}`)).join('');
-	const why = `<p class="muted">${escape(concert.doubt ?? '')} Passage: “${escape(concert.passage.slice(0, 200))}”</p>`;
+	const you = concert.decided && concert.status === 'confirmed' ? 'Confirmed by you. ' : '';
+	const why = `<p class="muted">${you}${escape(concert.doubt ?? '')} Passage: “${escape(concert.passage.slice(0, 200))}”</p>`;
 	return `<li><span class="day">${concertDays(concert)}</span><span>${escape(concert.city)}</span><span>${escape(concert.venue ?? '')}</span><span class="from">${pages}</span>${
 		buttons ? `<div class="decide">${why}${form({ ...fields, event: concert.id }, buttons, 'dates')}</div>` : ''
 	}</li>`;
@@ -227,28 +228,30 @@ function concertItem(concert: Concert, actions: [action: string, text: string][]
 /** The coming concerts of a band, and the dates that a person has to decide about. */
 function concertLists(all: Concert[], fields: Fields): string {
 	const list = (title: string, status: Concert['status'], ...actions: [string, string][]) => {
-		const items = all.filter((concert) => concert.status === status).map((concert) => concertItem(concert, actions, fields));
+		const items = all.filter((concert) => concert.status === status).map((concert) => concertItem(concert, concert.decided ? [['put-back', 'Put back']] : actions, fields));
 		return items.length ? `<h2>${title} <span class="muted">${items.length}</span></h2>\n<ul class="dates">\n${items.join('\n')}\n</ul>\n` : '';
 	};
 	return (
 		list('Concert dates', 'confirmed') +
 		list('Unconfirmed', 'unconfirmed', ['confirm-date', 'Confirm'], ['dismiss-date', 'Dismiss']) +
-		list('Dismissed', 'dismissed', ['confirm-date', 'Confirm'])
+		list('Dismissed', 'dismissed')
 	);
 }
 
 /** How far the reading of a watched page has come. */
 function progressNote(progress: Progress | undefined, count: number): string {
 	if (!progress) return 'Not read yet. That takes a few minutes.';
-	const { state, again_at, opened_at, job } = progress;
-	const again = again_at === null ? '' : ' It will be tried again.';
+	const { state, again_at, opened_at, read_at, job } = progress;
+	// A page that could not be read keeps the dates that it gave before.
+	const older = count && read_at && (read_at !== opened_at || state === 'unopened') ? ` Its dates are from ${dayOf(read_at)}.` : '';
+	const again = `${again_at === null ? '' : ' It will be tried again.'}${older}`;
 	if (state === 'trying') return `Not read yet.${again}`;
 	if (state === 'unopened') return `Could not be opened.${again}`;
 	if (again_at !== null) return 'Will be read again soon.';
 	const opened = `Opened on ${dayOf(opened_at!)}.`;
-	if (state === 'empty') return `${opened} The app found no coming dates in its text. It may load them with a script.`;
+	if (state === 'empty') return `${opened} The app found no coming dates in its text. It may load them with a script.${older}`;
 	if (job === 'waiting') return `${opened} Claude is reading the dates.`;
-	if (job === 'failed') return `${opened} Claude did not finish reading it.`;
+	if (job === 'failed') return `${opened} Claude did not finish reading it.${older}`;
 	return `Read on ${dayOf(opened_at!)}: ${count} ${count === 1 ? 'date' : 'dates'}.`;
 }
 
