@@ -374,10 +374,11 @@ describe('a page that loads its dates with a script', () => {
 		await approveVenue();
 		pages[VENUE] = SHELL;
 		await env.DB.prepare("INSERT INTO readings (source_id, state, browser, again_at) VALUES (1, 'browser', 1, 0), (2, 'browser', 1, 0)").run();
-		await usedBefore(330);
+		// 340: room for one call of 20, also after the first has given its unused 15 back, so timing does not matter.
+		await usedBefore(340);
 		await Promise.all([render(env, 1, TOUR, now), render(env, 2, VENUE, now)]);
 		expect(rendered).toHaveLength(1);
-		expect(await used()).toEqual({ ms: 335_000, calls: 2 });
+		expect(await used()).toEqual({ ms: 345_000, calls: 2 });
 	});
 
 	it('counts the whole limit of a call that does not say what it took, or was stopped', async () => {
