@@ -6,7 +6,7 @@ import { researchJobs, type Research } from './jobs';
 import type { Unopened } from './research';
 import { header, page, progressText, shell } from './page';
 import { BANDS_SCRIPT, CHOOSE_SCRIPT, PROGRESS_SCRIPT, VOLUME_SCRIPT } from './scripts';
-import { allSources, reviewOf, type Said, type Source } from './sources';
+import { allSources, identities, MAX_PAGES, reviewOf, type Said, type Source } from './sources';
 import { checkedText } from './volume';
 import { publicUrl } from './web';
 
@@ -126,10 +126,13 @@ const PAGE_KINDS = {
 const SAID: Record<Said, string> = {
 	approved: 'Approved.',
 	removed: 'Removed. It will not be read.',
-	searching: 'Searching again. The suggested pages are removed.',
-	opened: 'Added. The page opened.',
-	unopened: 'Added, but the page could not be opened just now. It is kept as approved.',
+	searching: 'Searching again. Nothing is removed.',
+	wrong: 'Searching for the right artist. The pages that Claude found are removed.',
+	opened: 'Added to the list. The page opened. Press "Approve" to watch it.',
+	unopened: 'Added to the list, but the page could not be opened just now. "Approve" watches it all the same.',
+	watched: 'That page is watched already.',
 	refused: 'Not added: that is not a link to a public web page.',
+	full: `A band can have at most ${MAX_PAGES} pages. Remove one first. Nothing was changed.`,
 	changed: 'Nothing was changed, because this had changed meanwhile. Check it and try again.',
 };
 
@@ -149,6 +152,9 @@ const hidden = (fields: Record<string, string | number>) =>
 		.join('');
 
 type Fields = Record<string, string | number>;
+
+/** The pages that a button to approve was shown with. It approves no page that is not among them. */
+const shownPages = (id: number, pages: { url: string }[]) => pages.map((page) => hidden({ page: `${id} ${page.url}` })).join('');
 
 /** A form of one band's panel: what it was showing, and its buttons. */
 const form = (fields: Fields, content: string, path = 'sources') =>
@@ -180,6 +186,17 @@ function unopenedNote(page: Unopened | undefined): string {
 const sourceList = (title: string, items: string[]) =>
 	items.length ? `<h2>${title}</h2>\n<ul class="sources">\n${items.join('\n')}\n</ul>\n` : '';
 
+/** What a page that has its own row says: an approved one, or a pasted link that waits. */
+function savedItem(userId: string, source: Source, review: ReturnType<typeof reviewOf>, actions: string[], fields: Fields): string {
+	const notes = [
+		source.kind !== 'added' && host(source.url),
+		source.added_by === userId && 'Added by you',
+		source.reachable === 0 && 'Could not be opened',
+	];
+	const note = escape(notes.filter(Boolean).join('. ')) + unopenedNote(review.known.get(source.url)?.could_not_open);
+	return sourceItem(source, note, actions, fields);
+}
+
 /** The panel that a band's row opens: what was found, and what the person can decide about it. */
 function panel(
 	userId: string,
@@ -188,19 +205,20 @@ function panel(
 	review: ReturnType<typeof reviewOf>,
 	show: string,
 	message: string,
+	added: boolean,
 ): string {
 	const result = research?.result;
-	const found = result?.outcome === 'found' ? result : null;
-	const fields = { id: band.id, job: research?.job ?? 0, show };
+	const found = review.latest;
+	const fields = { id: band.id, job: research?.job ?? 0, newest: review.newest, show };
 	const about = [
 		found && `<p>${escape(found.summary)}</p>`,
 		research?.state === 'failed' && '<p>The research did not finish.</p>',
 		result &&
 			result.outcome !== 'found' &&
-			`<p>${result.outcome === 'nothing_found' ? 'No sources were found.' : 'The research could not be completed.'}</p>\n<p class="muted">${escape(result.note)}</p>`,
+			`<p>${result.outcome !== 'nothing_found' ? 'The research could not be completed.' : found ? 'The latest search found no sources.' : 'No sources were found.'}</p>\n<p class="muted">${escape(result.note)}</p>`,
 		...review.unusable.map((url) => `<p>Not a public web page, so it cannot be used: ${escape(url)}</p>`),
 		review.searching && '<p>Claude is looking for the sources. Reload this page in a few minutes.</p>',
-		review.waiting && review.reasons.length &&
+		review.reasons.length &&
 			`<ul class="doubts">${review.reasons.map((reason) => `<li>${escape(reason)}</li>`).join('')}</ul>`,
 		band.spotify_id && `<p>${link(`https://open.spotify.com/artist/${encodeURIComponent(band.spotify_id)}`, 'The artist on Spotify')}</p>`,
 		found?.mbid && `<p>${link(`https://musicbrainz.org/artist/${encodeURIComponent(found.mbid)}`, 'The artist on MusicBrainz')}</p>`,
@@ -208,40 +226,54 @@ function panel(
 		found?.identity_sources.length &&
 			`<p class="muted">Identity checked against ${found.identity_sources.map(({ url }) => link(url, host(url))).join(', ')}</p>`,
 	];
-	const watching = review.approved.map((source) => {
-		const notes = [source.kind !== 'added' && host(source.url), source.added_by === userId && 'Added by you', source.reachable === 0 && 'Could not be opened'];
-		const note = escape(notes.filter(Boolean).join('. ')) + unopenedNote(review.unopened.get(source.url));
-		return sourceItem(source, note, ['remove-page'], fields);
-	});
-	const suggested = review.suggestions.map((source) => {
-		const note = escape(`${host(source.url)}. ${source.reason}`) + unopenedNote(source.could_not_open);
-		return sourceItem(source, note, ['approve-page', 'remove-page'], fields);
-	});
+	const watching = review.approved.map((source) => savedItem(userId, source, review, ['remove-page'], fields));
+	const suggested = [
+		...review.suggestions.map((source) => {
+			const note = escape(`${host(source.url)}. ${source.reason}${source.earlier ? ' From an earlier search.' : ''}`) + unopenedNote(source.could_not_open);
+			return sourceItem(source, note, ['approve-page', 'remove-page'], fields);
+		}),
+		...review.pasted.map((source) => savedItem(userId, source, review, ['approve-page', 'remove-page'], fields)),
+	];
 	const removed = review.removed.map((source) => {
 		const note = source.kind === 'added' ? '' : escape(host(source.url));
-		return sourceItem(source, note + unopenedNote(review.unopened.get(source.url)), ['approve-page'], fields);
+		return sourceItem(source, note + unopenedNote(review.known.get(source.url)?.could_not_open), ['approve-page'], fields);
 	});
-	const leftOut = review.approvable.length > 0 && review.approvable.length < review.suggestions.length;
-	const again = found ? 'Not this band' : 'Search again';
+	const leftOut = review.approvable.length > 0 && review.suggestions.some((page) => page.could_not_open);
+	// Not beside the message of a refused button, which says the same.
+	const limit =
+		message === SAID.full
+			? ''
+			: review.full
+				? `This band has ${MAX_PAGES} pages, the most it can have. Remove one to add another.`
+				: review.over
+					? `"Approve" would make more than ${MAX_PAGES} pages. Remove some first.`
+					: '';
 	const decide = [
-		review.approvable.length ? button('approve', 'Approve', 'button') : '',
-		review.searching ? '' : button('search', again, 'plain'),
+		review.approvable.length ? shownPages(band.id, review.approvable) + button('approve', 'Approve', 'button') : '',
+		review.searching ? '' : button('search-again', 'Search again', 'plain'),
+		!review.searching && found ? button('not-this-band', 'Not this band', 'link') : '',
 	].join('');
-	const address = `<input type="url" name="url" placeholder="Paste a source URL" aria-label="Source URL for ${escape(band.name)}" autocomplete="off" required>`;
+	const explained =
+		!review.searching && found
+			? '<p class="muted">"Search again" looks once more and removes nothing. Pages it finds join the list.<br>"Not this band" is for a wrong artist: it removes the pages that Claude found and searches for another.</p>\n'
+			: '';
+	// After a link was added, the field is ready for the next one, and the message is beside it.
+	const address = `<input type="url" name="url" placeholder="Paste a source URL" aria-label="Source URL for ${escape(band.name)}" autocomplete="off" required${added ? ' autofocus' : ''}>`;
+	const status = message ? `<p role="status">${message}</p>\n` : '';
 	return `<div>
 ${about.filter(Boolean).join('\n')}
 </div>
 <div>
-${message ? `<p role="status">${message}</p>\n` : ''}${sourceList('Watched pages', watching)}${sourceList('Suggested sources', suggested)}${sourceList('Removed', removed)}${form(fields, `${address}${button('add', '+ Add source', 'plain')}`)}
-${leftOut ? '<p class="muted">"Approve" leaves out pages that Claude could not open. Open such a page yourself, then approve it on its own.</p>\n' : ''}${decide ? form(fields, decide) : ''}
-</div>`;
+${added ? '' : status}${sourceList('Watched pages', watching)}${sourceList('Suggested sources', suggested)}${sourceList('Removed', removed)}${added ? status : ''}${form(fields, `${address}${button('add', '+ Add source', 'plain')}`)}
+${limit ? `<p class="muted">${limit}</p>\n` : ''}${leftOut ? '<p class="muted">"Approve" leaves out pages that Claude could not open. Open such a page yourself, then approve it on its own.</p>\n' : ''}${decide ? form(fields, decide) : ''}
+${explained}</div>`;
 }
 
 export async function bandsPage(env: Env, userId: string, query: URLSearchParams): Promise<string> {
 	const bands = await watched(env, userId);
 	const research = await researchJobs(env);
-	const others = [...research.values()];
 	const sources = await allSources(env);
+	const others = identities(research, sources);
 	const reviewed = bands.map((band) => ({
 		band,
 		research: research.get(band.id),
@@ -266,14 +298,14 @@ export async function bandsPage(env: Env, userId: string, query: URLSearchParams
 ${slider('', name, volume)}
 <button type="button" class="link remove" aria-label="Remove ${escape(name)}">Remove</button>
 <div class="detail" id="detail-${id}"${opened ? '' : ' hidden'}>
-${panel(userId, band, research, review, show, opened ? message : '')}
+${panel(userId, band, research, review, show, opened ? message : '', opened && query.has('add'))}
 </div>
 </li>`;
 	});
 	const right = waiting.filter(({ review }) => review.status === 'Looks right');
 	const approveAll =
 		show && right.length
-			? `<form method="post" action="/concerts/bands/approve-all">${hidden({ show })}${right.map(({ band, research }) => hidden({ seen: `${band.id}:${research!.job}` })).join('')}<button class="button">Approve all that look right (<span id="right">${right.length}</span>)</button></form>\n`
+			? `<form method="post" action="/concerts/bands/approve-all">${hidden({ show })}${right.map(({ band, research, review }) => hidden({ seen: `${band.id}:${research!.job}` }) + shownPages(band.id, review.approvable)).join('')}<button class="button">Approve all that look right (<span id="right">${right.length}</span>)</button></form>\n`
 			: '';
 	const filter = (href: string, current: boolean, content: string) =>
 		`<a class="filter" href="${href}"${current ? ' aria-current="page"' : ''}>${content}</a>`;

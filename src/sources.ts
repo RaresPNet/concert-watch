@@ -1,9 +1,10 @@
 // What a person decides about the pages of a band. Only a page approved here is ever read for
-// concerts: `approvedPages` is the one way to get those.
+// concerts: `approvedPages` is the one way to get those. A pasted link waits for that approval:
+// `waiting` marks it, and the table does not let a page be both.
 
 import { watched, type Band } from './bands';
-import { researchJobs, type Research } from './jobs';
-import { doubts, type Found } from './research';
+import { researchJobs, type Find, type Research } from './jobs';
+import { doubts, pagesOf, type Found, type Known, type Researched, type Result } from './research';
 import { openPage, publicUrl } from './web';
 
 export type Source = {
@@ -13,8 +14,26 @@ export type Source = {
 	kind: Found['pages'][number]['kind'] | 'added';
 	added_by: string | null;
 	approved: number;
+	waiting: number;
 	reachable: number | null;
+	/** The newest search with pages that the person saw when approving it. */
+	seen: number;
 };
+
+/** The most pages a band can have, approved and waiting together. */
+export const MAX_PAGES = 10;
+
+/** The rows that count towards it. `room` says the same to the database. */
+const counts = (source: Source) => source.approved || source.waiting;
+
+/**
+ * Whether band ?1 has room for the pages in this parameter, a list of objects with a `url`. Part of
+ * each statement that adds or approves a page, so that two requests at once cannot pass the limit.
+ */
+const room = (pages: string) =>
+	`(SELECT count(*) FROM sources WHERE artist_id = ?1 AND (approved = 1 OR waiting = 1))
+	+ (SELECT count(*) FROM json_each(${pages}) WHERE NOT EXISTS (SELECT 1 FROM sources
+		WHERE artist_id = ?1 AND url = value ->> 'url' AND (approved = 1 OR waiting = 1))) <= ${MAX_PAGES}`;
 
 /** Longer pasted links are refused. */
 const MAX_TYPED = 2000;
@@ -31,55 +50,98 @@ export async function approvedPages(env: Env): Promise<{ source_id: number; arti
 	return results.filter(readable);
 }
 
-/** Every decided page, by the band it is of. */
+/** Every page that is decided or waiting, by the band it is of. */
 export async function allSources(env: Env): Promise<Map<number, Source[]>> {
 	const { results } = await env.DB.prepare('SELECT * FROM sources ORDER BY id').all<Source>();
 	return Map.groupBy(results, (source) => source.artist_id);
 }
 
 /**
+ * The searches that still say who a band is, newest first: those with a page that nobody removed.
+ * "Not this band" removes them all, so after it only a page that was approved or pasted again counts.
+ */
+function identity({ finds, wrong }: Research, sources: Source[]): Find[] {
+	const kept = new Map(sources.map((source) => [source.url, counts(source)]));
+	return [...finds, ...wrong].filter((search) => pagesOf(search).some((page) => kept.get(page.url) ?? true));
+}
+
+/** Every researched band, to compare one with the others. */
+export const identities = (research: Map<number, Research>, sources: Map<number, Source[]>): Researched[] =>
+	[...research.values()].map((one) => ({ id: one.id, name: one.name, searches: identity(one, sources.get(one.id) ?? []) }));
+
+/**
  * Where the review of one band stands. The screen and "Approve all" both ask this, so they cannot
  * disagree about what looks right.
  */
-export function reviewOf(band: Band, research: Research | undefined, others: Research[], sources: Source[]) {
-	const result = research?.result?.outcome === 'found' ? research.result : null;
+export function reviewOf(band: Band, research: Research | undefined, others: Researched[], sources: Source[]) {
+	const finds = research?.finds ?? [];
+	const searches = research ? identity(research, sources) : [];
+	// The newest search says who the band is, unless a person removed every page it gave.
+	const latest = finds.find((search) => searches.includes(search)) ?? finds.at(0);
+	// The newest search that gave a page says what is known about it.
+	const known = new Map<string, Known>();
+	for (const result of finds) {
+		for (const page of pagesOf(result)) {
+			known.set(page.url, { ...(known.get(page.url) ?? { ...page, earlier: result !== latest }), job: result.job });
+		}
+	}
 	const decided = new Set(sources.map((source) => source.url));
-	const unusable: string[] = [];
-	const pages = (result?.pages ?? []).flatMap((page) => {
-		const url = publicUrl(page.url);
-		if (!url) unusable.push(page.url);
-		return url ? [{ ...page, url }] : [];
-	});
-	// An address that Claude could not open stays so, also when the result lists it a second time.
-	const unopened = new Map(pages.flatMap((page) => (page.could_not_open ? [[page.url, page.could_not_open]] : [])));
-	const suggestions = new Map(
-		pages
-			.filter((page) => !decided.has(page.url))
-			.map((page) => [page.url, { ...page, could_not_open: unopened.get(page.url) }]),
-	);
+	const suggestions = [...known.values()].filter((page) => !decided.has(page.url));
+	const unusable = finds.flatMap((result) => result.pages.map((page) => page.url)).filter((url) => !publicUrl(url));
 	const approved = sources.filter((source) => source.approved && readable(source));
-	unusable.push(...sources.filter((source) => source.approved && !readable(source)).map((source) => source.url));
-	const reasons = result ? doubts(band, result, others) : [];
+	const pasted = sources.filter((source) => source.waiting && readable(source));
+	unusable.push(...sources.filter((source) => counts(source) && !readable(source)).map((source) => source.url));
 	const searching = !research || research.state === 'waiting';
+	// What one press adds: never a page that Claude could not open, unless a person pasted it.
+	const openable = suggestions.filter((page) => !page.could_not_open);
+	const approvable = [...openable, ...pasted];
+	// Not one that is left with only suggestions that the newest search gave too.
+	const beside = new Set([...sources.filter(counts), ...suggestions.filter((page) => page.earlier)].map((page) => page.url));
+	const earlier = searches.filter((search) => search !== latest && pagesOf(search).some((page) => beside.has(page.url)));
+	// Of a watched band, only pages that wait for a decision can be doubtful, also when they were pasted.
+	const waiting = [...suggestions, ...pasted.flatMap((source) => known.get(source.url) ?? [])];
+	const doubtful = approved.length ? waiting : [...(latest?.pages ?? []), ...suggestions];
+	const reasons = latest && doubtful.length ? doubts(band, latest, doubtful, earlier, others) : [];
+	if (latest && !reasons.length && !approvable.length && !approved.length) reasons.push('No page is left to approve.');
+	// What a person left undecided when approving another page is not new.
+	const seen = Math.max(0, ...sources.map((source) => source.seen));
+	const fresh = suggestions.some((page) => page.job > seen);
+	const count = sources.filter(counts).length;
+	const over = count + openable.length > MAX_PAGES;
 	const status = approved.length
-		? 'No dates yet'
+		? !pasted.length && !fresh
+			? 'No dates yet'
+			: reasons.length
+				? 'Needs a look'
+				: fresh
+					? 'New page to approve'
+					: 'Link to approve'
 		: searching
 			? 'Researching'
-			: suggestions.size && !reasons.length
+			: latest && !reasons.length && !over
 				? 'Looks right'
 				: 'Needs a look';
 	return {
 		status,
-		/** Nothing of this band is watched yet, so it waits for a person. */
-		waiting: !approved.length,
+		/** It waits for a person: nothing of it is watched yet, or a pasted link or a new page is not approved. */
+		waiting: !approved.length || pasted.length > 0 || fresh,
+		/** The search that says who the band is, and the newest one with pages. */
+		latest,
+		newest: finds.at(0)?.job ?? 0,
 		searching,
 		approved,
-		removed: sources.filter((source) => !source.approved),
-		suggestions: [...suggestions.values()],
-		/** What one press approves: never a page that Claude could not open. */
-		approvable: [...suggestions.values()].filter((page) => !page.could_not_open),
-		unopened,
-		unusable,
+		pasted,
+		removed: sources.filter((source) => !counts(source)),
+		suggestions,
+		/** What "Approve" approves. */
+		approvable,
+		/** The band has as many pages as it can have. */
+		full: count >= MAX_PAGES,
+		/** "Approve" would pass that. */
+		over,
+		/** What the searches said about a page, also about a decided one. */
+		known,
+		unusable: [...new Set(unusable)],
 		reasons,
 	};
 }
@@ -87,34 +149,64 @@ export function reviewOf(band: Band, research: Research | undefined, others: Res
 // ?1 is the band and ?2 the research job that the person saw: true while that is still the latest.
 const LATEST = `(SELECT max(id) FROM jobs WHERE type = 'research' AND input ->> 'artist_id' = ?1) = ?2`;
 
-/** Writes a decision on suggestions of one research job. Nothing is written if it is not the latest. */
-function decide(env: Env, id: number, job: number, pages: object[], approved: 0 | 1, onlyFirst = false): D1PreparedStatement {
+/**
+ * Writes a decision on pages that the list of one research job showed. Nothing is written if it is
+ * not the latest. A page that was decided before stays as it is, and a waiting one can be approved.
+ * Approving writes all the pages or, when they do not fit, none. `seen` is the newest search with
+ * pages that the person saw then.
+ */
+function decide(env: Env, id: number, job: number, pages: object[], approved: 0 | 1, seen = 0, onlyFirst = false): D1PreparedStatement {
+	const fits = approved ? `AND ${room('?3')}` : '';
 	const first = onlyFirst ? 'AND NOT EXISTS (SELECT 1 FROM sources WHERE artist_id = ?1 AND approved = 1)' : '';
-	// A page that was decided before stays as it is.
 	return env.DB.prepare(
-		`INSERT INTO sources (artist_id, url, kind, approved)
-		SELECT ?1, value ->> 'url', value ->> 'kind', ${approved} FROM json_each(?3) WHERE ${LATEST} ${first}
-		ON CONFLICT DO NOTHING`,
-	).bind(id, job, JSON.stringify(pages));
+		`INSERT INTO sources (artist_id, url, kind, approved, seen)
+		SELECT ?1, value ->> 'url', value ->> 'kind', ${approved}, ?4 FROM json_each(?3) WHERE ${LATEST} ${fits} ${first}
+		ON CONFLICT (artist_id, url) DO UPDATE SET approved = 1, waiting = 0, seen = ?4 WHERE excluded.approved = 1 AND waiting = 1`,
+	).bind(id, job, JSON.stringify(pages), seen);
+}
+
+async function hasRoom(env: Env, id: number, pages: { url: string }[]): Promise<boolean> {
+	const row = await env.DB.prepare(`SELECT ${room('?2')} AS room`).bind(id, JSON.stringify(pages)).first<{ room: number }>();
+	return row!.room === 1;
+}
+
+/**
+ * Of the pages that "Approve" would approve now, those that the form showed. So a page that arrived
+ * after the screen was loaded waits until someone has seen it.
+ */
+function shown<T extends { url: string }>(form: FormData, id: number, pages: T[]): T[] {
+	const seen = new Set(form.getAll('page'));
+	return pages.filter((page) => seen.has(`${id} ${page.url}`));
 }
 
 /** Approves every band that looks right now, of those the person saw looking right. */
 export async function approveAll(env: Env, userId: string, form: FormData): Promise<number> {
 	const seen = new Set(form.getAll('seen'));
 	const research = await researchJobs(env);
-	const others = [...research.values()];
 	const sources = await allSources(env);
+	const others = identities(research, sources);
 	const statements = (await watched(env, userId)).flatMap((band) => {
 		const job = research.get(band.id)?.job;
 		if (!job || !seen.has(`${band.id}:${job}`)) return [];
 		const review = reviewOf(band, research.get(band.id), others, sources.get(band.id) ?? []);
-		return review.status === 'Looks right' ? [decide(env, band.id, job, review.approvable, 1, true)] : [];
+		if (review.status !== 'Looks right') return [];
+		return [decide(env, band.id, job, shown(form, band.id, review.approvable), 1, review.newest, true)];
 	});
 	if (!statements.length) return 0;
 	return (await env.DB.batch(statements)).filter((done) => done.meta.changes).length;
 }
 
-export type Said = 'approved' | 'removed' | 'searching' | 'opened' | 'unopened' | 'refused' | 'changed';
+export type Said =
+	| 'approved'
+	| 'removed'
+	| 'searching'
+	| 'wrong'
+	| 'opened'
+	| 'unopened'
+	| 'watched'
+	| 'refused'
+	| 'full'
+	| 'changed';
 
 /** One button of a band's panel. Null when the person does not watch the band. */
 export async function changeSources(env: Env, userId: string, form: FormData): Promise<Said | null> {
@@ -126,58 +218,78 @@ export async function changeSources(env: Env, userId: string, form: FormData): P
 
 	const research = (await researchJobs(env)).get(id);
 	const job = Number(form.get('job'));
+	const seen = Number(form.get('newest')) || 0;
 	const sources = (await allSources(env)).get(id) ?? [];
 	const { suggestions, approvable } = reviewOf(band, research, [], sources);
+	/** Why an approval wrote nothing. */
+	const refusal = async (pages: { url: string }[]) => ((await hasRoom(env, id, pages)) ? 'changed' : 'full');
 
 	if (action === 'approve-page' || action === 'remove-page') {
 		const approved = action === 'approve-page' ? 1 : 0;
 		const url = String(form.get('url'));
 		const known = sources.some((source) => source.url === url);
 		const statement = known
-			? env.DB.prepare('UPDATE sources SET approved = ? WHERE artist_id = ? AND url = ?').bind(approved, id, url)
-			: decide(env, id, job, suggestions.filter((page) => page.url === url), approved);
+			? env.DB.prepare(
+					`UPDATE sources SET approved = ?2, waiting = 0, seen = CASE ?2 WHEN 1 THEN ?4 ELSE seen END
+					WHERE artist_id = ?1 AND url = ?3 ->> '$[0].url' AND (?2 = 0 OR ${room('?3')})`,
+				).bind(id, approved, JSON.stringify([{ url }]), seen)
+			: decide(env, id, job, suggestions.filter((page) => page.url === url), approved, seen);
 		const { meta } = await statement.run();
-		return meta.changes ? (approved ? 'approved' : 'removed') : 'changed';
+		if (meta.changes) return approved ? 'approved' : 'removed';
+		return approved ? refusal([{ url }]) : 'changed';
 	}
 	if (action === 'approve') {
-		const { meta } = await decide(env, id, job, approvable, 1).run();
-		return meta.changes ? 'approved' : 'changed';
+		const pages = shown(form, id, approvable);
+		const { meta } = await decide(env, id, job, pages, 1, seen).run();
+		return meta.changes ? 'approved' : refusal(pages);
 	}
-	if (action === 'search' && research && research.state !== 'waiting') return searchAgain(env, id, job, research, sources);
+	if (research && research.state !== 'waiting') {
+		if (action === 'search-again') return searchAgain(env, id, job);
+		if (action === 'not-this-band') return notThisBand(env, id, job, research, sources);
+	}
 	return 'changed';
 }
 
 /**
- * "Not this band": the pages of the latest search are removed, those the person added or approved
- * again since an earlier search stay, and a new research job says what was wrong. All or nothing,
- * and once: after it, the job that was seen is not the latest.
+ * "Search again": a new research job with the same input, so nothing is removed and nothing more is
+ * called wrong. Once: after it, the job that was seen is not the latest.
  */
-async function searchAgain(env: Env, id: number, job: number, research: Research, sources: Source[]): Promise<Said> {
-	const input = JSON.parse(research.input) as { rejected?: { musicbrainz_ids: string[]; pages: string[] } };
-	const result = research.result?.outcome === 'found' ? research.result : null;
-	const suggested = (result?.pages ?? []).flatMap((page) => {
-		const url = publicUrl(page.url);
-		return url ? [{ ...page, url }] : [];
-	});
-	const latest = new Set(suggested.map((page) => page.url));
-	const { results } = await env.DB.prepare(
-		`SELECT value ->> 'url' AS url FROM jobs, json_each(result, '$.pages')
-		WHERE jobs.type = 'research' AND input ->> 'artist_id' = ? AND jobs.id < ?`,
-	)
+async function searchAgain(env: Env, id: number, job: number): Promise<Said> {
+	const { meta } = await env.DB.prepare(`INSERT INTO jobs (type, input) SELECT type, input FROM jobs WHERE id = ?2 AND ${LATEST}`)
 		.bind(id, job)
-		.all<{ url: string }>();
-	const earlier = new Set(results.map((page) => publicUrl(page.url)));
-	// The person's own choice: a pasted link, or a page approved again after an earlier search, which
-	// had removed it. It stays that when the latest search suggests the page too.
-	const own = (source: Source) => source.added_by || !latest.has(source.url) || earlier.has(source.url);
-	const kept = new Set(sources.filter((source) => source.approved && own(source)).map((source) => source.url));
+		.run();
+	return meta.changes ? 'searching' : 'changed';
+}
+
+type Input = { rejected?: { musicbrainz_ids: string[]; pages: string[] } };
+
+/**
+ * "Not this band": the pages of every search are removed, and a new research job says what was
+ * wrong. Pages that a person added stay, and so do those approved again after "Not this band" had
+ * turned them down. All or nothing, and once: after it, the job that was seen is not the latest.
+ */
+async function notThisBand(env: Env, id: number, job: number, research: Research, sources: Source[]): Promise<Said> {
+	const input = JSON.parse(research.input) as Input;
+	const { results } = await env.DB.prepare(
+		`SELECT input, result FROM jobs WHERE type = 'research' AND input ->> 'artist_id' = ? ORDER BY id`,
+	)
+		.bind(id)
+		.all<{ input: string; result: string | null }>();
+	const searches = results.flatMap((row) => (row.result ? [JSON.parse(row.result) as Result] : []));
+	const suggested = searches.flatMap(pagesOf);
+	const wrong = new Set(suggested.map((page) => page.url));
+	// "Not this band" lists every page it removes in the input of the job it adds.
+	const turnedDown = new Set(results.flatMap((row) => (JSON.parse(row.input) as Input).rejected?.pages ?? []));
+	const own = (source: Source) => source.added_by !== null || turnedDown.has(source.url);
+	const kept = new Set(sources.filter((source) => counts(source) && own(source)).map((source) => source.url));
 	const pages = [
 		...(input.rejected?.pages ?? []),
-		...latest,
-		...sources.filter((source) => !source.approved).map((source) => source.url),
+		...wrong,
+		...sources.filter((source) => !counts(source)).map((source) => source.url),
 	];
+	const mbids = searches.flatMap((result) => (result.outcome === 'found' && result.mbid ? [result.mbid] : []));
 	const rejected = {
-		musicbrainz_ids: [...new Set([...(input.rejected?.musicbrainz_ids ?? []), ...(result?.mbid ? [result.mbid] : [])])],
+		musicbrainz_ids: [...new Set([...(input.rejected?.musicbrainz_ids ?? []), ...mbids])],
 		pages: [...new Set(pages)].filter((url) => !kept.has(url)),
 	};
 	// The new job comes last: from then on, the condition of these statements is false.
@@ -185,7 +297,7 @@ async function searchAgain(env: Env, id: number, job: number, research: Research
 		env.DB.prepare(
 			`UPDATE sources SET approved = 0
 			WHERE artist_id = ?1 AND added_by IS NULL AND url IN (SELECT value FROM json_each(?3)) AND ${LATEST}`,
-		).bind(id, job, JSON.stringify([...latest].filter((url) => !kept.has(url)))),
+		).bind(id, job, JSON.stringify([...wrong].filter((url) => !kept.has(url)))),
 		decide(env, id, job, suggested, 0),
 		env.DB.prepare(`INSERT INTO jobs (type, input) SELECT type, ?3 FROM jobs WHERE id = ?2 AND ${LATEST}`).bind(
 			id,
@@ -193,19 +305,28 @@ async function searchAgain(env: Env, id: number, job: number, research: Research
 			JSON.stringify({ ...input, rejected }),
 		),
 	]);
-	return done[2].meta.changes ? 'searching' : 'changed';
+	return done[2].meta.changes ? 'wrong' : 'changed';
 }
 
-/** A pasted link is the person's own choice, so it is approved whether or not it opens. */
+/**
+ * A pasted link waits in the band's list until it is approved, whether or not it opens. One that is
+ * approved already stays so, and one that was removed waits again.
+ */
 async function addSource(env: Env, userId: string, id: number, typed: string): Promise<Said> {
 	const url = typed.length <= MAX_TYPED ? publicUrl(typed) : null;
-	const opened = url ? await openPage(url) : 'refused';
+	if (!url) return 'refused';
+	// Nothing is fetched for a band that has no room.
+	if (!(await hasRoom(env, id, [{ url }]))) return 'full';
+	const opened = await openPage(url);
 	if (opened === 'refused') return 'refused';
-	await env.DB.prepare(
-		`INSERT INTO sources (artist_id, url, kind, added_by, approved, reachable) VALUES (?, ?, 'added', ?, 1, ?)
-		ON CONFLICT (artist_id, url) DO UPDATE SET added_by = excluded.added_by, approved = 1, reachable = excluded.reachable`,
+	const row = await env.DB.prepare(
+		`INSERT INTO sources (artist_id, url, kind, added_by, approved, waiting, reachable)
+		SELECT ?1, value ->> 'url', 'added', ?2, 0, 1, ?4 FROM json_each(?3) WHERE ${room('?3')}
+		ON CONFLICT (artist_id, url) DO UPDATE SET added_by = excluded.added_by, waiting = 1 - approved, reachable = excluded.reachable
+		RETURNING approved`,
 	)
-		.bind(id, url, userId, Number(opened === 'opened'))
-		.run();
-	return opened;
+		.bind(id, userId, JSON.stringify([{ url }]), Number(opened === 'opened'))
+		.first<{ approved: number }>();
+	if (!row) return 'full';
+	return row.approved ? 'watched' : opened;
 }

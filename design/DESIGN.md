@@ -300,13 +300,13 @@ An email arrives, the user taps a date, and the app opens with that concert in t
 **Review** reuses `design/bands_expanded.jpeg`:
 
 - A pink "To review" filter with a count appears in Bands only while something is waiting.
-- A row shows "Researching" until its result arrives, then "Looks right" or "Needs a look".
-- The expanded row shows the photo and a one-line description on the left, and the proposed sources with "Add source" on the right. Its buttons are "Approve" and "Not this band".
+- A row shows "Researching" until its result arrives, then "Looks right" or "Needs a look". A band that is watched already comes back under "To review" when a later search finds a page, as "New page to approve" or "Needs a look". It does not come back for pages that were left undecided when another page was approved.
+- The expanded row shows the photo and a one-line description on the left, and the proposed sources with "Add source" on the right. Its buttons are "Approve", "Search again" and "Not this band". "Search again" looks once more, removes nothing and calls nothing wrong: the suggestions that nobody has decided on stay, also while it runs, and the pages it finds join them. The newest search that found something says who the band is, unless all its pages were removed. The band needs a look when an earlier search, of which a page is watched or still suggested, gave another MusicBrainz ID or another official site. The row of a watched band shows such doubts while it has undecided suggestions. "Not this band" is for a wrong artist: it removes the pages that were found and searches for another. Both keep pasted links.
 - "Approve all that look right" sits above the list.
 
 There is no separate concert page. Concerts are shown on the main page, as a player with a queue. Previous and next switch between concerts. A date in Bands or in an email opens the player with that concert selected, showing venue, price, tickets and source.
 
-**Adding a source:** a URL pasted by a user counts as approved. The app fetches it at once and says whether it found dates.
+**Adding a source:** a URL pasted by a user joins the band's list of suggested sources, marked "Added by you". The app fetches it at once and says whether it could open it, and, once it reads concerts, whether it found dates. The row stays open for the next one. The link is not read until the person approves it, on its own or with "Approve", which includes a pasted link that could not be opened. A band with a waiting link is under "To review"; one that is watched already shows "Link to approve" there. A band has at most 10 approved and waiting pages together.
 
 **[proposed]** Player controls:
 
