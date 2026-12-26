@@ -133,6 +133,30 @@ describe('a page that Claude reads', () => {
 		expect(await row()).toContain('Read on 26 Dec: 3 dates.');
 	});
 
+	it.each([
+		['a past year', '11.28.2026', Date.UTC(2027, 0, 2, 12)],
+		['this year', '11.28.2026', Date.UTC(2026, 11, 26, 12)],
+		['a past year, with slashes', '11/28/2025', Date.UTC(2026, 11, 26, 12)],
+	])('knows that the month comes first from a date that is over: %s', async (_what, past, day) => {
+		now = day;
+		const page = (old: string) => `<ul><li>02.05.2027 Cluj</li><li>02.08.2027 Sibiu</li><li>${old} Arad</li></ul>`;
+		pages[TOUR] = page(past);
+		await tick();
+		const job = await answer(claim('2027-05-02', 'Cluj', '02.05.2027 Cluj'), claim('2027-02-08', 'Sibiu', '02.08.2027 Sibiu'));
+		expect(job.input).toMatchObject({ month_first: true, text: expect.stringContaining('02.05.2027 Cluj\n\n02.08.2027 Sibiu') });
+		expect(job.instructions).toContain('When month_first is true');
+		expect(await listed('Concert dates')).toEqual([]);
+		expect(await listed('Unconfirmed')).toHaveLength(2);
+
+		// Without that proof, or without the mark in an older job, the day comes first.
+		pages[TOUR] = page('28.11.2025');
+		await env.DB.batch([env.DB.prepare('DELETE FROM readings'), env.DB.prepare('DELETE FROM evidence')]);
+		await tick();
+		await env.DB.prepare("UPDATE jobs SET input = json_remove(input, '$.month_first') WHERE type = 'read_page' AND finished_at IS NULL").run();
+		await answer(claim('2027-05-02', 'Cluj', '02.05.2027 Cluj'));
+		expect(await listed('Concert dates')).toHaveLength(1);
+	});
+
 	it('shows a concert without a city as unconfirmed', async () => {
 		pages[TOUR] = '<ul><li>5 Feb 2027 – Form Space</li><li>5 Feb 2027 – Hala Mare</li><li>8 Feb 2027 – Sibiu</li></ul>';
 		await tick();

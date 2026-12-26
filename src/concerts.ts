@@ -1,6 +1,6 @@
 // The concerts of the bands: opening approved pages one after another, and what the pages say together.
 
-import { extract, textToRead } from './extract';
+import { extract, hasMonthFirst, textToRead } from './extract';
 import { fold } from './dates';
 import { MAX_ATTEMPTS } from './jobs';
 import { dayOf, type Input } from './reading';
@@ -46,7 +46,9 @@ async function readPage(env: Env, page: ApprovedPage, now: number): Promise<D1Pr
 	if (opened !== 'opened') return [env.DB.prepare("UPDATE readings SET state = 'unopened' WHERE source_id = ?").bind(page.source_id)];
 
 	const today = dayOf(now);
-	const text = textToRead(extract(html), today);
+	const all = extract(html);
+	const month_first = hasMonthFirst(all);
+	const text = textToRead(all, today, month_first);
 	const input: Input = {
 		source_id: page.source_id,
 		artist_id: page.artist_id,
@@ -55,6 +57,7 @@ async function readPage(env: Env, page: ApprovedPage, now: number): Promise<D1Pr
 		own_page: isOwn(page),
 		today,
 		read_at: now,
+		month_first,
 		text,
 	};
 	return [

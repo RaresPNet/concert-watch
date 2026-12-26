@@ -10,6 +10,8 @@ const ENTITIES: Record<string, string> = {
 	amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', ndash: '–', mdash: '—', lsquo: '‘', rsquo: '’', middot: '·', bull: '•',
 	copy: '©', reg: '®', trade: '™', hellip: '…', euro: '€', pound: '£', laquo: '«', raquo: '»',
 	acirc: 'â', icirc: 'î', abreve: 'ă', Acirc: 'Â', Icirc: 'Î', eacute: 'é', egrave: 'è', ouml: 'ö', uuml: 'ü', auml: 'ä', szlig: 'ß', Ouml: 'Ö', Uuml: 'Ü', Auml: 'Ä',
+	aacute: 'á', oacute: 'ó', uacute: 'ú', iacute: 'í', atilde: 'ã', ntilde: 'ñ', ccedil: 'ç', otilde: 'õ', ecirc: 'ê', ocirc: 'ô', agrave: 'à', aring: 'å', oslash: 'ø', aelig: 'æ',
+	Aacute: 'Á', Oacute: 'Ó', Uacute: 'Ú', Iacute: 'Í', Atilde: 'Ã', Ntilde: 'Ñ', Ccedil: 'Ç', Otilde: 'Õ', Ecirc: 'Ê', Ocirc: 'Ô', Agrave: 'À', Aring: 'Å', Oslash: 'Ø', AElig: 'Æ', Eacute: 'É', Egrave: 'È',
 };
 const decode = (text: string) =>
 	text.includes('&')
@@ -354,6 +356,13 @@ export function extract(html: string): Paragraph[] {
 	return paragraphs(pieces, broken);
 }
 
+const MONTH_FIRST = /(?<![\d./])(?:0?[1-9]|1[0-2])([./])(?:1[3-9]|2\d|3[01])\1(?:20\d\d)(?!\d)/;
+/**
+ * Whether a page writes the month before the day: 02.13.2027 shows it, and then 03.04.2027 can be 4 March too.
+ * Asks for all paragraphs of the page, because often only a date that is over shows it.
+ */
+export const hasMonthFirst = (all: Pick<Paragraph, 'text'>[]) => all.some(({ text }) => MONTH_FIRST.test(text));
+
 /** Paragraphs kept before the first date and after the last. */
 const BEFORE = 10;
 const AFTER = 20;
@@ -379,15 +388,15 @@ const mayHold = (text: string, today: string) =>
 	});
 
 /** Whether a date is certainly over. Of one that can be read in two ways, only the year is certain. */
-function over({ year, month, day, end, sure }: Found, today: string): boolean {
+function over({ year, month, day, end, sure }: Found, today: string, monthFirst: boolean): boolean {
 	if (!year) return false;
-	if (sure) return (end ?? iso(year, month, day)) < today;
+	if (sure && !(monthFirst && day <= 12)) return (end ?? iso(year, month, day)) < today;
 	return Math.max(year, Number(end?.slice(0, 4) ?? 0)) < Number(today.slice(0, 4));
 }
 
 /** What a paragraph is worth: `keep` when not all of it is over, `date` when it can hold a coming date. */
-function worth({ text, dates: found }: Paragraph, today: string): { keep: boolean; date: boolean } {
-	if (found.some((date) => !over(date, today))) return { keep: true, date: true };
+function worth({ text, dates: found }: Paragraph, today: string, monthFirst: boolean): { keep: boolean; date: boolean } {
+	if (found.some((date) => !over(date, today, monthFirst))) return { keep: true, date: true };
 	// Most lines of a page have no number, and only a short one can be a heading with a month.
 	if (!found.length && !/\d/.test(text)) return { keep: true, date: text.length <= 40 && fold(text).split('\n').some(hasMonth) };
 	let rest = fold(text);
@@ -398,11 +407,11 @@ function worth({ text, dates: found }: Paragraph, today: string): { keep: boolea
 }
 
 /** The part of a page about concerts from today on. Empty when it shows no date. */
-export function textToRead(all: Paragraph[], today: string): string {
+export function textToRead(all: Paragraph[], today: string, monthFirst = hasMonthFirst(all)): string {
 	const left: Paragraph[] = [];
 	const dated: number[] = [];
 	for (const one of all) {
-		const { keep, date } = worth(one, today);
+		const { keep, date } = worth(one, today, monthFirst);
 		if (date) dated.push(left.length);
 		if (keep) left.push(one);
 	}

@@ -104,7 +104,7 @@ describe('the saved text of a page', () => {
 			<li><b>5 februarie 2027</b> <div>T&acirc;rgu Mure&#537;</div><div>Sala&nbsp;Mare</div></li>
 			<li><b>8 februarie 2027</b> <div>Sibiu</div></li></ul>`;
 		expect(saved(html)).toBe('5 februarie 2027\nTârgu Mureș\nSala Mare\n\n8 februarie 2027\nSibiu');
-		expect(saved('<p>5 Feb 2027 &laquo;Cluj&raquo; 9 &euro;&hellip; &copy;</p>')).toBe('5 Feb 2027 «Cluj» 9 €… ©');
+		expect(saved('<p>5 Feb 2027 &laquo;Cluj&raquo; 9 &euro;&hellip; &copy; M&aacute;laga &Aring;rhus</p>')).toBe('5 Feb 2027 «Cluj» 9 €… © Málaga Århus');
 	});
 
 	it('leaves out concerts that are over, and is empty without any date', () => {
@@ -185,6 +185,12 @@ describe('the saved text of a page', () => {
 		const html = '<table><tr><td>5 Mar 2027<td>Sibiu<td>25</tr><tr><td>Feb 8, 2027<td>Cluj<td>12</tr></table>';
 		expect(doubt(html, '2027-02-08', 'Cluj', 'Feb 8, 2027 Cluj')).toBeNull();
 		expect(doubt(html, '2027-03-05', 'Sibiu', '5 Mar 2027 Sibiu')).toBeNull();
+	});
+
+	it('keeps a date that can be coming when the page has the month first', () => {
+		const read = (html: string) => textToRead(extract(html), '2027-03-01');
+		expect(read('<p>04.02.2027 Cluj</p><p>10.05.2027 Sibiu</p><p>11.28.2026 Arad</p>')).toBe('04.02.2027 Cluj\n\n10.05.2027 Sibiu');
+		expect(read('<p>04.02.2027 Cluj</p><p>10.05.2027 Sibiu</p><p>28.11.2026 Arad</p>')).toBe('10.05.2027 Sibiu');
 	});
 
 	it('leaves out what is over in any language', () => {
