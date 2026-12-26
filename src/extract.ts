@@ -1,7 +1,7 @@
 // What a page says about concerts: its event data, and its text in paragraphs. Each date is in a paragraph
 // with only what the page's structure ties to it, so that a city can never slip to the next concert.
 
-import { APART, dates, fold, isDay, isMonth, iso, LINE_END, LINE_START, MAX_DAYS, type Found } from './dates';
+import { APART, dates, fold, isDay, isMonth, iso, isWeekday, LINE_END, LINE_START, MAX_DAYS, mayBeOlder, withoutLastWeekday, withWeekdays, yearsIn, type Found } from './dates';
 
 /** One concert in a page's event data (JSON-LD), of any artist. */
 export type EventData = {
@@ -23,7 +23,7 @@ export type EventData = {
 	passage: string;
 };
 
-/** The paragraphs of a page, with their dates. */
+/** The paragraphs of a page, with their dates and the places of these in the paragraph. */
 export type Paragraph = { text: string; dates: Found[] };
 
 const ENTITIES: Record<string, string> = {
@@ -239,10 +239,13 @@ function divide(pieces: Piece[], spans: Span[]): number[] {
 const MAX_BESIDE = 12;
 const WEEKDAY = /^(?:mon|tue|wed|thu|fri|sat|sun|lun|mar|mie|joi|vin|sam|dum)/;
 
-/** Whether a folded piece is only a day, a month or a year, and so part of a date or a heading over days. */
+/**
+ * Whether a folded piece is only a day, a month or a year, and so part of a date or a heading over days.
+ * A day of the week alone is no part that a date could lack.
+ */
 function isPartOfDate(text: string): boolean {
 	const parts = text.match(/[a-z]+|\d+/g) ?? [];
-	if (!parts.length || parts.length > 6 || /^\W*\d{1,2}[:.]\d\d\W*$/.test(text)) return false;
+	if (!parts.length || parts.length > 6 || (parts.length === 1 && isWeekday(parts[0])) || /^\W*\d{1,2}[:.]\d\d\W*$/.test(text)) return false;
 	return parts.every((part) => /^(?:\d\d?|20\d\d)$/.test(part) || isMonth(part) || WEEKDAY.test(part));
 }
 
@@ -298,7 +301,7 @@ function findDates(pieces: Piece[], broken: boolean): { found: Placed[]; text: s
 			const split = from < last && splitOf(date, text, from, last);
 			if (!split) return { ...date, from, last };
 			apart.add(split);
-			const day = { ...date, year: null, end: null, sure: false, to: starts[split] - 1, from, last: split - 1 };
+			const day = { ...date, year: null, end: null, sure: false, clear: false, to: starts[split] - 1, from, last: split - 1 };
 			lost.push({ day, end: date.to });
 			return day;
 		});
@@ -364,17 +367,30 @@ function paragraphs(pieces: Piece[], broken: boolean): Paragraph[] {
 	for (const edge of edges) cuts[edge] = true;
 
 	const all: Paragraph[] = [];
+	let start = 0;
 	for (const [index, { text: part, line }] of pieces.entries()) {
-		if (!index || cuts[index]) all.push({ text: part, dates: [] });
+		if (!index || cuts[index]) {
+			all.push({ text: part, dates: [] });
+			start = starts[index];
+		}
 		else all[all.length - 1].text += (line ? '\n' : ' ') + part;
-		if (byPiece[index]) all[all.length - 1].dates.push(...byPiece[index]);
+		if (byPiece[index]) all[all.length - 1].dates.push(...byPiece[index].map((date) => ({ ...date, at: date.at - start, to: date.to - start })));
 	}
 	return all;
 }
 
 const same = (a: Found, b: Found) => a.month === b.month && a.day === b.day && (a.year === b.year || !a.year || !b.year);
 
-export function extract(html: string): { events: EventData[]; text: Paragraph[] } {
+/** Gives the dates of a paragraph the year that their day of the week proves. */
+function withYears(one: Paragraph, today: string): Paragraph {
+	if (one.dates.every((date) => date.year)) return one;
+	const text = fold(one.text);
+	// "Fri 5 - Sun 7 Feb" is one date only without the second day of the week.
+	return { ...one, dates: withoutLastWeekday(text) === text ? withWeekdays(one.dates, text, today) : dates(text, today) };
+}
+
+/** With the day on which the page is read, dates without a year get the one that their day of the week proves. */
+export function extract(html: string, today?: string): { events: EventData[]; text: Paragraph[] } {
 	const { pieces, data, broken } = scan(html);
 	const events: EventData[] = [];
 	for (const block of data) {
@@ -384,7 +400,64 @@ export function extract(html: string): { events: EventData[]; text: Paragraph[] 
 			// Not JSON, or nested without end. The text of the page is still there.
 		}
 	}
-	return { events, text: paragraphs(pieces, broken) };
+	const text = paragraphs(pieces, broken);
+	return { events, text: today ? text.map((one) => withYears(one, today)) : text };
+}
+
+/** Days that the text cannot clear, and why. */
+export type Doubt = { from: string; to: string; why: string };
+
+/**
+ * Doubts about years that only the day of the week gives. After 5, 6 or 11 years a date has the same one again.
+ * So in a list of old concerts under "2021", or in an old post, the dates can look like coming ones.
+ */
+export function yearDoubts(all: Paragraph[]): Doubt[] {
+	if (!all.some((one) => one.dates.some((date) => date.proven))) return [];
+	const named = all.map(({ text, dates: found }) => {
+		// Most paragraphs have no year.
+		if (!/(?:19|20)\d\d|[^\w\s:]\d\d/.test(text)) return { years: [], bare: false };
+		const folded = fold(text);
+		// Beside a date, 2000 is the time.
+		const years = yearsIn(folded).flatMap(({ year }) => (year === 2000 && found.length ? [] : year));
+		// "© 2010-2026" is about now.
+		if (COPYRIGHT.test(folded)) return { years: years.length ? [Math.max(...years)] : [], bare: true };
+		return { years, bare: (folded.match(/[a-z]+/g) ?? []).length <= 3 };
+	});
+	const above = yearsBeside(all, named, 1);
+	const below = yearsBeside(all, named, -1);
+	return all.flatMap(({ dates: found }, index) =>
+		found.flatMap((date) => {
+			const own = named[index].years;
+			if (!date.proven || own.includes(date.year!)) return [];
+			// Below a list that is known to be new, a heading or a copyright line is about something else.
+			const before = [...own, ...above[index].near, ...above[index].bare];
+			const isNew = before.some((year) => year === date.year || year + 1 === date.year);
+			const others = [...above[index].near, ...above[index].bare, ...below[index].near, ...(isNew ? [] : below[index].bare)];
+			if (!others.some((year) => mayBeOlder(year, date))) return [];
+			const from = iso(date.year!, date.month, date.day);
+			return [{ from, to: date.end ?? from, why: 'An older year on the page can be the year of this date.' }];
+		}),
+	);
+}
+
+/**
+ * The years on one side of each paragraph: `bare` from the nearest heading or copyright line, and `near` from
+ * all that stands between. Below, a paragraph with a full date is the last that counts, such as the day of a post.
+ */
+function yearsBeside(all: Paragraph[], named: { years: number[]; bare: boolean }[], step: 1 | -1): { near: number[]; bare: number[] }[] {
+	const beside: { near: number[]; bare: number[] }[] = [];
+	let near: number[] = [];
+	let bare: number[] = [];
+	for (let index = step > 0 ? 0 : all.length - 1; index in all; index += step) {
+		beside[index] = { near, bare };
+		const { years, bare: isBare } = named[index];
+		const { dates: found } = all[index];
+		if (!years.length) continue;
+		if (!found.length && isBare) [near, bare] = [[], years];
+		else if (step < 0 && found.some((date) => date.year && !date.proven)) [near, bare] = [years, []];
+		else near = [...new Set([...near, ...years])];
+	}
+	return beside;
 }
 
 /** A day that cannot be a month, after a number that can: 02.13.2027, 02.13-14.2027, 02.13-03.05.2027 and 02.13.27. */

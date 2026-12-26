@@ -84,7 +84,7 @@ A date is **confirmed** only when all of these are true:
 
 - It came from an approved official source or from Ticketmaster under the approved artist ID.
 - If Claude read it from a page, Claude supplied the exact passage it came from.
-- Code found that passage in the saved page text, and the passage contains the date and the city.
+- Code found that passage in the saved page text, and the passage contains the date and the city. If the page leaves out the year, the day of the week beside the date can prove it: it fits this year, the next one, or neither.
 
 Everything else is **unconfirmed**. It is shown in the app with its source and is never emailed as a concert. A user can confirm or dismiss it.
 

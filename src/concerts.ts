@@ -1,7 +1,7 @@
 // The concerts of the bands: opening approved pages one after another, and what the pages say together.
 
 import { fold } from './dates';
-import { extract, hasMonthFirst, namesMore, textToRead, type Paragraph } from './extract';
+import { extract, hasMonthFirst, namesMore, textToRead, yearDoubts, type Paragraph } from './extract';
 import { MAX_ATTEMPTS } from './jobs';
 import { dayOf, fromEvents, save, type Input } from './reading';
 import { approvedPages, type ApprovedPage } from './sources';
@@ -48,10 +48,11 @@ async function readPage(env: Env, page: ApprovedPage, now: number): Promise<D1Pr
 	if (opened !== 'opened') return [env.DB.prepare("UPDATE readings SET state = 'unopened' WHERE source_id = ?").bind(page.source_id)];
 
 	const today = dayOf(now);
-	const { events, text: paragraphs } = extract(html);
+	const { events, text: paragraphs } = extract(html, today);
 	const own = isOwn(page);
 	const month_first = hasMonthFirst(paragraphs);
-	const { coming, doubts, rest } = fromEvents(events, paragraphs, { band: page.name, own, now, month_first });
+	const { coming, doubts: ofEvents, rest } = fromEvents(events, paragraphs, { band: page.name, own, now, month_first });
+	const doubts = [...ofEvents, ...yearDoubts(paragraphs)];
 	const text = textToRead(rest, today, month_first);
 	// Event data can hold only some of the concerts, or be uncertain. Then Claude reads the text too.
 	const claude = text !== '' && (!coming.length || coming.some((one) => one.doubt) || namesMore(rest, coming.map((one) => one.date), today, month_first));
