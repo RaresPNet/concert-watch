@@ -13,7 +13,7 @@ import { checkedText, MUTED_TEXT } from './volume';
 import { publicUrl } from './web';
 
 const ENTITIES: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
-const escape = (text: string) => text.replace(/[&<>"']/g, (sign) => ENTITIES[sign]);
+export const escape = (text: string) => text.replace(/[&<>"']/g, (sign) => ENTITIES[sign]);
 
 const progress = (state: Import) => `<p id="progress" role="status">${progressText(state)}</p>
 <script>${PROGRESS_SCRIPT}</script>
