@@ -2,10 +2,11 @@
 // and when the Claude task is started. A job is added by inserting a row; the next minute's run sees it.
 
 import * as z from 'zod';
+import * as reading from './reading';
 import * as research from './research';
 
 /** Once, and at most two retries. */
-const MAX_ATTEMPTS = 3;
+export const MAX_ATTEMPTS = 3;
 export const JOB_MS = 15 * 60 * 1000;
 /** A start that nothing followed is sent again after this long. */
 const START_AGAIN_MS = 24 * 60 * 60 * 1000;
@@ -25,6 +26,8 @@ type Kind = {
 	refuse: (input: Input, result: unknown) => string | null;
 	/** What the app adds to a saved result by its own checks, or null to leave it as it is. */
 	check?: (input: Input, result: unknown) => Promise<unknown>;
+	/** What a result changes elsewhere. It is saved together with the result, or neither is. */
+	save?: (env: Env, input: Input, result: unknown) => D1PreparedStatement[];
 };
 
 function kind<T>(
@@ -37,6 +40,10 @@ function kind<T>(
 }
 
 const KINDS: Record<string, Kind> = {
+	read_page: {
+		...kind(reading.INSTRUCTIONS, reading.RESULT, () => null),
+		save: (env, input, result) => reading.saveResult(env, input as reading.Input, result as reading.Result),
+	},
 	research: kind(research.INSTRUCTIONS, research.RESULT, research.refuse, research.lookAtUnopened),
 	test: kind(
 		'This job only checks that jobs get through. Send back the word from the input, unchanged, as "word".',
@@ -136,16 +143,17 @@ export async function finishJob(env: Env, id: number, result: unknown): Promise<
 	const row = await env.DB.prepare(`SELECT id, type, input FROM jobs WHERE ${open}`).bind(Date.now(), id).first<Row>();
 	if (!row) return gone;
 
-	const { result: format, refuse, check } = KINDS[row.type];
+	const { result: format, refuse, check, save } = KINDS[row.type];
 	const parsed = format.safeParse(result);
 	if (!parsed.success) return `The result does not have the format asked for.\n${z.prettifyError(parsed.error)}`;
 	const input = JSON.parse(row.input) as Input;
 	const reason = refuse(input, parsed.data);
 	if (reason) return reason;
 
-	const saved = await env.DB.prepare(`UPDATE jobs SET finished_at = ?1, result = ?3 WHERE ${open}`)
-		.bind(Date.now(), id, JSON.stringify(parsed.data))
-		.run();
+	const [saved] = await env.DB.batch([
+		env.DB.prepare(`UPDATE jobs SET finished_at = ?1, result = ?3 WHERE ${open}`).bind(Date.now(), id, JSON.stringify(parsed.data)),
+		...(save?.(env, input, parsed.data) ?? []),
+	]);
 	if (!saved.meta.changes) return gone;
 
 	// After saving, so that a slow page cannot lose the result.

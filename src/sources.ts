@@ -8,6 +8,7 @@ import { doubts, pagesOf, type Found, type Known, type Researched, type Result }
 import { openPage, publicUrl } from './web';
 
 export type Source = {
+	id: number;
 	artist_id: number;
 	url: string;
 	/** A kind of suggestion, or `added` for a pasted link. */
@@ -41,12 +42,14 @@ const MAX_TYPED = 2000;
 /** Whether an approved page may be read. The screen asks this too, so it shows as watched what is read. */
 const readable = (source: { url: string }) => publicUrl(source.url) !== null;
 
+export type ApprovedPage = { source_id: number; artist_id: number; name: string; url: string; kind: Source['kind'] };
+
 /** The pages that may be read for concerts: approved ones, of bands that someone watches. */
-export async function approvedPages(env: Env): Promise<{ source_id: number; artist_id: number; url: string }[]> {
+export async function approvedPages(env: Env): Promise<ApprovedPage[]> {
 	const { results } = await env.DB.prepare(
-		`SELECT id AS source_id, artist_id, url FROM sources
+		`SELECT id AS source_id, artist_id, url, kind, (SELECT name FROM artists WHERE artists.id = artist_id) AS name FROM sources
 		WHERE approved = 1 AND artist_id IN (SELECT artist_id FROM watches) ORDER BY id`,
-	).all<{ source_id: number; artist_id: number; url: string }>();
+	).all<ApprovedPage>();
 	return results.filter(readable);
 }
 

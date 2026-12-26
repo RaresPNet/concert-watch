@@ -1,0 +1,256 @@
+// What a page says about concerts: its text in paragraphs. Each date is in a paragraph with only what the
+// page's structure ties to it, so that a city can never slip to the next concert.
+
+import { dates, fold, iso, type Found } from './dates';
+
+/** The paragraphs of a page, with their dates. */
+export type Paragraph = { text: string; dates: Found[] };
+
+const ENTITIES: Record<string, string> = {
+	amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', ndash: '–', mdash: '—', lsquo: '‘', rsquo: '’', middot: '·', bull: '•',
+	acirc: 'â', icirc: 'î', abreve: 'ă', Acirc: 'Â', Icirc: 'Î', eacute: 'é', egrave: 'è', ouml: 'ö', uuml: 'ü', auml: 'ä', szlig: 'ß', Ouml: 'Ö', Uuml: 'Ü', Auml: 'Ä',
+};
+const decode = (text: string) =>
+	text.includes('&')
+		? text.replace(/&(?:#(\d{1,7})|#x([\da-f]{1,6})|([a-z]{2,8}));/gi, (whole, decimal, hex, name) => {
+				const code = decimal ? Number(decimal) : parseInt(hex, 16);
+				return name ? (ENTITIES[name] ?? whole) : code <= 0x10ffff ? String.fromCodePoint(code) : whole;
+			})
+		: text;
+
+/** What each element means for the text. Looked up once for each tag, because a page can have tens of thousands. */
+type Tag = {
+	name: string;
+	/** Does not start a line. */
+	inline?: boolean;
+	/** Has no content and no end tag. */
+	empty?: boolean;
+	/** Nobody reads its content on the page. */
+	unread?: boolean;
+	/** Its end tag may be missing. */
+	optional?: boolean;
+	/** Open elements that end where this one starts, up to the list or table around it. */
+	ends?: string[];
+	list?: boolean;
+};
+const TAGS = new Map<string, Tag>();
+for (const [key, names] of [
+	['inline', 'a abbr b bdi bdo big cite code data del em font i img ins label mark q s small span strike strong sub sup time tt u var wbr'],
+	['empty', 'area base br col embed hr img input link meta param source track wbr'],
+	['unread', 'script style noscript template svg title iframe textarea select'],
+	['optional', 'p li dt dd td th tr thead tbody tfoot html body head colgroup'],
+	['list', 'ul ol dl table menu'],
+] as const) {
+	for (const name of names.split(' ')) TAGS.set(name, { ...TAGS.get(name), name, [key]: true });
+}
+for (const [names, ends] of [['li', 'li'], ['dt dd', 'dt dd'], ['td th', 'td th'], ['tr', 'td th tr'], ['tbody tfoot', 'td th tr thead tbody']]) {
+	for (const name of names.split(' ')) TAGS.get(name)!.ends = ends.split(' ');
+}
+
+/**
+ * A piece of text. `gap` says how strongly the page separates it from the piece before: the depth of the
+ * smallest element that holds both, and a little less after line breaks. `line` is whether it starts one.
+ */
+type Piece = { text: string; gap: number; line: boolean };
+
+/** Whether a character can be part of a tag's name. Numbers, because a page can have a hundred thousand tags. */
+const isNamed = (code: number) => (code > 96 && code < 123) || (code > 47 && code < 58) || (code > 64 && code < 91) || code === 45;
+
+/** Splits a page into its pieces of text. `broken` is when tags do not match. */
+function scan(html: string): { pieces: Piece[]; broken: boolean } {
+	const pieces: Piece[] = [];
+	const open: Tag[] = [];
+	let broken = false;
+	let lower: string | undefined;
+	let gap = 0;
+	let line = true;
+	let breaks = 0;
+	let at = 0;
+	const cut = (length: number) => {
+		open.length = length;
+		if (length < gap) gap = length;
+	};
+	while (at < html.length) {
+		let next = html.indexOf('<', at);
+		if (next < 0) next = html.length;
+		// Most of a page's markup has only space between two tags.
+		while (at < next && html.charCodeAt(at) <= 32) at++;
+		const text = at < next && decode(html.slice(at, next)).replace(/\s+/g, ' ').trim();
+		if (text) {
+			pieces.push({ text, gap, line });
+			gap = open.length;
+			line = false;
+			breaks = 0;
+		}
+		if (html.startsWith('<!--', next)) {
+			const end = html.indexOf('-->', next + 4);
+			at = end < 0 ? html.length : end + 3;
+			continue;
+		}
+		const closing = html[next + 1] === '/';
+		let end = next + (closing ? 2 : 1);
+		const start = end;
+		while (isNamed(html.charCodeAt(end))) end++;
+		const written = html.slice(start, end);
+		const tag = TAGS.get(written) ?? TAGS.get(written.toLowerCase()) ?? { name: written.toLowerCase() };
+		const { name } = tag;
+		// A sign in the text, not a tag.
+		if (!name && !closing && html[start] !== '!' && html[start] !== '?') {
+			at = next + 1;
+			continue;
+		}
+		for (; end < html.length; end++) {
+			const sign = html.charCodeAt(end);
+			if (sign === 62) break;
+			// A ">" inside quotes does not end the tag.
+			if ((sign === 34 || sign === 39) && html.charCodeAt(end - 1) === 61) {
+				const quoted = html.indexOf(html[end], end + 1);
+				end = quoted < 0 ? html.length : quoted;
+			}
+		}
+		at = end + 1;
+		if (!name) continue;
+		if (!tag.inline) line = true;
+		if (name === 'br' || name === 'hr') {
+			breaks = name === 'hr' ? 2 : Math.min(breaks + 1, 2);
+			gap = Math.min(gap, open.length - breaks / 4);
+		} else if (closing) {
+			let index = open.length - 1;
+			while (index >= 0 && open[index].name !== name) index--;
+			if (index < 0) broken ||= !tag.optional;
+			else {
+				for (let inner = index + 1; inner < open.length; inner++) broken ||= !open[inner].optional;
+				cut(index);
+			}
+		} else if (tag.unread) {
+			if (html[end - 1] === '/' && name === 'svg') continue;
+			let stop = html.indexOf(`</${name}`, at);
+			if (stop < 0) stop = (lower ??= html.toLowerCase()).indexOf(`</${name}`, at);
+			if (stop < 0) stop = html.length;
+			at = html.indexOf('>', stop) + 1 || html.length;
+		} else if (!tag.empty) {
+			if (tag.ends) {
+				let first = open.length;
+				for (let index = open.length - 1; index >= 0 && !open[index].list; index--) if (tag.ends.includes(open[index].name)) first = index;
+				cut(first);
+			} else if (!tag.inline && open.at(-1)?.name === 'p') cut(open.length - 1);
+			open.push(tag);
+		}
+	}
+	return { pieces, broken: broken || open.some((left) => !left.optional) };
+}
+
+/** The most pieces of text beside a date, and beside the only date of a page. */
+const MAX_PIECES = 15;
+const MAX_PIECES_ALONE = 6;
+
+/** Joins the pieces to paragraphs: one for each date, and one for each line without a date. */
+function paragraphs(pieces: Piece[], broken: boolean): Paragraph[] {
+	let text = '';
+	const starts: number[] = [];
+	for (const piece of pieces) {
+		if (text) text += piece.line ? '\n' : ' ';
+		starts.push(text.length);
+		text += fold(piece.text);
+	}
+	// The pieces of each date. One that is there twice in a row, with no word between, is one date.
+	const spans: { from: number; to: number; end: number }[] = [];
+	let piece = 0;
+	const pieceAt = (offset: number) => {
+		while (piece + 1 < starts.length && starts[piece + 1] <= offset) piece++;
+		return piece;
+	};
+	let before: Found | undefined;
+	const byPiece: Found[][] = [];
+	for (const date of dates(text)) {
+		const from = pieceAt(date.at);
+		(byPiece[from] ??= []).push(date);
+		const to = pieceAt(date.to - 1);
+		const last = spans.at(-1);
+		if (last && before && same(before, date) && !/[a-z]/.test(text.slice(last.end, date.at))) Object.assign(last, { to, end: date.to });
+		else spans.push({ from, to, end: date.to });
+		before = date;
+	}
+
+	const cuts = pieces.map((one) => one.line);
+	const edges: number[] = [];
+	const weakest = (from: number, to: number) => {
+		let gap = Infinity;
+		for (let index = from; index <= to; index++) gap = Math.min(gap, pieces[index].gap);
+		return gap;
+	};
+	for (const [index, { from, to }] of spans.entries()) {
+		const previous = spans[index - 1];
+		const next = spans[index + 1];
+		// What belongs to a date is closer to it than the dates beside it are. Of the only date of a
+		// page, just the smallest element that holds more than the date.
+		const limit = Math.max(
+			previous ? weakest(previous.to + 1, from) : -Infinity,
+			next ? weakest(to + 1, next.from) : -Infinity,
+			spans.length > 1 ? -Infinity : Math.max(from ? pieces[from].gap : 0, pieces[to + 1]?.gap ?? 0) - 0.1,
+		);
+		// Where tags do not match, the structure says nothing, and only one line belongs together.
+		const near = (one: Piece) => one.gap > limit && !(broken && one.line);
+		let first = from;
+		let last = to;
+		while (first > 0 && near(pieces[first])) first--;
+		while (last + 1 < pieces.length && near(pieces[last + 1])) last++;
+		// An article around a date is not a concert. Then only the line of the date belongs to it.
+		if (last - first > (spans.length > 1 ? MAX_PIECES : MAX_PIECES_ALONE)) {
+			[first, last] = [from, to];
+			while (first > 0 && !pieces[first].line) first--;
+			while (last + 1 < pieces.length && !pieces[last + 1].line) last++;
+			if (previous && first <= previous.to) first = from;
+			if (next && last >= next.from) last = to;
+		}
+		for (let inside = first + 1; inside <= last; inside++) cuts[inside] = false;
+		edges.push(first, last + 1);
+	}
+	for (const edge of edges) cuts[edge] = true;
+
+	const all: Paragraph[] = [];
+	for (const [index, { text: part, line }] of pieces.entries()) {
+		if (!index || cuts[index]) all.push({ text: part, dates: [] });
+		else all[all.length - 1].text += (line ? '\n' : ' ') + part;
+		if (byPiece[index]) all[all.length - 1].dates.push(...byPiece[index]);
+	}
+	return all;
+}
+
+const same = (a: Found, b: Found) => a.month === b.month && a.day === b.day && (a.year === b.year || !a.year || !b.year);
+
+export function extract(html: string): Paragraph[] {
+	const { pieces, broken } = scan(html);
+	return paragraphs(pieces, broken);
+}
+
+/** Paragraphs kept before the first date and after the last. */
+const BEFORE = 10;
+const AFTER = 20;
+/** Paragraphs kept around each date when that is still too long. */
+const AROUND = 3;
+const MAX_TEXT = 30_000;
+// A list under the name of a month gives only the days.
+const MONTH_AND_YEAR = /\b(?:jan|ian|feb|mar|apr|may|mai|iun|jun|iul|jul|aug|sep|oct|nov|noi|dec)[a-z]*[\s,.]{1,3}20\d\d\b/;
+
+const over = (date: Found, today: string) =>
+	date.sure && (date.end ?? iso(date.year!, date.month, date.day)) < today;
+
+/** The part of a page about concerts from today on. Empty when it shows no date. */
+export function textToRead(all: Paragraph[], today: string): string {
+	const left = all.filter(({ dates: found }) => !found.length || !found.every((date) => over(date, today)));
+	const dated = left.flatMap((one, index) => (one.dates.length || (/20\d\d/.test(one.text) && MONTH_AND_YEAR.test(fold(one.text))) ? [index] : []));
+	if (!dated.length) return '';
+	let kept = left.slice(Math.max(0, dated[0] - BEFORE), dated.at(-1)! + AFTER + 1);
+	const length = kept.reduce((sum, one) => sum + one.text.length + 2, 0);
+	if (length > MAX_TEXT) {
+		const near = new Set(dated.flatMap((index) => Array.from({ length: 2 * AROUND + 1 }, (_, step) => index - AROUND + step)));
+		kept = left.filter((_, index) => near.has(index));
+	}
+	let text = '';
+	for (const one of kept) {
+		if (text.length + one.text.length + 2 > MAX_TEXT) break;
+		text += (text && '\n\n') + one.text;
+	}
+	return text;
+}

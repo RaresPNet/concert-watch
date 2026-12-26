@@ -689,7 +689,7 @@ describe('a page that Claude could not open', () => {
 					if (sql.startsWith('UPDATE jobs SET result')) throw new Error('invented');
 					return env.DB.prepare(sql);
 				};
-				return { used: { DB: { prepare } } as unknown as Env, restore: () => {} };
+				return { used: { DB: { prepare, batch: env.DB.batch } } as unknown as Env, restore: () => {} };
 			},
 		],
 	])('is saved, and Claude is told so, when %s fails', async (_what, broken) => {
