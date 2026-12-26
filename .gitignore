@@ -18,6 +18,9 @@ out
 .dev.vars*
 !.dev.vars.example
 
+# The private welcome message, which is stored as the secret WELCOME_MESSAGE
+welcome-message.txt
+
 # Env files
 .env*
 !.env.example

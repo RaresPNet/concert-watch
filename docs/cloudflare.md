@@ -6,6 +6,7 @@ Settings in `wrangler.jsonc` and database migrations are recorded by git and are
 
 | Date | Change | How |
 |---|---|---|
+| 2026-12-26 | New optional secret `WELCOME_MESSAGE`: the message on Paula's first visit. Not stored yet. | Owner, `npx wrangler secret put WELCOME_MESSAGE < welcome-message.txt` |
 | 2026-12-25 | Added a proxied placeholder record (`AAAA`, `100::`) for `raresp.net`, so that a Worker route can answer there. Email records were not changed. | Owner, dashboard |
 | 2026-12-25 | Allowed the project's API token to edit Worker routes on `raresp.net`. | Owner, dashboard |
 | 2026-12-25 | Dropped all v1 tables from the database `concert-watch`. v2 reuses the empty database. | `wrangler d1` |

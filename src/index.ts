@@ -6,10 +6,10 @@ import { queueResearch, startClaude } from './jobs';
 import { connector } from './mcp';
 import { decideConcert, readPages } from './concerts';
 import { importOf, importStep, restartImport, type Import } from './import';
-import { admit, personOf, type Name } from './people';
+import { admit, hasWatched, personOf, type Person } from './people';
 import { fetchPhotos, photoStates } from './photos';
 import { connectPage, page, progressText, waitText } from './page';
-import { bandsPage, choosePage, homeContent } from './screens';
+import { bandsPage, choosePage, homeContent, welcomePage } from './screens';
 import { cookie, endSessions, readCookie, sessionUser, startSession } from './session';
 import { authorizeUrl, read, requestTokens, SpotifyError } from './spotify';
 
@@ -18,11 +18,33 @@ const APP_HOST = 'raresp.net';
 // A developer's computer: `npm run dev` presents requests under this address.
 const LOCAL_HOST = '127.0.0.1';
 
-const VIEWS = new Map<string, (env: Env, userId: string, name: Name, query: URLSearchParams) => Promise<string>>([
-	['/concerts', async (env, userId, name) => page('Home', name, await homeContent(env, userId))],
-	['/concerts/bands', bandsPage],
-	['/concerts/choose', choosePage],
+// A view answers with its page, or with null for one that this person does not have.
+type View = (env: Env, userId: string, person: Person, query: URLSearchParams) => Promise<string | null>;
+
+/** Whether the menu has "Paula", the preview of her welcome page: for Rareș, until she has logged in. */
+const invites = ({ name, other }: Person) => name === 'Rareș' && !other.id;
+
+const VIEWS = new Map<string, View>([
+	[
+		'/concerts',
+		async (env, userId, person) => {
+			// Paula is welcomed until she watches her first band.
+			if (person.name === 'Paula' && !(await hasWatched(env, userId))) return welcomePage(env, await importOf(env, userId));
+			return page('Home', person.name, await homeContent(env, userId), invites(person));
+		},
+	],
+	['/concerts/bands', (env, userId, person, query) => bandsPage(env, userId, person.name, query, invites(person))],
+	['/concerts/choose', (env, userId, person, query) => choosePage(env, userId, person.name, query)],
+	// Reads nothing from Spotify, for anyone.
+	[
+		'/concerts/paula',
+		async (env, _userId, person, query) =>
+			person.name === 'Rareș' ? welcomePage(env, query.has('done') ? null : PREVIEWED, true) : null,
+	],
 ]);
+
+// The reading as the preview shows it: at its start, with no numbers to make up.
+const PREVIEWED = { phase: 'followed', saved_read: 0, saved_total: 0 } as Import;
 
 // What a connected browser may change. Each takes a form and answers it.
 const ACTIONS = new Map<string, (env: Env, userId: string, form: FormData) => Promise<Response>>([
@@ -160,8 +182,8 @@ export default {
 		const userId = await sessionUser(env, request);
 		if (!userId) return html(connectPage('/concerts/spotify/login', url.searchParams.get('problem')));
 		// A session only counts when its account is one of the two.
-		const { name } = (await personOf(env, userId))!;
-		return html(await view(env, userId, name, url.searchParams));
+		const body = await view(env, userId, (await personOf(env, userId))!, url.searchParams);
+		return body === null ? notFound() : html(body);
 	},
 
 	// Every minute: see `crons` in wrangler.jsonc.
@@ -226,7 +248,11 @@ async function step(env: Env, userId: string): Promise<Response> {
 			Response.json({ message: 'Spotify cannot be read right now. Reload this page later to carry on.' })
 		);
 	}
-	if (state.phase !== 'done') return Response.json({ text: progressText(state) });
+	if (state.phase !== 'done') {
+		// With the numbers for the bar on the welcome page, once the total is known.
+		const share = state.saved_total ? { read: state.saved_read, total: state.saved_total } : {};
+		return Response.json({ text: progressText(state), ...share });
+	}
 	// The first time, all suggestions are offered. After that, only what is new.
 	const again = await env.DB.prepare(
 		'SELECT 1 FROM offered WHERE user_id = ?1 UNION ALL SELECT 1 FROM watches WHERE user_id = ?1 LIMIT 1',

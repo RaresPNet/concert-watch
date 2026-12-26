@@ -16,6 +16,37 @@ const stopped = () => (progress.textContent = 'Reading stopped. Reload this page
 step().catch(stopped);
 `;
 
+// The same on Paula's welcome page, which stays: it moves the bar, and at the end shows "Continue".
+export const WELCOME_SCRIPT = `
+const progress = document.getElementById('progress');
+const bar = document.getElementById('bar');
+async function step() {
+	const next = await (await fetch('/concerts/spotify/import', { method: 'POST' })).json();
+	if (next.goto) {
+		const problem = new URL(next.goto, location.href).searchParams.get('problem');
+		if (problem) return end(document.getElementById(problem).textContent, 'login');
+		// Logged out in another way.
+		if (next.goto === '/concerts') return location.assign(next.goto);
+		return end('Your artists are ready.', 'continue');
+	}
+	if (next.message) return end(next.message);
+	if (next.total) {
+		bar.max = next.total;
+		bar.value = next.read;
+	}
+	if (next.text) progress.textContent = next.text;
+	setTimeout(() => step().catch(stopped), (next.wait || 0) * 1000);
+}
+// Nothing moves any more, and at most one way on shows.
+function end(text, way) {
+	bar.hidden = true;
+	progress.textContent = text;
+	if (way) document.getElementById(way).hidden = false;
+}
+const stopped = () => end('Reading stopped. Reload this page to carry on.');
+step().catch(stopped);
+`;
+
 // Shared by the sliders and the search field. `CHECKED` holds the popup's text for each volume.
 export const VOLUME_SCRIPT = String.raw`
 function show(input) {
@@ -400,6 +431,8 @@ export const EYE_SCRIPT = `
 			animation = requestAnimationFrame(tick);
 		});
 	}
+	// On the welcome page it also plays by itself, once.
+	if (link.closest('.welcome')) play();
 	link.addEventListener('pointerenter', (event) => event.pointerType !== 'touch' && play());
 	link.addEventListener('focus', () => link.matches(':focus-visible') && play());
 	reduceMotion.addEventListener('change', () => reduceMotion.matches && stop());

@@ -11,8 +11,10 @@ const LINKS: [View, string][] = [
 	['Bands', '/concerts/bands'],
 ];
 
-export function page(view: View, name: Name, content: string): string {
-	const links = LINKS.map(([name, path]) => `<a href="${path}"${name === view ? ' aria-current="page"' : ''}>${name}</a>`);
+/** With `invite`, the menu also has "Paula": the preview of her welcome page. */
+export function page(view: View, name: Name, content: string, invite = false): string {
+	const items: [string, string][] = invite ? [...LINKS, ['Paula', '/concerts/paula']] : LINKS;
+	const links = items.map(([name, path]) => `<a href="${path}"${name === view ? ' aria-current="page"' : ''}>${name}</a>`);
 	return shell(view, `${header(name, `<nav>${links.join('')}</nav>`)}\n<main>\n${content}</main>`);
 }
 
@@ -23,7 +25,7 @@ ${right}
 <script>${EYE_SCRIPT}</script>`;
 
 // Looked up by the `problem` in the address, so nothing from the address reaches the page.
-const PROBLEMS = new Map([
+export const PROBLEMS = new Map([
 	['refused', 'Spotify does not allow this account to use this app. Nothing was read.'],
 	['cancelled', 'Spotify was not connected.'],
 	['failed', 'Connecting to Spotify did not work. Please try again.'],
@@ -172,6 +174,75 @@ nav a[aria-current] {
 	color: var(--on-accent);
 	font-weight: 800;
 	text-decoration: none;
+}
+/* Paula's first visit. */
+.welcome {
+	max-width: 34rem;
+	margin: 0 auto;
+	padding: clamp(24px, 8vh, 96px) 0 48px;
+	text-align: center;
+}
+.welcome header {
+	justify-content: center;
+	padding: 0;
+	border: 0;
+}
+.welcome .greeting a {
+	flex-direction: column;
+}
+.welcome .concert-eye {
+	width: 144px;
+	height: 96px;
+}
+.welcome [hidden] {
+	display: none;
+}
+.message {
+	margin: 24px 0 32px;
+	font-size: 18px;
+	text-align: left;
+	white-space: pre-line;
+	overflow-wrap: anywhere;
+}
+.placeholder {
+	padding: 12px 16px;
+	border: 1px dashed var(--track);
+	color: var(--muted);
+}
+.welcome progress {
+	appearance: none;
+	display: block;
+	width: 100%;
+	height: 8px;
+	border: 0;
+	border-radius: 4px;
+	background: var(--divider);
+	overflow: hidden;
+}
+.welcome progress::-webkit-progress-bar {
+	background: none;
+}
+.welcome progress::-webkit-progress-value {
+	background: var(--accent);
+}
+.welcome progress::-moz-progress-bar {
+	background: var(--accent);
+}
+/* Before the total is known, a piece of the bar only moves to and fro. */
+.welcome progress:indeterminate {
+	background: linear-gradient(var(--accent), var(--accent)) no-repeat 0 0 / 30% 100% var(--divider);
+	animation: to-and-fro 1.2s ease-in-out infinite alternate;
+}
+.welcome progress:indeterminate::-moz-progress-bar {
+	background: none;
+}
+@keyframes to-and-fro {
+	to { background-position: 100% 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+	.welcome progress:indeterminate {
+		animation: none;
+	}
 }
 a:focus-visible,
 button:focus-visible,

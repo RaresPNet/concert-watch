@@ -30,3 +30,8 @@ export async function admit(env: Env, userId: string): Promise<boolean> {
 		.run();
 	return (await personOf(env, userId)) !== null;
 }
+
+/** Also true when all of them were removed since. `watch` notes it. */
+export async function hasWatched(env: Env, userId: string): Promise<boolean> {
+	return (await env.DB.prepare('SELECT 1 FROM has_watched WHERE user_id = ?').bind(userId).first()) !== null;
+}
