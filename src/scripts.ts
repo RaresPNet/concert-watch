@@ -640,17 +640,49 @@ function reveal() {
 	if (row.offsetTop < list.scrollTop) list.scrollTop = row.offsetTop;
 	else list.scrollTop = Math.max(list.scrollTop, row.offsetTop + row.offsetHeight - list.clientHeight);
 }
-// The picture of the selected concert and of the ones beside it, and no others.
-function load(item) {
-	const image = item && player.querySelector('.now[data-key="' + item.dataset.key + '"] img[data-src]');
-	if (!image) return;
-	image.src = image.dataset.src;
-	image.removeAttribute('data-src');
+// Each concert has its own picture, and all of a band have one address. An address is given to all of them
+// at once, which asks for it once, and never a second time.
+const addressOf = (item) => player.querySelector('.now[data-key="' + item.dataset.key + '"] img')?.dataset.src;
+const loads = new Map();
+function load(address) {
+	if (address && !loads.has(address)) {
+		loads.set(address, new Promise((done) => {
+			for (const image of player.querySelectorAll('img[data-src="' + address + '"]')) {
+				image.onload = image.onerror = done;
+				image.src = address;
+			}
+		}));
+	}
+	return loads.get(address);
+}
+// The selected photo, then up to 10 others, one after another: by the distance of their band's nearest
+// concert, and at one distance the concert ahead first. A selection starts this anew.
+let turn = 0;
+async function loadAhead() {
+	const mine = ++turn;
+	const chosen = addressOf(items[at]);
+	const nearest = items.map((item, index) => index).sort((a, b) => Math.abs(a - at) - Math.abs(b - at) || b - a);
+	const others = new Set(nearest.map((index) => addressOf(items[index])));
+	others.delete(chosen);
+	others.delete(undefined);
+	await load(chosen);
+	if (navigator.connection?.saveData) return;
+	for (const address of [...others].slice(0, 10)) {
+		if (turn !== mine) return;
+		await load(address);
+	}
+}
+// A concert that is about to be chosen.
+for (const type of ['pointerover', 'focusin', 'pointerdown']) {
+	list.addEventListener(type, (event) => {
+		const item = event.target.closest('a');
+		if (item) load(addressOf(item));
+	});
 }
 function select() {
 	at = Math.max(0, items.findIndex((item) => item.hash === location.hash));
 	const { key } = items[at].dataset;
-	[items[at], items[at - 1], items[at + 1]].forEach(load);
+	loadAhead();
 	for (const part of player.querySelectorAll('.now, .countdown')) part.hidden = part.dataset.key !== key;
 	items.forEach((item, index) => (index === at ? item.setAttribute('aria-current', 'true') : item.removeAttribute('aria-current')));
 	// Not the disabled attribute, which would take the focus away from a button at the end of the queue.
