@@ -11,7 +11,7 @@ import type { Name, Person } from './people';
 import { photoMayCome } from './photos';
 import { BANDS_SCRIPT, CHOOSE_SCRIPT, PHOTO_SCRIPT, PLAYER_SCRIPT, PROGRESS_SCRIPT, VOLUME_SCRIPT, WELCOME_SCRIPT } from './scripts';
 import { allSources, approvedPages, identities, MAX_PAGES, reviewOf, type Said, type Source } from './sources';
-import { checkedText, MUTED_TEXT } from './volume';
+import { checkedText, MUTED_TEXT, popupText, type Theirs } from './volume';
 import { publicUrl } from './web';
 
 const ENTITIES: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
@@ -198,20 +198,28 @@ const level = (volume: number) => Math.ceil((volume * 3) / 100);
 
 /**
  * The slider, the speaker, and the popup that says how often the band is then checked. With `muted`, the
- * speaker is the button that mutes.
+ * speaker is the button that mutes. With `theirs`, a heart on the track marks the other person's volume.
  */
-function slider(field: string, name: string, volume: number, muted?: boolean): string {
-	const checked = muted ? MUTED_TEXT : checkedText(volume);
+function slider(field: string, name: string, volume: number, muted?: boolean, theirs?: Theirs): string {
+	const checked = popupText(volume, muted === true, theirs);
+	const marker = theirs ? `<span class="marker" style="--them:${theirs.volume}" aria-hidden="true">${HEART}</span>` : '';
+	const other = theirs ? ` data-theirs="${theirs.volume}"` : '';
 	const speaker =
 		muted === undefined
 			? `<span class="speaker">${SPEAKER}</span>`
 			: `<button type="button" class="speaker" aria-pressed="${muted}" aria-label="Mute ${escape(name)}">${SPEAKER}</button>`;
-	return `<span class="volume" style="--v:${volume}" data-level="${level(volume)}"${muted ? ' data-muted' : ''}><span class="track"><input type="range" min="0" max="100"${field} value="${volume}"${muted ? ' disabled' : ''} autocomplete="off" aria-label="Volume of ${escape(name)}" aria-valuetext="${volume}. ${checked}"><span class="tip" aria-hidden="true">${checked}</span></span>${speaker}</span>`;
+	return `<span class="volume" style="--v:${volume}" data-level="${level(volume)}"${muted ? ' data-muted' : ''}${other}><span class="track"><input type="range" min="0" max="100"${field} value="${volume}"${muted ? ' disabled' : ''} autocomplete="off" aria-label="Volume of ${escape(name)}" aria-valuetext="${volume}. ${checked}">${marker}<span class="tip" aria-hidden="true">${checked}</span></span>${speaker}</span>`;
 }
 
-// One text for each volume, so that the browser never works out a cadence itself.
-const volumeScript = () =>
-	`<script>const CHECKED = ${JSON.stringify(Array.from({ length: 101 }, (_, volume) => checkedText(volume)))};const MUTED = ${JSON.stringify(MUTED_TEXT)};${VOLUME_SCRIPT}</script>`;
+// One text for each volume, so that the browser never works out a cadence itself. With `other`, also the
+// texts of a band that they watch too, one for each volume of theirs.
+function volumeScript(other?: string): string {
+	const texts = (text: (volume: number) => string) => JSON.stringify(Array.from({ length: 101 }, (_, volume) => text(volume)));
+	const shared = other
+		? `const LOUDER = ${texts((volume) => popupText(0, false, { name: other, volume }))};const STILL = ${texts((volume) => popupText(0, true, { name: other, volume }))};`
+		: '';
+	return `<script>const CHECKED = ${texts(checkedText)};const MUTED = ${JSON.stringify(MUTED_TEXT)};${shared}${VOLUME_SCRIPT}</script>`;
+}
 
 function why({ saved_songs, year_rank, half_rank }: Suggestion): string {
 	const reasons = [
@@ -605,7 +613,7 @@ export async function bandsPage(env: Env, userId: string, person: Person, query:
 	const dates = await concerts(env);
 	const progress = await progressOfPages(env);
 	const volumes = await loudness(env);
-	const theirs = new Set((await bandsOf(env, person.other)).map((band) => band.id));
+	const theirs = new Map((await bandsOf(env, person.other)).map((band) => [band.id, band]));
 	const others = identities(research, sources);
 	const reviewed = bands.map((band) => ({
 		band,
@@ -625,6 +633,10 @@ export async function bandsPage(env: Env, userId: string, person: Person, query:
 	// A band that has left the list is named with its message.
 	const name = bands.find((band) => band.id === open)?.name;
 	const above = inRow || !message ? '' : name ? `${escape(name)}: ${message}` : message;
+	const counted = (id: number): Theirs | undefined => {
+		const them = theirs.get(id);
+		return them && !them.muted ? { name: person.other.name, volume: them.volume } : undefined;
+	};
 	const rows = listed.map(({ band, research, review }) => {
 		const { id, name, volume } = band;
 		const opened = id === open;
@@ -638,7 +650,7 @@ export async function bandsPage(env: Env, userId: string, person: Person, query:
 		return `<li class="row" data-id="${id}" id="band-${id}"${review.waiting ? ' data-waiting' : ''}${theirs.has(id) ? ' data-common' : ''}>
 <span class="who"><button type="button" class="open" aria-expanded="${opened}" aria-controls="detail-${id}" aria-label="Sources of ${escape(name)}">›</button>${photo(band.photo, photoMayCome(band.spotify_id, band.photo_after))}<span class="name">${escape(name)}</span>${theirs.has(id) ? heart(`${person.other.name} watches this too`) : ''}</span>
 <span class="why${status === review.status || !next ? '' : ' next'}">${status}</span>
-${slider('', name, volume, band.muted === 1)}
+${slider('', name, volume, band.muted === 1, counted(id))}
 <button type="button" class="x remove" aria-label="Remove ${escape(name)}" title="Remove">${CROSS}</button>
 <div class="fold" id="detail-${id}"${opened ? '' : ' inert'}><div><div class="detail">
 ${panel(userId, band, research, review, show, opened ? message : '', opened && query.has('add'), found, progress, volumes.get(id))}
@@ -665,7 +677,7 @@ ${approveAll}${columns(' removable', ['Artist'], ['Next concert'], ['Volume'])}
 ${rows.join('\n')}
 </ul>
 ${ASK}
-${volumeScript()}
+${volumeScript(person.other.name)}
 <script>${PHOTO_SCRIPT}</script>
 <script>${BANDS_SCRIPT}</script>
 `

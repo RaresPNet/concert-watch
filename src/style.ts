@@ -519,7 +519,7 @@ button.speaker {
 [data-muted] .speaker, .row:has([data-muted]) .name, .row:has([data-muted]) .why {
 	color: var(--muted);
 }
-[data-muted] .track {
+[data-muted] .track :is(input, .marker) {
 	opacity: 0.4;
 }
 [data-muted] .track input {
@@ -571,6 +571,35 @@ button.speaker {
 }
 .track:hover .tip, .track:focus-within .tip, .touched .tip {
 	visibility: visible;
+}
+/* The other person's volume: a heart where the handle's centre would be. It lies over the handle, outlined
+   so that it reads on it and on the track, and lets every click and touch through. */
+.marker {
+	position: absolute;
+	top: 50%;
+	left: calc(var(--them) * 1% + (9px - var(--them) * 0.18px));
+	transform: translate(-50%, -50%);
+	display: flex;
+	color: var(--accent);
+	pointer-events: none;
+}
+.marker svg {
+	width: 14px;
+	height: 14px;
+	overflow: visible;
+	fill: currentColor;
+	stroke: var(--canvas);
+	stroke-width: 4;
+	paint-order: stroke;
+}
+/* Such a popup can be long. It slides along with the handle, so that it stays within the track, and
+   takes a second line where the track is narrow. */
+.volume[data-theirs] .tip {
+	left: calc(var(--v) * 1% + (9px - var(--v) * 0.18px));
+	transform: translateX(calc(var(--v) * -1%));
+	width: max-content;
+	max-width: 100%;
+	white-space: normal;
 }
 .bar {
 	position: sticky;
