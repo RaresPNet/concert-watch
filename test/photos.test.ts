@@ -261,7 +261,7 @@ it('keeps the photo of followed and most played artists while reading the librar
 	await env.DB.prepare('INSERT OR REPLACE INTO sessions VALUES (?, ?, ?)').bind(await hash('s'), 'listener', NOW + DAY).run();
 	vi.stubGlobal('fetch', async (input: string) => {
 		const url = new URL(input);
-		if (url.pathname === '/v1/me/following') return Response.json({ artists: { items: [artist('followed')], cursors: { after: null } } });
+		if (url.pathname === '/v1/me/following') return Response.json({ artists: { items: [artist('followed'), artist('only-followed')], cursors: { after: null } } });
 		if (url.pathname === '/v1/me/top/artists') {
 			const items = url.searchParams.get('offset') === '0' ? [artist('top'), artist('followed')] : [];
 			return Response.json({ items, total: 2 });
@@ -275,6 +275,7 @@ it('keeps the photo of followed and most played artists while reading the librar
 	const { results } = await env.DB.prepare('SELECT artist_id, photo FROM spotify_artists ORDER BY artist_id').all();
 	expect(results).toEqual([
 		{ artist_id: 'followed', photo: address('followed-160') },
+		{ artist_id: 'only-followed', photo: address('only-followed-160') },
 		{ artist_id: 'saved', photo: null },
 		{ artist_id: 'top', photo: address('top-160') },
 	]);
