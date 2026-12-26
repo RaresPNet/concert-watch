@@ -118,8 +118,9 @@ The template is fixed HTML with a plain-text version. Code fills in all dates, v
 ### 3.7 The two of you
 
 - Each person can see the other's artists, but only change their own list.
-- Shared artists get a pink heart tag and can be filtered with "In common".
-- One tap adds an artist from the other person's list.
+- Shared artists get a pink heart after their name, on Home and in Bands, and can be filtered with "In common". In "Choose bands to watch" the heart marks what the other person watches.
+- The other person's bands have their own menu item, with their name, once they have connected. It lists each band with its next confirmed date and their volume, loudest first. Nothing there changes their list.
+- One tap adds an artist from that list, at the volume that the own listening gives, or at 50.
 
 ## 4. Volume
 
@@ -286,7 +287,8 @@ An email arrives, the user taps a date, and the app opens with that concert in t
 | Screen | Contents |
 |---|---|
 | Home (the player) | One concert "now playing", previous and next, countdown bar, queue on the side |
-| Bands | Playlist, loudest first, sortable by column, with sliders, heart tags and mute. Filters: All, In common, and the other person's bands with one-tap add |
+| Bands | Playlist, loudest first, sortable by column, with sliders, heart tags and mute. Filters: All and In common |
+| The other person's bands | Their list, loudest first, with next concert, volume and one-tap add |
 | Expanded band row | All dates, unconfirmed dates, and sources with a field to paste a new one. Replaces a separate artist page |
 | Choose bands | The Bands list in selection mode, after a Spotify sync |
 | Equalizer | Two faders for the starting volume, with live preview |

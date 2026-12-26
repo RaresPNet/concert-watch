@@ -2,6 +2,7 @@
 
 import { accessToken, SUGGESTED } from './import';
 import { queueResearch } from './jobs';
+import { personOf } from './people';
 import { photoOf, type Image } from './photos';
 import { read } from './spotify';
 import { ADDED_VOLUME, startingVolume } from './volume';
@@ -17,7 +18,8 @@ export type Suggestion = {
 	photo: string | null;
 };
 export type Band = { id: number; spotify_id: string | null; name: string; volume: number; muted: number; photo: string | null; photo_after: number };
-export type Candidate = { id: string; name: string; volume: number; photo?: string };
+/** `shared`: the other person watches it. */
+export type Candidate = { id: string; name: string; volume: number; photo?: string; shared?: true };
 
 const byLoudness = (a: { volume: number; name: string }, b: { volume: number; name: string }) =>
 	b.volume - a.volume || a.name.localeCompare(b.name);
@@ -91,6 +93,33 @@ export async function watch(env: Env, userId: string, form: FormData): Promise<v
 	]);
 }
 
+/**
+ * Starts watching a band of the other person, at the volume that the own listening gives. False when
+ * they do not watch it, so nothing was saved.
+ */
+export async function addTheirs(env: Env, userId: string, otherId: string, id: string): Promise<boolean> {
+	const own = await env.DB.prepare(
+		`SELECT saved_songs, year_rank, half_rank FROM spotify_artists
+		WHERE user_id = ? AND artist_id = (SELECT spotify_id FROM artists WHERE id = ?)`,
+	)
+		.bind(userId, id)
+		.first<{ saved_songs: number; year_rank: number | null; half_rank: number | null }>();
+	const volume = own ? startingVolume(own.saved_songs, own.year_rank, own.half_rank) : ADDED_VOLUME;
+	const [{ meta }] = await env.DB.batch([
+		// One statement, so that a band that they have just removed cannot be taken.
+		env.DB.prepare(
+			`INSERT INTO watches (user_id, artist_id, volume, set_by_hand)
+			SELECT ?1, artist_id, ?2, 0 FROM watches WHERE user_id = ?3 AND artist_id = ?4
+			ON CONFLICT DO NOTHING`,
+		).bind(userId, volume, otherId, id),
+		env.DB.prepare(
+			'INSERT INTO has_watched SELECT ?1 WHERE EXISTS (SELECT 1 FROM watches WHERE user_id = ?1) ON CONFLICT DO NOTHING',
+		).bind(userId),
+		queueResearch(env),
+	]);
+	return meta.changes > 0;
+}
+
 /** False when the band is not watched, so nothing was saved. */
 export async function setVolume(env: Env, userId: string, id: string, volume: number): Promise<boolean> {
 	const { meta } = await env.DB.prepare('UPDATE watches SET volume = ?, set_by_hand = 1 WHERE user_id = ? AND artist_id = ?')
@@ -139,11 +168,13 @@ export async function findArtist(
 	const query = new URLSearchParams({ q: name, type: 'artist', limit: '10' });
 	const { artists } = await read<{ artists: { items: { id: string; name: string; images?: Image[] }[] } }>(token, `/search?${query}`);
 	const watchedAs = new Map(bands.map((band) => [band.spotify_id, band.name]));
+	const otherId = (await personOf(env, userId))?.other.id;
+	const theirs = new Set(otherId ? (await watched(env, otherId)).map((band) => band.spotify_id) : []);
 	const candidates = artists.items
 		.filter((artist) => !watchedAs.has(artist.id))
 		.map((artist): Candidate => {
 			const photo = photoOf(artist.images);
-			return { id: artist.id, name: artist.name, volume: ADDED_VOLUME, ...(photo && { photo }) };
+			return { id: artist.id, name: artist.name, volume: ADDED_VOLUME, ...(photo && { photo }), ...(theirs.has(artist.id) && { shared: true }) };
 		});
 	const exact = candidates.find((candidate) => same(candidate.name, name));
 	if (exact) return { add: exact };

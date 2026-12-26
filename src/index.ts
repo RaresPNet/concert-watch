@@ -1,6 +1,6 @@
 import { approveAll, changeSources } from './sources';
 import { brandFile } from './brand';
-import { findArtist, setMuted, setVolume, unwatch, volumeOf, watch, watched } from './bands';
+import { addTheirs, findArtist, setMuted, setVolume, unwatch, volumeOf, watch, watched } from './bands';
 import { sendDigest } from './digest';
 import { queueResearch, startClaude } from './jobs';
 import { connector } from './mcp';
@@ -9,7 +9,7 @@ import { importOf, importStep, restartImport, type Import } from './import';
 import { admit, hasWatched, personOf, type Person } from './people';
 import { fetchPhotos, photoStates } from './photos';
 import { connectPage, page, progressText, waitText } from './page';
-import { bandsPage, choosePage, homeContent, welcomePage } from './screens';
+import { bandsPage, choosePage, homeContent, theirsPage, welcomePage } from './screens';
 import { cookie, endSessions, readCookie, sessionUser, startSession } from './session';
 import { authorizeUrl, read, requestTokens, SpotifyError } from './spotify';
 
@@ -21,20 +21,18 @@ const LOCAL_HOST = '127.0.0.1';
 // A view answers with its page, or with null for one that this person does not have.
 type View = (env: Env, userId: string, person: Person, query: URLSearchParams) => Promise<string | null>;
 
-/** Whether the menu has "Paula", the preview of her welcome page: for Rareș, until she has logged in. */
-const invites = ({ name, other }: Person) => name === 'Rareș' && !other.id;
-
 const VIEWS = new Map<string, View>([
 	[
 		'/concerts',
 		async (env, userId, person) => {
 			// Paula is welcomed until she watches her first band.
 			if (person.name === 'Paula' && !(await hasWatched(env, userId))) return welcomePage(env, await importOf(env, userId));
-			return page('Home', person.name, await homeContent(env, userId), invites(person));
+			return page('Home', person, await homeContent(env, userId, person.other));
 		},
 	],
-	['/concerts/bands', (env, userId, person, query) => bandsPage(env, userId, person.name, query, invites(person))],
-	['/concerts/choose', (env, userId, person, query) => choosePage(env, userId, person.name, query)],
+	['/concerts/bands', bandsPage],
+	['/concerts/choose', choosePage],
+	['/concerts/theirs', theirsPage],
 	// Reads nothing from Spotify, for anyone.
 	[
 		'/concerts/paula',
@@ -56,6 +54,16 @@ const ACTIONS = new Map<string, (env: Env, userId: string, form: FormData) => Pr
 		},
 	],
 	['/concerts/choose/add', add],
+	[
+		'/concerts/theirs',
+		async (env, userId, form) => {
+			const otherId = (await personOf(env, userId))?.other.id;
+			if (!otherId) return notFound();
+			const id = Number(form.get('id'));
+			const added = await addTheirs(env, userId, otherId, String(id));
+			return redirect(added ? `/concerts/theirs?added=${id}#band-${id}` : '/concerts/theirs');
+		},
+	],
 	[
 		'/concerts/sync',
 		async (env, userId) => {
@@ -115,11 +123,12 @@ const ACTIONS = new Map<string, (env: Env, userId: string, form: FormData) => Pr
 ]);
 
 // Plain forms, so the browser shows whatever comes back.
-const FORMS = new Set(['/concerts/choose', '/concerts/sync', '/concerts/bands/sources', '/concerts/bands/dates', '/concerts/bands/approve-all']);
+const FORMS = new Set(['/concerts/choose', '/concerts/theirs', '/concerts/sync', '/concerts/bands/sources', '/concerts/bands/dates', '/concerts/bands/approve-all']);
 
 /** The Bands page again, with the filter that the form was on. */
 function backToBands(form: FormData, query: Record<string, string>, anchor = ''): Response {
-	const show: Record<string, string> = form.get('show') === 'review' ? { show: 'review' } : {};
+	const filter = String(form.get('show'));
+	const show: Record<string, string> = filter === 'review' || filter === 'common' ? { show: filter } : {};
 	return redirect(`/concerts/bands?${new URLSearchParams({ ...show, ...query })}${anchor}`);
 }
 

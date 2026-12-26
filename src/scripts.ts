@@ -188,13 +188,14 @@ function tick(row) {
 	added.textContent = row.querySelector('.name').textContent + ' is ticked.';
 	count();
 }
-function insert({ id, name, volume, photo }) {
+function insert({ id, name, volume, photo, shared }) {
 	const listed = [...list.children].find((row) => row.dataset.id === id);
 	if (listed) return tick(listed);
 	const row = document.getElementById('row').content.firstElementChild.cloneNode(true);
 	row.dataset.id = id;
 	row.querySelector('.name').textContent = name;
 	const box = row.querySelector('input[type=checkbox]');
+	row.querySelector('.heart').hidden = !shared;
 	box.value = id;
 	box.id = 'pick-' + id;
 	row.querySelector('.pick').htmlFor = box.id;
@@ -303,6 +304,7 @@ function remove(row) {
 		total.textContent = total.textContent - 1;
 		const waiting = document.getElementById('waiting');
 		if (waiting && 'waiting' in row.dataset) waiting.textContent -= 1;
+		if ('common' in row.dataset) document.getElementById('common').textContent -= 1;
 		// "Approve all that look right" sends one field for each band it counts.
 		const seen = document.querySelector('input[name="seen"][value^="' + row.dataset.id + ':"]');
 		if (seen) {
