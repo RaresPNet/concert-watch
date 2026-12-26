@@ -30,7 +30,7 @@ beforeEach(async () => {
 	send.mockReset().mockResolvedValue({ messageId: 'invented' });
 	const { DB } = env;
 	await DB.batch([
-		...['jobs', 'artists', 'watches', 'sources', 'readings', 'events', 'evidence', 'emails', 'people', 'waiting', 'photos'].map((table) => DB.prepare(`DELETE FROM ${table}`)),
+		...['jobs', 'artists', 'watches', 'sources', 'readings', 'events', 'evidence', 'emails', 'people', 'waiting', 'looked', 'photos'].map((table) => DB.prepare(`DELETE FROM ${table}`)),
 		DB.prepare("INSERT INTO people VALUES ('Rareș', 'owner')"),
 		DB.prepare("INSERT INTO artists (id, name) VALUES (1, 'Quiet Circuit'), (2, 'Paper Harbour')"),
 		DB.prepare("INSERT INTO watches (user_id, artist_id, volume, set_by_hand) VALUES ('owner', 1, 50, 0), ('other', 2, 90, 0)"),
@@ -617,6 +617,110 @@ describe('the migration to two emails', () => {
 		await run(1);
 		expect(sent()[0].text).toContain('Deva');
 		expect(sent()[0].text).not.toMatch(/Sibiu|Arad/);
+		env.DB = kept;
+		await database.dispose();
+	}, 60_000);
+});
+
+/** How many statements one minute prepares. */
+async function calls() {
+	const prepare = vi.spyOn(env.DB, 'prepare');
+	await sendDigest(env);
+	const count = prepare.mock.calls.length;
+	prepare.mockRestore();
+	return count;
+}
+const atVenue = (venue: string) => env.DB.prepare('UPDATE evidence SET venue = ?').bind(venue).run();
+
+describe('a second place on a day that was emailed', () => {
+	beforeEach(async () => {
+		await concert(1, '2027-02-05', 'Sibiu');
+		await sendDigest(env);
+		now += 24 * HOUR;
+	});
+
+	it('is emailed once, without the first', async () => {
+		await concert(2, '2027-02-05', 'Arad');
+		await sendDigest(env);
+		now += 24 * HOUR;
+		await sendDigest(env);
+		expect(send).toHaveBeenCalledTimes(2);
+		expect(sent()[1].text).toContain('5 Feb 2027\nArad');
+		expect(sent()[1].text).not.toContain('Sibiu');
+	});
+
+	it('is counted once while unconfirmed, and emailed when it is confirmed', async () => {
+		await concert(2, '2027-02-05', 'Arad', { doubt: 'Not clear.' });
+		await sendDigest(env);
+		expect(sent()[1].text).toContain('Quiet Circuit: 1 date');
+		now += 24 * HOUR;
+		await sendDigest(env);
+		expect(send).toHaveBeenCalledTimes(2);
+		await env.DB.prepare('UPDATE events SET decided = 1 WHERE id = 2').run();
+		now += 24 * HOUR;
+		await sendDigest(env);
+		expect(sent()[2].text).toContain('Arad');
+		expect(sent()[2].text).not.toContain('Sibiu');
+	});
+
+	it('is not another spelling, which also is not looked at again every minute', async () => {
+		await concert(2, '2027-02-05', 'Hermannstadt');
+		await atVenue('Gloria');
+		await sendDigest(env);
+		expect(send).toHaveBeenCalledTimes(1);
+		expect(await calls()).toBe(1);
+		now += HOUR;
+		expect(await calls()).toBeGreaterThan(2);
+		expect(await calls()).toBe(1);
+		expect(send).toHaveBeenCalledTimes(1);
+	});
+});
+
+it('looks only once an hour at an unconfirmed spelling of a dismissed concert', async () => {
+	await concert(1, '2027-02-05', 'Sibiu');
+	await concert(2, '2027-02-05', 'Hermannstadt', { doubt: 'Not clear.' });
+	await atVenue('Gloria');
+	await env.DB.prepare('UPDATE events SET decided = 0 WHERE id = 1').run();
+	await sendDigest(env);
+	expect(await calls()).toBe(1);
+	expect(send).not.toHaveBeenCalled();
+});
+
+describe('the migration to events', () => {
+	it('counts everything that was emailed as sent, for both people, and ends the pauses of photos', async () => {
+		const database = await testDatabase('0019');
+		const kept = env.DB;
+		env.DB = database.DB;
+		const dates = JSON.stringify(['1:2027-02-05', '1:2027-03-05', 'check:1:2027-04-05']);
+		await env.DB.batch([
+			env.DB.prepare("INSERT INTO people VALUES ('Rareș', 'owner'), ('Paula', 'other')"),
+			env.DB.prepare("INSERT INTO artists (id, name, make_after) VALUES (1, 'Quiet Circuit', ?)").bind(MORNING + HOUR),
+			env.DB.prepare("INSERT INTO watches (user_id, artist_id, volume, set_by_hand) VALUES ('owner', 1, 50, 0), ('other', 1, 50, 0)"),
+			env.DB.prepare("INSERT INTO sources (id, artist_id, url, kind, approved) VALUES (1, 1, ?, 'tour_page', 1)").bind(TOUR),
+			env.DB.prepare("INSERT INTO readings (source_id, state, done, read_at) VALUES (1, 'code', 'code', 5)"),
+			env.DB.prepare("INSERT INTO emails VALUES ('owner', '2026-12-25', 'sent', 1, 1, ?1), ('other', '2026-12-25', 'sent', 1, 1, ?1)").bind(dates),
+		]);
+		await concert(1, '2027-02-05', 'Sibiu');
+		await concert(2, '2027-02-05', 'Arad');
+		await concert(3, '2027-03-05', 'Deva');
+		await concert(4, '2027-04-05', 'Cluj', { doubt: 'Not clear.' });
+		// Emailed, and dismissed by now: put back later, it is still sent.
+		await env.DB.prepare('UPDATE events SET decided = 0 WHERE id = 3').run();
+		await database.migrate();
+		expect(await env.DB.prepare('SELECT make_after FROM artists').first('make_after')).toBe(0);
+		await run(2);
+		await env.DB.prepare('UPDATE events SET decided = NULL').run();
+		now += 24 * HOUR;
+		await run(2);
+		expect(send).not.toHaveBeenCalled();
+		await concert(5, '2027-02-05', 'Iasi');
+		now += 24 * HOUR;
+		await run(2);
+		expect(sent().map((email) => email.to)).toEqual(['owner@example.com', 'paula@example.com']);
+		for (const { text } of sent()) {
+			expect(text).toContain('Iasi');
+			expect(text).not.toMatch(/Sibiu|Arad|Deva|Cluj/);
+		}
 		env.DB = kept;
 		await database.dispose();
 	}, 60_000);

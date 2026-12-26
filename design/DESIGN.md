@@ -109,6 +109,8 @@ Each person gets at most one email a day, and none when there is nothing new. Tr
 5. **Long tours:** up to 5 dates, then a link to all of them in the app. Order: Romania first, then lowest known ticket price, then earliest date.
 6. **Footer:** links to the app, to mute an artist, and to pause emails.
 
+**Each concert is emailed once.** A second concert of a band on a day that was already emailed, in another city or venue, is emailed too; another spelling of the same concert is not. When a look finds nothing to send after all, that person's concerts are looked at again an hour later.
+
 **Dates to check** end the email: for each band the number of new unconfirmed days and a link to its row in the app, with no date, place or source. Each is counted in one email only, and an email holds only this part when there is nothing confirmed to send.
 
 **Every concert date shows its source**, for example "Listed on artist-site.com, seen 25 Dec", linked to that page. It uses the evidence already stored when the date was confirmed, so no extra research is needed.

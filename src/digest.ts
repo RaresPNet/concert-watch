@@ -139,8 +139,8 @@ ${html.join('\n')}
 }
 
 /**
- * What was already sent to the person `?1`: `artist:date` for a date that was emailed as a concert,
- * `check:artist:date` for one that was only counted as a date to check.
+ * What was already sent to the person `?1`: `event:<id>` for each entry of a concert that was emailed,
+ * `check:artist:date` for a day that was only counted as a date to check.
  */
 const SENT = "SELECT value FROM emails, json_each(emails.dates) WHERE user_id = ?1 AND state = 'sent'";
 /** The same for everybody, each with `user:` in front. */
@@ -149,7 +149,7 @@ const SENT_BY_ANYONE = "SELECT user_id || ':' || value FROM emails, json_each(em
 /** Whose email goes to which secret. An address comes from nowhere else. */
 const ADDRESS = { Rareș: 'OWNER_EMAIL', Paula: 'PAULA_EMAIL' } as const;
 
-type Due = { name: Name; user_id: string; since: number | null; state: string | null; tries: number; at: number };
+type Due = { name: Name; user_id: string; since: number | null; state: string | null; tries: number; at: number; again_at: number | null };
 
 /**
  * Sends at most one person's email of today, when it is due: a run has only the computing time for one.
@@ -162,8 +162,9 @@ export async function sendDigest(env: Env): Promise<void> {
 
 	// Rareș first.
 	const { results: people } = await env.DB.prepare(
-		`SELECT name, spotify_id AS user_id, since, state, tries, at FROM people
+		`SELECT name, spotify_id AS user_id, since, state, tries, at, again_at FROM people
 		LEFT JOIN waiting ON waiting.user_id = spotify_id
+		LEFT JOIN looked ON looked.user_id = spotify_id
 		LEFT JOIN emails ON emails.user_id = spotify_id AND day = ?
 		ORDER BY name DESC`,
 	)
@@ -171,7 +172,8 @@ export async function sendDigest(env: Env): Promise<void> {
 		.all<Due>();
 	// One a day. An email that may have left is not sent again, and one that failed waits an hour.
 	const due = people.filter(
-		({ name, state, tries, at }) => env[ADDRESS[name]] && (state === null || (state === 'failed' && tries < MAX_TRIES && now >= at + HOUR)),
+		({ name, state, tries, at, again_at }) =>
+			env[ADDRESS[name]] && now >= (again_at ?? 0) && (state === null || (state === 'failed' && tries < MAX_TRIES && now >= at + HOUR)),
 	);
 	if (!due.length) return;
 
@@ -181,7 +183,7 @@ export async function sendDigest(env: Env): Promise<void> {
 			JOIN readings USING (source_id) JOIN sources ON sources.id = source_id
 		WHERE watches.user_id IN (SELECT value FROM json_each(?1)) AND muted = 0 AND approved = 1 AND coalesce(end_date, date) >= ?2
 			AND evidence.read_at >= coalesce(readings.read_at, 0) AND decided IS NOT 0
-			AND watches.user_id || ':' || events.artist_id || ':' || date NOT IN (${SENT_BY_ANYONE})
+			AND watches.user_id || ':event:' || events.id NOT IN (${SENT_BY_ANYONE})
 			AND (coalesce(decided, doubt IS NULL) OR watches.user_id || ':check:' || events.artist_id || ':' || date NOT IN (${SENT_BY_ANYONE}))`,
 	)
 		.bind(JSON.stringify(due.map(({ user_id }) => user_id)), new Date(now).toISOString().slice(0, 10))
@@ -189,7 +191,7 @@ export async function sendDigest(env: Env): Promise<void> {
 
 	for (const person of due) {
 		if (!some.some(({ user_id }) => user_id === person.user_id)) continue;
-		let made: Made | null;
+		let made: Made | null | 'nothing';
 		try {
 			const other = people.find(({ name }) => name !== person.name);
 			made = await prepareFor(env, person, other?.user_id ?? null, now);
@@ -198,15 +200,21 @@ export async function sendDigest(env: Env): Promise<void> {
 			console.log(`Making the email of ${person.name} failed: ${(error as Error).message}`);
 			continue;
 		}
-		if (made) return send(env, person, made, day, now);
+		// The cheap look cannot tell another spelling, or the twin of a dismissed date. So that one does not have
+		// the concerts loaded every minute, this person's are left alone for an hour.
+		if (made === 'nothing') {
+			await env.DB.prepare('INSERT INTO looked VALUES (?1, ?2) ON CONFLICT (user_id) DO UPDATE SET again_at = ?2')
+				.bind(person.user_id, now + HOUR)
+				.run();
+		} else if (made) return send(env, person, made, day, now);
 	}
 }
 
 /** An email, and what counts as sent with it. */
 type Made = { email: ReturnType<typeof compose>; dates: string[] };
 
-/** The email of one person. Null while it waits, or when there is nothing to send. */
-async function prepareFor(env: Env, { name: to, user_id: userId, since }: Due, otherId: string | null, now: number): Promise<Made | null> {
+/** The email of one person. Null while it waits. */
+async function prepareFor(env: Env, { name: to, user_id: userId, since }: Due, otherId: string | null, now: number): Promise<Made | null | 'nothing'> {
 	// Before the concerts are loaded, so that the minutes of waiting stay cheap.
 	if (await waits(env, userId, since, now)) return null;
 
@@ -219,8 +227,8 @@ async function prepareFor(env: Env, { name: to, user_id: userId, since }: Due, o
 	const check: Check[] = [];
 	const news = (await watched(env, userId)).flatMap((band) => {
 		if (band.muted) return [];
-		// A day that was emailed as a concert is not brought up again.
-		const unsent = (all.get(band.id) ?? []).filter((one) => !sent.has(`${band.id}:${one.date}`));
+		// A concert is sent when any of its entries was, so another spelling of it is not brought up again.
+		const unsent = (all.get(band.id) ?? []).filter((one) => !one.ids.some((id) => sent.has(`event:${id}`)));
 		const open = byDay(unsent.filter((one) => one.status === 'unconfirmed' && !sent.has(`check:${band.id}:${one.date}`)));
 		dates.push(...open.map(([{ date }]) => `check:${band.id}:${date}`));
 		if (open.length) check.push({ id: band.id, name: band.name, count: open.length, shared: theirs.has(band.id) });
@@ -231,7 +239,7 @@ async function prepareFor(env: Env, { name: to, user_id: userId, since }: Due, o
 			announced: same.every((one) => one.ids.some((id) => announced.has(id))),
 			places: same.map((one) => ({ city: one.city, venue: one.venue, url: one.sources[0].url, seen: one.seen })),
 		}));
-		dates.push(...days.map(({ date }) => `${band.id}:${date}`));
+		dates.push(...fresh.flatMap((one) => one.ids.map((id) => `event:${id}`)));
 		return days.length ? [{ id: band.id, name: band.name, photo: band.photo, wide: undefined as string | undefined, shared: theirs.has(band.id), dates: days }] : [];
 	});
 	if (news.length) {
@@ -243,7 +251,7 @@ async function prepareFor(env: Env, { name: to, user_id: userId, since }: Due, o
 			console.log(`Reading the photos failed: ${(error as Error).name}`);
 		}
 	}
-	return news.length || check.length ? { email: compose(to, news, check), dates } : null;
+	return news.length || check.length ? { email: compose(to, news, check), dates } : 'nothing';
 }
 
 async function send(env: Env, { name, user_id: userId }: Due, { email, dates }: Made, day: string, now: number): Promise<void> {

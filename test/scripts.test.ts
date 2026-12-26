@@ -40,7 +40,7 @@ async function home(bands: string[], { saveData = false, broken = '' } = {}) {
 		{ querySelector: () => player, getElementById: () => element() },
 		location,
 		{ connection: { saveData } },
-		(_: string, run: () => void) => (changed = run),
+		(...heard: unknown[]) => (changed = heard[1] as () => void),
 		() => ({ matches: false }),
 	);
 	for (let i = 0; i < 40; i++) await settle();
@@ -90,7 +90,7 @@ type Sent = { address: string; body: string };
  * A page that makes the photo of one band. `uploads` gives each upload its status, or null when no answer
  * comes. `during` runs in the middle of the first upload.
  */
-async function makes(uploads: (number | null)[], { during = (_: (type: string) => void) => {}, loads = true } = {}) {
+async function makes(uploads: (number | null)[], { during = (() => {}) as (emit: (type: string, detail?: unknown) => void) => void, loads = true } = {}) {
 	vi.useFakeTimers();
 	const sent: Sent[] = [];
 	const on = new Map<string, (event: unknown) => void>();
