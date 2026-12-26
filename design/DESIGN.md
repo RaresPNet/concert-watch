@@ -109,6 +109,8 @@ Each person gets at most one email a day, and none when there is nothing new. Tr
 5. **Long tours:** up to 5 dates, then a link to all of them in the app. Order: Romania first, then lowest known ticket price, then earliest date.
 6. **Footer:** links to the app, to mute an artist, and to pause emails.
 
+**Each concert is emailed once.** A second concert of a band on a day that was already emailed, in another city or venue, is emailed too; another spelling of the same concert is not. When a look finds nothing to send after all, that person's concerts are looked at again an hour later.
+
 **Dates to check** end the email: for each band the number of new unconfirmed days and a link to its row in the app, with no date, place or source. Each is counted in one email only, and an email holds only this part when there is nothing confirmed to send.
 
 **Every concert date shows its source**, for example "Listed on artist-site.com, seen 25 Dec", linked to that page. It uses the evidence already stored when the date was confirmed, so no extra research is needed.
@@ -341,11 +343,11 @@ The images in `design/` set the mood. Colours come from `design/design_guide.md`
 **Wide photos** are the header images of Spotify's artist pages, found through [Spotify Cover API](https://rapidapi.com/karottenbunker/api/spotify-cover-api) (decided by Rareș on 2026-12-26). A band without a header, or whose header cannot be loaded, uses the largest square photo from Spotify's own API.
 
 1. The clock asks about each watched band once, a few bands per run and never more than 100 calls a day. A failure is tried again a day later, a band without a header after a month. After status 401, 403 or 429, nothing is asked for a day. Only addresses on `i.scdn.co` and `image-cdn-fa.spotifycdn.com` are kept.
-2. Home and Bands, in the browser of a logged-in person, make the versions that their watched bands lack, one band at a time, and upload them: the player at 1120 x 440 in pink, the email at 600 x 336 and the thumbnail at 144 x 144 (from today's square) in pink and sepia. A band that fails is left alone for a day.
+2. Home and Bands, in the browser of a logged-in person, make the versions that their watched bands lack, one band at a time, and upload them: the player at 1120 x 440 in pink, the email at 600 x 336 and the thumbnail at 144 x 144 (from today's square) in pink and sepia. An upload that fails is tried once more after a few seconds, and then the band is left alone for an hour; a photo that cannot be loaded or treated, for a day. Nothing counts as failed once the page is being left.
 3. Each wide version is cropped around the focus point, its levels are evened out so all photos are equally dark, and its brightness is mapped to the two-tone palette. A new photo or focus point gives new versions under new addresses.
 4. The app stores only the finished versions, never an original. It serves them without a login, under random names, because emails need them. They are deleted when nobody watches the band.
 
-Home shows the player version under the text, with a dark fade behind the text. In the open row of Bands, whoever watches the band can move the focus point, by a click or the arrow keys, and switch between the wide and the square photo. That is saved for both people. A new source starts at the default focus point. While new versions are made, Home shows the last finished one.
+Home shows the player version under the text, with a dark fade behind the text. It asks for each photo once: the selected one, then up to 10 others one after another, by how near their band's next concert in the queue is, ahead before behind. A concert that is hovered, focused or pressed in the queue loads its photo at once, and a browser that asks to save data loads only these and the selected one. In the open row of Bands, whoever watches the band can move the focus point, by a click or the arrow keys, and switch between the wide and the square photo. That is saved for both people. A new source starts at the default focus point. While new versions are made, Home shows the last finished one.
 
 Automatic cropping without a focus point was tested and rejected, because it cut off heads. Without a photo, the band gets a plain tile with its name.
 

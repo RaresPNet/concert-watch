@@ -96,7 +96,7 @@ const ACTIONS = new Map<string, (env: Env, userId: string, form: FormData) => Pr
 		'/concerts/bands/photos/failed',
 		async (env, userId, form) => {
 			const header = form.get('header');
-			await failed(env, userId, Number(form.get('id')), header === null ? null : String(header));
+			await failed(env, userId, Number(form.get('id')), header === null ? null : String(header), form.has('upload'));
 			return new Response(null, { status: 204 });
 		},
 	],
@@ -143,7 +143,7 @@ function backToBands(form: FormData, query: Record<string, string>, anchor = '')
 }
 
 export default {
-	async fetch(request: Request, env: Env): Promise<Response> {
+	async fetch(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
 		const url = new URL(request.url);
 		// The connector's key never travels over plain http on the internet.
 		const safe = url.protocol === 'https:' || url.hostname === LOCAL_HOST;
@@ -181,7 +181,11 @@ export default {
 		if (url.pathname === '/concerts/bands/photos/upload') {
 			if (request.method !== 'POST' || request.headers.get('origin') !== url.origin) return notFound();
 			const userId = await sessionUser(env, request);
-			return userId ? upload(env, userId, request, url.searchParams) : Response.json({ goto: '/concerts' }, { status: 401 });
+			if (!userId) return Response.json({ goto: '/concerts' }, { status: 401 });
+			const stored = upload(env, userId, request, url.searchParams);
+			// Also when the browser ends the request, so that an image that has arrived is kept.
+			ctx?.waitUntil(stored);
+			return stored;
 		}
 		if (url.pathname === '/concerts/bands/photos/missing') {
 			if (request.method !== 'GET') return notFound();

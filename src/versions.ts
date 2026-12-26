@@ -3,7 +3,8 @@
 
 import { imageAddress } from './photos';
 
-const DAY = 24 * 60 * 60 * 1000;
+const HOUR = 60 * 60 * 1000;
+const DAY = 24 * HOUR;
 
 /** The focus point of design/photo-treatment.js, which a new source starts with. */
 const FOCUS_X = 0.5;
@@ -157,7 +158,7 @@ async function missing(env: Env, userId: string, only: number | null = null) {
 	});
 }
 
-/** The short list that a page works through, or one band of it. A band that failed is left out for a day. */
+/** The short list that a page works through, or one band of it. A band that failed is left out for a while. */
 export async function toMake(env: Env, userId: string, only: number | null = null) {
 	const now = Date.now();
 	return (await missing(env, userId, only))
@@ -174,10 +175,11 @@ export async function toMake(env: Env, userId: string, only: number | null = nul
 }
 
 /**
- * A browser could not make a band's versions. With `header`, the square loaded and that header did not: the
- * band then counts as one without a header for a month.
+ * A browser could not make a band's versions, and waits a day. With `upload`, only an upload failed, and it
+ * waits an hour. With `header`, the square loaded and that header did not: the band then counts as one without
+ * a header for a month.
  */
-export async function failed(env: Env, userId: string, id: number, header: string | null): Promise<void> {
+export async function failed(env: Env, userId: string, id: number, header: string | null, upload = false): Promise<void> {
 	const own = 'id = ?1 AND EXISTS (SELECT 1 FROM watches WHERE user_id = ?2 AND artist_id = ?1)';
 	const now = Date.now();
 	await (header
@@ -185,7 +187,7 @@ export async function failed(env: Env, userId: string, id: number, header: strin
 				focus_x = CASE WHEN use_square = 0 THEN ${FOCUS_X} ELSE focus_x END,
 				focus_y = CASE WHEN use_square = 0 THEN ${FOCUS_Y} ELSE focus_y END
 			WHERE ${own} AND header = ?4`).bind(id, userId, now + 30 * DAY, header)
-		: env.DB.prepare(`UPDATE artists SET make_after = ?3 WHERE ${own}`).bind(id, userId, now + DAY)
+		: env.DB.prepare(`UPDATE artists SET make_after = ?3 WHERE ${own}`).bind(id, userId, now + (upload ? HOUR : DAY))
 	).run();
 }
 
