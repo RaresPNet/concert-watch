@@ -6,7 +6,7 @@ import { researchJobs, type Research } from './jobs';
 import type { Unopened } from './research';
 import { header, page, progressText, shell } from './page';
 import { BANDS_SCRIPT, CHOOSE_SCRIPT, PROGRESS_SCRIPT, VOLUME_SCRIPT } from './scripts';
-import { allSources, MAX_PAGES, reviewOf, type Said, type Source } from './sources';
+import { allSources, identities, MAX_PAGES, reviewOf, type Said, type Source } from './sources';
 import { checkedText } from './volume';
 import { publicUrl } from './web';
 
@@ -272,8 +272,8 @@ ${explained}</div>`;
 export async function bandsPage(env: Env, userId: string, query: URLSearchParams): Promise<string> {
 	const bands = await watched(env, userId);
 	const research = await researchJobs(env);
-	const others = [...research.values()];
 	const sources = await allSources(env);
+	const others = identities(research, sources);
 	const reviewed = bands.map((band) => ({
 		band,
 		research: research.get(band.id),

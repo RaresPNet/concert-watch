@@ -61,18 +61,25 @@ export function queueResearch(env: Env): D1PreparedStatement {
 	);
 }
 
+/** What one search found, with its job. */
+export type Find = research.Found & { job: number };
+
 /**
  * How far the research of one band has come. `failed` is a job that will not be handed out again.
  * `finds` leaves out what "Not this band" turned down, which is in `wrong`.
  */
-export type Research = research.Researched & {
+export type Research = {
+	id: number;
+	name: string;
 	job: number;
 	input: string;
 	/** The part of the input that says what was wrong, as text. */
 	rejected: string | null;
 	state: 'waiting' | 'done' | 'failed';
 	result: research.Result | null;
-	wrong: research.Researched['finds'];
+	/** Newest first, as is `wrong`. */
+	finds: Find[];
+	wrong: Find[];
 };
 
 /** The latest research job of each band, by the band. */

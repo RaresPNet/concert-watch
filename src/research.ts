@@ -143,8 +143,8 @@ const sameAddress = (url: string) => {
 const samePage = (url: string) => sameAddress(url) + new URL(url).search;
 const plain = (name: string) => name.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim();
 
-/** A band and what its searches found, newest first. The newest says who the band is. */
-export type Researched = { id: number; name: string; finds: (Found & { job: number })[] };
+/** A band and the searches that still say who it is, newest first. */
+export type Researched = { id: number; name: string; searches: Found[] };
 
 /**
  * Why a found result needs a person to look at it closely. Empty means that it looks right.
@@ -175,13 +175,10 @@ export function doubts(band: { id: number; name: string }, result: Found, pages:
 	for (const other of others) {
 		if (other.id === band.id) continue;
 		if (plain(other.name) === plain(band.name)) found.push('Another band here has the same name.');
-		const latest = other.finds.at(0);
-		if (!latest) continue;
-		const theirs = official(latest);
-		if (mbid && latest.mbid?.toLowerCase() === mbid) {
+		if (mbid && other.searches.some((search) => search.mbid?.toLowerCase() === mbid)) {
 			found.push(`${other.name} was given the same MusicBrainz ID.`);
 		}
-		if (home && theirs && sameAddress(home) === sameAddress(theirs)) {
+		if (home && other.searches.map(official).some((url) => url && sameAddress(url) === sameAddress(home))) {
 			found.push(`${other.name} was given the same official site.`);
 		}
 	}

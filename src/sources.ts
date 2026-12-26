@@ -3,8 +3,8 @@
 // `waiting` marks it, and the table does not let a page be both.
 
 import { watched, type Band } from './bands';
-import { researchJobs, type Research } from './jobs';
-import { doubts, pagesOf, type Found, type Known, type Result } from './research';
+import { researchJobs, type Find, type Research } from './jobs';
+import { doubts, pagesOf, type Found, type Known, type Researched, type Result } from './research';
 import { openPage, publicUrl } from './web';
 
 export type Source = {
@@ -57,15 +57,27 @@ export async function allSources(env: Env): Promise<Map<number, Source[]>> {
 }
 
 /**
+ * The searches that still say who a band is, newest first: those with a page that nobody removed.
+ * "Not this band" removes them all, so after it only a page that was approved or pasted again counts.
+ */
+function identity({ finds, wrong }: Research, sources: Source[]): Find[] {
+	const kept = new Map(sources.map((source) => [source.url, counts(source)]));
+	return [...finds, ...wrong].filter((search) => pagesOf(search).some((page) => kept.get(page.url) ?? true));
+}
+
+/** Every researched band, to compare one with the others. */
+export const identities = (research: Map<number, Research>, sources: Map<number, Source[]>): Researched[] =>
+	[...research.values()].map((one) => ({ id: one.id, name: one.name, searches: identity(one, sources.get(one.id) ?? []) }));
+
+/**
  * Where the review of one band stands. The screen and "Approve all" both ask this, so they cannot
  * disagree about what looks right.
  */
-export function reviewOf(band: Band, research: Research | undefined, others: Research[], sources: Source[]) {
+export function reviewOf(band: Band, research: Research | undefined, others: Researched[], sources: Source[]) {
 	const finds = research?.finds ?? [];
-	const removed = sources.filter((source) => !counts(source));
+	const searches = research ? identity(research, sources) : [];
 	// The newest search says who the band is, unless a person removed every page it gave.
-	const gone = new Set(removed.map((source) => source.url));
-	const latest = finds.find((result) => pagesOf(result).some((page) => !gone.has(page.url))) ?? finds.at(0);
+	const latest = finds.find((search) => searches.includes(search)) ?? finds.at(0);
 	// The newest search that gave a page says what is known about it.
 	const known = new Map<string, Known>();
 	for (const result of finds) {
@@ -83,12 +95,12 @@ export function reviewOf(band: Band, research: Research | undefined, others: Res
 	// What one press adds: never a page that Claude could not open, unless a person pasted it.
 	const openable = suggestions.filter((page) => !page.could_not_open);
 	const approvable = [...openable, ...pasted];
-	const beside = new Set([...approved, ...suggestions.filter((page) => page.earlier)].map((page) => page.url));
-	// Also a search that was called wrong, when a page of it was approved again.
-	const before = [...finds.slice(finds.indexOf(latest!) + 1), ...(research?.wrong ?? [])];
-	const earlier = before.filter((result) => pagesOf(result).some((page) => beside.has(page.url)));
-	// Of a watched band, only undecided suggestions can be doubtful.
-	const doubtful = approved.length ? suggestions : [...(latest?.pages ?? []), ...suggestions];
+	// Not one that is left with only suggestions that the newest search gave too.
+	const beside = new Set([...sources.filter(counts), ...suggestions.filter((page) => page.earlier)].map((page) => page.url));
+	const earlier = searches.filter((search) => search !== latest && pagesOf(search).some((page) => beside.has(page.url)));
+	// Of a watched band, only pages that wait for a decision can be doubtful, also when they were pasted.
+	const waiting = [...suggestions, ...pasted.flatMap((source) => known.get(source.url) ?? [])];
+	const doubtful = approved.length ? waiting : [...(latest?.pages ?? []), ...suggestions];
 	const reasons = latest && doubtful.length ? doubts(band, latest, doubtful, earlier, others) : [];
 	if (latest && !reasons.length && !approvable.length && !approved.length) reasons.push('No page is left to approve.');
 	// What a person left undecided when approving another page is not new.
@@ -119,7 +131,7 @@ export function reviewOf(band: Band, research: Research | undefined, others: Res
 		searching,
 		approved,
 		pasted,
-		removed,
+		removed: sources.filter((source) => !counts(source)),
 		suggestions,
 		/** What "Approve" approves. */
 		approvable,
@@ -171,8 +183,8 @@ function shown<T extends { url: string }>(form: FormData, id: number, pages: T[]
 export async function approveAll(env: Env, userId: string, form: FormData): Promise<number> {
 	const seen = new Set(form.getAll('seen'));
 	const research = await researchJobs(env);
-	const others = [...research.values()];
 	const sources = await allSources(env);
+	const others = identities(research, sources);
 	const statements = (await watched(env, userId)).flatMap((band) => {
 		const job = research.get(band.id)?.job;
 		if (!job || !seen.has(`${band.id}:${job}`)) return [];

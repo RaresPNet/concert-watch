@@ -1174,7 +1174,7 @@ describe('"Search again"', { timeout: 30_000 }, () => {
 		});
 	});
 
-	describe('of a band that is watched already', () => {
+	describe('of a band with pages that are watched or waiting', () => {
 		const NEW = 'https://other.example.com/list';
 		const extra = { kind: 'promoter_or_venue', url: NEW, reason: 'Lists a show.' };
 		const wrong = { ...found('other', '33333333-2222-4333-8444-555555555555'), summary: 'Another artist.' };
@@ -1182,8 +1182,8 @@ describe('"Search again"', { timeout: 30_000 }, () => {
 			await press('Quiet Circuit', 'search-again');
 			await answer(result);
 		};
-		const doubted = async () =>
-			[...((await row('Quiet Circuit')).match(/<ul class="doubts">[\s\S]*?<\/ul>/)?.[0] ?? '').matchAll(/<li>([^<]*)/g)].map((item) => item[1]);
+		const doubted = async (name = 'Quiet Circuit') =>
+			[...((await row(name)).match(/<ul class="doubts">[\s\S]*?<\/ul>/)?.[0] ?? '').matchAll(/<li>([^<]*)/g)].map((item) => item[1]);
 		const DIFFERENT = [
 			'An earlier search did not give the same MusicBrainz ID, so the pages may be of different artists.',
 			'An earlier search gave another official site.',
@@ -1239,6 +1239,54 @@ describe('"Search again"', { timeout: 30_000 }, () => {
 			// Without that page, the searches that were called wrong do not count.
 			await press('Quiet Circuit', 'remove-page', tour);
 			expect(await row('Quiet Circuit')).toContain('Looks right');
+		});
+
+		it.each([[1], [2]])('warns also when all pages of the first search were pasted, %s in number', async (count) => {
+			const pages = found().pages.slice(0, count);
+			await answer({ ...found(), pages: count === 1 ? [{ ...pages[0], could_not_open: { found_on: 'A database' } }] : pages });
+			for (const page of pages) await add('Quiet Circuit', page.url);
+			await again(wrong);
+			expect(await row('Quiet Circuit')).toContain('Needs a look');
+			expect(await doubted()).toEqual(DIFFERENT);
+			expect(await show('?show=review')).not.toContain('action="/concerts/bands/approve-all"');
+		});
+
+		it('still warns when the pages of another artist were pasted beside watched ones', async () => {
+			await answer();
+			await press('Quiet Circuit', 'approve');
+			await again(wrong);
+			for (const page of wrong.pages) await add('Quiet Circuit', page.url);
+			expect(await row('Quiet Circuit')).toContain('Needs a look');
+			expect(await doubted()).toEqual(DIFFERENT);
+		});
+
+		const SAME = ['Quiet Circuit was given the same MusicBrainz ID.', 'Quiet Circuit was given the same official site.'];
+		it.each([
+			['the same', found(), '', found(), SAME],
+			['a page without an ID or a site', { ...found(), mbid: undefined, pages: [extra] }, 'approve', found(), SAME],
+			['another artist, undecided', wrong, '', found(), SAME],
+			['another artist, undecided too', wrong, '', wrong, SAME],
+			['another artist, pasted', wrong, 'paste', wrong, SAME],
+			['another artist, removed', wrong, 'remove', found(), SAME],
+			['another artist, removed, which the other band is', wrong, 'remove', wrong, []],
+			['nothing yet after "Not this band", with one page approved again', null, 'approve again', found(), SAME],
+			['nothing yet after "Not this band"', null, '', found(), []],
+		])('is compared with another band when the second search gave %s', async (_what, second, then, theirs, expected) => {
+			await pick('Soft Relay');
+			await answer();
+			await press('Quiet Circuit', 'approve');
+			const held = (await nextJob(env))!;
+			if (second) await again(second);
+			else await press('Quiet Circuit', 'not-this-band');
+			if (then === 'approve') await press('Quiet Circuit', 'approve');
+			if (then === 'approve again') await press('Quiet Circuit', 'approve-page', tour);
+			for (const { url } of wrong.pages) {
+				if (then === 'paste') await add('Quiet Circuit', url);
+				if (then === 'remove') await press('Quiet Circuit', 'remove-page', url);
+			}
+			expect(await finishJob(env, held.job_id, theirs)).toBeNull();
+			expect(await doubted('Soft Relay')).toEqual(expected);
+			expect(await row('Soft Relay')).toContain(expected.length ? 'Needs a look' : 'Looks right');
 		});
 
 		it('says that there is a new page when nothing speaks against it', async () => {
