@@ -187,6 +187,56 @@ input[type=search], input[type=url], #add input {
 	gap: 8px;
 	min-width: 0;
 }
+/* The heart of a band that both watch. It keeps its size beside a long name. */
+.heart {
+	position: relative;
+	display: inline-block;
+	flex: none;
+	margin-left: 0.3em;
+	color: var(--accent);
+}
+.heart[hidden] {
+	display: none;
+}
+.heart svg, a.filter svg {
+	width: 0.9em;
+	height: 0.9em;
+	vertical-align: -0.05em;
+	fill: currentColor;
+}
+.who .heart {
+	margin-left: 0;
+}
+.pick .heart {
+	margin-left: -8px;
+}
+main a.filter:not([aria-current]) svg {
+	color: var(--accent);
+}
+.columns.theirs, .theirs .row {
+	grid-template-columns: minmax(0, 4fr) minmax(0, 3fr) minmax(0, 4fr) 5rem;
+}
+.theirs form, .theirs form ~ span, .theirs .loud ~ span {
+	justify-self: end;
+}
+/* The other person's volume: a number and a bar, which is no control. */
+.loud {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+}
+.number {
+	min-width: 3ch;
+	font: 14px var(--mono);
+}
+.meter {
+	flex: 1;
+	height: 4px;
+	background: linear-gradient(to right, var(--accent) calc(var(--v) * 1%), var(--track) 0);
+}
+[data-quiet] .meter {
+	opacity: 0.4;
+}
 /* The two tones lie on each other, and the row says which one shows. */
 .photo {
 	display: grid;
@@ -569,8 +619,14 @@ button.speaker {
 	.fold:not([inert]) {
 		margin-bottom: -8px;
 	}
-	.volume {
+	.volume, .loud {
 		grid-column: 1 / -1;
+	}
+	.theirs .row {
+		grid-template-columns: minmax(0, 1fr) auto;
+	}
+	.theirs .loud ~ * {
+		grid-area: 1 / 2;
 	}
 	.remove {
 		grid-area: 1 / 2;

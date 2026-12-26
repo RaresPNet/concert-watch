@@ -51,7 +51,7 @@ The screenshots establish the type style. The named font families, sizes and sec
 
 | Element | Visual treatment and behavior |
 | --- | --- |
-| Signed-in header | **Hello, Rareș** or **Hello, Paula** at left. **Home** and **Bands** at right, with a thin pink underline under the active view. A pending Review entry can appear during setup or when decisions are waiting. On phones, use two bottom tabs for Home and Bands. |
+| Signed-in header | **Hello, Rareș** or **Hello, Paula** at left. **Home**, **Bands** and the other person's name, which leads to their bands, at right, with a thin pink underline under the active view. A pending Review entry can appear during setup or when decisions are waiting. On phones, use two bottom tabs for Home and Bands. |
 | Main action | Flat dusty pink with dark text, compact corners and an explicit verb. Outlined and underlined actions sit one level below it. |
 | Playlist row | Small photo, strong artist name and aligned data columns. Thin rules and consistent padding let 20–50 artists scan as a list. A pink heart after the name means both people follow that artist. |
 | Player controls | Previous `\|◀`, round pink Play `▶` and Next `▶\|`. Use icons alone visually, with accessible names **Previous concert**, **Open concert** and **Next concert**. |

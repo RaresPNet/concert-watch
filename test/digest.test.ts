@@ -234,7 +234,7 @@ describe('dates to check', () => {
 		await sendDigest(env);
 		const address = new URL(sent()[0].text.match(/https:\S+open=\S+/)![0]);
 		expect([address.pathname, address.hash]).toEqual(['/concerts/bands', '#band-1']);
-		const row = (await bandsPage(env, 'owner', 'Rareș', address.searchParams)).split('id="band-1"')[1];
+		const row = (await bandsPage(env, 'owner', { name: 'Rareș', other: { name: 'Paula', id: null } }, address.searchParams)).split('id="band-1"')[1];
 		expect(row).toContain('aria-expanded="true"');
 		expect(row).toContain('Sibiu');
 	});

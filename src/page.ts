@@ -1,20 +1,26 @@
 import { FAVICON, FAVICON_PNG, LOGO, MOTION } from './brand';
 import type { Import } from './import';
-import type { Name } from './people';
+import type { Name, Person } from './people';
 import { EYE_SCRIPT } from './scripts';
 import { BANDS_STYLE, PLAYER_STYLE } from './style';
 
-export type View = 'Home' | 'Bands';
+/** A person's name is the view of their bands, or of the preview of Paula's welcome page. */
+export type View = 'Home' | 'Bands' | Name;
 
 const LINKS: [View, string][] = [
 	['Home', '/concerts'],
 	['Bands', '/concerts/bands'],
 ];
 
-/** With `invite`, the menu also has "Paula": the preview of her welcome page. */
-export function page(view: View, name: Name, content: string, invite = false): string {
-	const items: [string, string][] = invite ? [...LINKS, ['Paula', '/concerts/paula']] : LINKS;
-	const links = items.map(([name, path]) => `<a href="${path}"${name === view ? ' aria-current="page"' : ''}>${name}</a>`);
+/**
+ * The menu's third item has the other person's name and leads to their bands, once they have
+ * connected. Before that, Rareș has "Paula" there: the preview of her welcome page.
+ */
+export function page(view: View, { name, other }: Person, content: string): string {
+	const items: [string, string][] = [...LINKS];
+	if (other.id) items.push([other.name, '/concerts/theirs']);
+	else if (name === 'Rareș') items.push(['Paula', '/concerts/paula']);
+	const links = items.map(([label, path]) => `<a href="${path}"${label === view ? ' aria-current="page"' : ''}>${label}</a>`);
 	return shell(view, `${header(name, `<nav>${links.join('')}</nav>`)}\n<main>\n${content}</main>`);
 }
 

@@ -7,7 +7,7 @@ import { importOf, type Import } from './import';
 import { researchJobs, type Research } from './jobs';
 import { withoutName, type Unopened } from './research';
 import { header, page, PROBLEMS, progressText, shell } from './page';
-import type { Name } from './people';
+import type { Name, Person } from './people';
 import { photoMayCome } from './photos';
 import { BANDS_SCRIPT, CHOOSE_SCRIPT, PHOTO_SCRIPT, PLAYER_SCRIPT, PROGRESS_SCRIPT, VOLUME_SCRIPT, WELCOME_SCRIPT } from './scripts';
 import { allSources, approvedPages, identities, MAX_PAGES, reviewOf, type Said, type Source } from './sources';
@@ -22,6 +22,17 @@ const progress = (state: Import) => `<p id="progress" role="status">${progressTe
 `;
 
 const CONNECTED = '<p class="status">Spotify connected</p>\n';
+
+const HEART = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21C5 15.5 2 12 2 8a5 5 0 0 1 10-1.5A5 5 0 0 1 22 8c0 4-3 7.5-10 13z"/></svg>';
+
+/**
+ * The heart after the name of a band that someone else watches too: `said` is its text for screen
+ * readers. Beside the name and not in it, where scripts read the name.
+ */
+const heart = (said: string, attributes = '') => `<span class="heart"${attributes}>${HEART}<span class="unseen">${said}</span></span>`;
+
+/** The bands that the other person watches. None before they have connected. */
+const bandsOf = async (env: Env, other?: Person['other']) => (other?.id ? watched(env, other.id) : []);
 
 /** What the preview shows while the secret is not stored. Paula never sees it. */
 const NO_MESSAGE = `<p class="message placeholder">No message yet. Write it in welcome-message.txt, then run (in Git Bash or Command Prompt):
@@ -60,12 +71,12 @@ ${script}${preview ? `<p class="status">Preview of what Paula sees. ${other}</p>
 	);
 }
 
-export async function homeContent(env: Env, userId: string): Promise<string> {
+export async function homeContent(env: Env, userId: string, other?: Person['other']): Promise<string> {
 	const state = await importOf(env, userId);
 	if (!state) return CONNECTED;
 	const bands = await watched(env, userId);
 	// Also while a sync is unfinished.
-	if (bands.length) return player(env, bands);
+	if (bands.length) return player(env, bands, other?.name, new Set((await bandsOf(env, other)).map((band) => band.id)));
 	if (state.phase !== 'done') return CONNECTED + progress(state);
 	const count = (await env.DB.prepare(
 		`SELECT count(*) AS artists, coalesce(sum(followed), 0) AS followed, count(nullif(saved_songs, 0)) AS saved,
@@ -111,7 +122,7 @@ async function nextCheck(env: Env, bands: Band[]): Promise<string> {
 }
 
 /** The queue of concerts, and the one that is selected. The address names it, so that a reload keeps it. */
-async function player(env: Env, bands: Band[]): Promise<string> {
+async function player(env: Env, bands: Band[], other: Name | undefined, theirs: Set<number>): Promise<string> {
 	const all = await concerts(env);
 	const queue = bands
 		.flatMap((band) =>
@@ -122,6 +133,7 @@ async function player(env: Env, bands: Band[]): Promise<string> {
 	const shown = queue.map(({ band, same, date }, index) => {
 		const key = `${band.id}-${date}`;
 		const name = escape(band.name);
+		const mark = theirs.has(band.id) ? heart(`${other} watches this too`) : '';
 		const days = concertDays(same[0]);
 		const cities = same.map(placeOf).join(', ');
 		const found = same.flatMap((one) => one.found ?? []);
@@ -140,7 +152,7 @@ async function player(env: Env, bands: Band[]): Promise<string> {
 		return {
 			now: `<section class="now" data-key="${key}" data-play="${escape(webAddress(same[0].sources[0].url))}" data-said="${name}, ${days}, ${escape(cities)}"${hidden}>
 <p class="label">Now playing</p>
-<div><h1>${name}</h1>
+<div><h1>${name}${mark}</h1>
 <p class="when">${days}</p>
 ${places.join('\n')}</div>
 </section>`,
@@ -149,7 +161,7 @@ ${places.join('\n')}</div>
 <div class="line" aria-hidden="true"></div>
 <p class="ends"><span>Found${first === null ? '' : ` ${dayOf(first)}`}</span><span>Concert ${days}</span></p>
 </div>`,
-			item: `<li><a href="#concert-${key}" data-key="${key}"${index ? '' : ' aria-current="true"'}><span class="day">${days}</span> <span><span class="name">${name}</span> <span class="city">${escape(cities)}</span></span></a></li>`,
+			item: `<li><a href="#concert-${key}" data-key="${key}"${index ? '' : ' aria-current="true"'}><span class="day">${days}</span> <span><span class="name">${name}${mark}</span> <span class="city">${escape(cities)}</span></span></a></li>`,
 		};
 	});
 	const play = webAddress(queue[0].same[0].sources[0].url);
@@ -250,21 +262,23 @@ const ASK = `<dialog id="ask" aria-labelledby="ask-title" aria-describedby="ask-
 </dialog>`;
 
 /** A row of the choose screen. With no artist it is the empty row that "Add band" fills in. */
-function chooseRow(artist?: Suggestion): string {
+function chooseRow(other: Name, artist?: Suggestion, shared = false): string {
 	const id = artist?.spotify_id ?? '';
 	const name = escape(artist?.name ?? '');
 	const volume = artist?.volume ?? 0;
 	const field = (key: string) => (artist ? ` name="${key}:${escape(id)}"` : ` data-field="${key}"`);
 	const box = artist ? ` id="pick-${escape(id)}"` : '';
+	// The empty row has a hidden one, which the script shows.
+	const mark = shared || !artist ? heart(`${other} watches this too`, artist ? '' : ' hidden') : '';
 	return `<li class="row" data-id="${escape(id)}">
-<span class="who"><input type="checkbox"${box} name="pick" value="${escape(id)}" autocomplete="off"><label class="pick"${artist ? ` for="pick-${escape(id)}"` : ''}>${photo(artist?.photo ?? null)}<span class="name">${name}</span>${artist?.followed ? ' <span class="tag">Followed</span>' : ''}</label></span>
+<span class="who"><input type="checkbox"${box} name="pick" value="${escape(id)}" autocomplete="off"><label class="pick"${artist ? ` for="pick-${escape(id)}"` : ''}>${photo(artist?.photo ?? null)}<span class="name">${name}</span>${mark}${artist?.followed ? ' <span class="tag">Followed</span>' : ''}</label></span>
 <span class="why">${artist ? why(artist) : 'Added by name'}</span>
 ${slider(field('volume'), artist?.name ?? '', volume)}
 <input type="hidden"${field('name')} value="${name}"><input type="hidden"${field('was')} value="${volume}">
 </li>`;
 }
 
-export async function choosePage(env: Env, userId: string, name: Name, query: URLSearchParams): Promise<string> {
+export async function choosePage(env: Env, userId: string, { name, other }: Person, query: URLSearchParams): Promise<string> {
 	const state = await importOf(env, userId);
 	const top = header(name, '<p class="connected">✓ Spotify connected</p>');
 	const back = '<a href="/concerts/bands">Back to Bands</a>';
@@ -278,6 +292,7 @@ export async function choosePage(env: Env, userId: string, name: Name, query: UR
 	if (onlyNew && !artists.length) {
 		return shell('Choose bands', `${top}\n<main>\n<p>Nothing new since your last sync.</p>\n<p>${back}</p>\n</main>`);
 	}
+	const theirs = new Set((await bandsOf(env, other)).map((band) => band.spotify_id));
 	const since = onlyNew ? '<p>New since your last sync. <a href="/concerts/choose">Show all suggestions</a></p>\n' : '';
 	return shell(
 		'Choose bands',
@@ -295,7 +310,7 @@ ${since}<div class="tools">
 <form id="choose" method="post" action="/concerts/choose">
 ${columns('', ['Artist', 'Tick the bands you want to watch.'], ['Why'], ['Starting volume'])}
 <ul class="bands">
-${artists.map(chooseRow).join('\n')}
+${artists.map((artist) => chooseRow(other.name, artist, theirs.has(artist.spotify_id))).join('\n')}
 </ul>
 <div class="bar">
 <span id="count" role="status"></span>
@@ -303,7 +318,7 @@ ${artists.map(chooseRow).join('\n')}
 <button class="button" id="start" disabled>Start watching</button>
 </div>
 </form>
-<template id="row">${chooseRow()}</template>
+<template id="row">${chooseRow(other.name)}</template>
 </main>
 ${volumeScript()}
 <script>${PHOTO_SCRIPT}</script>
@@ -582,7 +597,7 @@ async function syncSpotify(env: Env, userId: string): Promise<string> {
 		: '<form method="post" action="/concerts/sync"><button class="plain">Sync Spotify</button></form>';
 }
 
-export async function bandsPage(env: Env, userId: string, person: Name, query: URLSearchParams, invite = false): Promise<string> {
+export async function bandsPage(env: Env, userId: string, person: Person, query: URLSearchParams): Promise<string> {
 	const sync = await syncSpotify(env, userId);
 	const bands = await watched(env, userId);
 	const research = await researchJobs(env);
@@ -590,6 +605,7 @@ export async function bandsPage(env: Env, userId: string, person: Name, query: U
 	const dates = await concerts(env);
 	const progress = await progressOfPages(env);
 	const volumes = await loudness(env);
+	const theirs = new Set((await bandsOf(env, person.other)).map((band) => band.id));
 	const others = identities(research, sources);
 	const reviewed = bands.map((band) => ({
 		band,
@@ -597,10 +613,13 @@ export async function bandsPage(env: Env, userId: string, person: Name, query: U
 		review: reviewOf(band, research.get(band.id), others, sources.get(band.id) ?? []),
 	}));
 	const waiting = reviewed.filter(({ review }) => review.waiting);
-	// The filter goes away with the last band that waits.
-	const show = query.get('show') === 'review' && waiting.length ? 'review' : '';
+	const common = reviewed.filter(({ band }) => theirs.has(band.id));
+	// A filter goes away with its last band.
+	const filters = { review: waiting, common };
+	const asked = query.get('show');
+	const show = (asked === 'review' || asked === 'common') && filters[asked].length ? asked : '';
 	const open = Number(query.get('open'));
-	const listed = show ? waiting : reviewed;
+	const listed = show ? filters[show] : reviewed;
 	const message = said(query);
 	const inRow = listed.some(({ band }) => band.id === open);
 	// A band that has left the list is named with its message.
@@ -616,8 +635,8 @@ export async function bandsPage(env: Env, userId: string, person: Name, query: U
 		let { status } = review;
 		if (status === 'No dates yet' && next) status = `${concertDays(next)} · ${escape(placeOf(next))}`;
 		else if (status === 'No dates yet' && unsure) status = `${unsure} unconfirmed ${unsure === 1 ? 'date' : 'dates'}`;
-		return `<li class="row" data-id="${id}" id="band-${id}"${review.waiting ? ' data-waiting' : ''}>
-<span class="who"><button type="button" class="open" aria-expanded="${opened}" aria-controls="detail-${id}" aria-label="Sources of ${escape(name)}">›</button>${photo(band.photo, photoMayCome(band.spotify_id, band.photo_after))}<span class="name">${escape(name)}</span></span>
+		return `<li class="row" data-id="${id}" id="band-${id}"${review.waiting ? ' data-waiting' : ''}${theirs.has(id) ? ' data-common' : ''}>
+<span class="who"><button type="button" class="open" aria-expanded="${opened}" aria-controls="detail-${id}" aria-label="Sources of ${escape(name)}">›</button>${photo(band.photo, photoMayCome(band.spotify_id, band.photo_after))}<span class="name">${escape(name)}</span>${theirs.has(id) ? heart(`${person.other.name} watches this too`) : ''}</span>
 <span class="why${status === review.status || !next ? '' : ' next'}">${status}</span>
 ${slider('', name, volume, band.muted === 1)}
 <button type="button" class="x remove" aria-label="Remove ${escape(name)}" title="Remove">${CROSS}</button>
@@ -628,7 +647,7 @@ ${panel(userId, band, research, review, show, opened ? message : '', opened && q
 	});
 	const right = waiting.filter(({ review }) => review.status === 'Looks right');
 	const approveAll =
-		show && right.length
+		show === 'review' && right.length
 			? `<form method="post" action="/concerts/bands/approve-all">${hidden({ show })}${right.map(({ band, research, review }) => hidden({ seen: `${band.id}:${research!.job}` }) + shownPages(band.id, review.approvable)).join('')}<button class="button">Approve all that look right (<span id="right">${right.length}</span>)</button></form>\n`
 			: '';
 	const filter = (href: string, current: boolean, content: string) =>
@@ -636,7 +655,7 @@ ${panel(userId, band, research, review, show, opened ? message : '', opened && q
 	const list = bands.length
 		? `<div class="tools">
 ${filter('/concerts/bands', !show, `All <span id="total">${bands.length}</span>`)}
-${waiting.length ? `${filter('/concerts/bands?show=review', !!show, `To review <span id="waiting">${waiting.length}</span>`)}\n` : ''}<input type="search" id="find" placeholder="Find a band" aria-label="Find a band" autocomplete="off">
+${common.length ? `${filter('/concerts/bands?show=common', show === 'common', `${HEART} In common <span id="common">${common.length}</span>`)}\n` : ''}${waiting.length ? `${filter('/concerts/bands?show=review', show === 'review', `To review <span id="waiting">${waiting.length}</span>`)}\n` : ''}<input type="search" id="find" placeholder="Find a band" aria-label="Find a band" autocomplete="off">
 <a href="/concerts/choose">+ Add band</a>
 ${sync}
 </div>
@@ -654,5 +673,36 @@ ${volumeScript()}
 <p><a class="button" href="/concerts/choose">Choose bands to watch</a></p>
 ${sync}
 `;
-	return page('Bands', person, `<h1>Bands</h1>\n${list}`, invite);
+	return page('Bands', person, `<h1>Bands</h1>\n${list}`);
+}
+
+/** The bands of the other person, loudest first. All that can be done here is to add one to the own list. */
+export async function theirsPage(env: Env, userId: string, person: Person, query: URLSearchParams): Promise<string | null> {
+	const { name, id } = person.other;
+	if (!id) return null;
+	const bands = await watched(env, id);
+	const mine = new Set((await watched(env, userId)).map((band) => band.id));
+	const dates = await concerts(env);
+	const added = Number(query.get('added'));
+	const rows = bands.map((band) => {
+		const next = (dates.get(band.id) ?? []).find((concert) => concert.status === 'confirmed');
+		const shared = mine.has(band.id);
+		let action = `<form method="post" action="/concerts/theirs">${hidden({ id: band.id })}<button class="plain" aria-label="Add ${escape(band.name)}">Add</button></form>`;
+		if (shared) action = band.id === added ? '<span class="muted" role="status">Added</span>' : '<span></span>';
+		return `<li class="row" data-id="${band.id}" id="band-${band.id}">
+<span class="who">${photo(band.photo)}<span class="name">${escape(band.name)}</span>${shared ? heart('You watch this too') : ''}</span>
+<span class="why${next ? ' next' : ''}">${next ? `${concertDays(next)} · ${escape(placeOf(next))}` : 'No dates yet'}</span>
+<span class="loud"${band.muted ? ' data-quiet' : ''}><span class="number">${band.volume}</span><span class="meter" style="--v:${band.volume}" aria-hidden="true"></span>${band.muted ? '<span class="muted">Muted</span>' : ''}</span>
+${action}
+</li>`;
+	});
+	const list = bands.length
+		? `${columns(' theirs', ['Artist', `The bands that ${name} watches.`], ['Next concert', 'The next confirmed date.'], ['Volume', `How loud ${name} has set the band.`])}
+<ul class="bands theirs">
+${rows.join('\n')}
+</ul>
+<script>${PHOTO_SCRIPT}</script>
+`
+		: `<p>${name} watches no band yet.</p>\n`;
+	return page(name, person, `<h1>${name}'s bands</h1>\n${list}`);
 }
