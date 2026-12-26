@@ -1,7 +1,7 @@
 // What a page says about concerts: its text in paragraphs. Each date is in a paragraph with only what the
 // page's structure ties to it, so that a city can never slip to the next concert.
 
-import { dates, fold, iso, type Found } from './dates';
+import { dates, fold, iso, isMonth, type Found } from './dates';
 
 /** The paragraphs of a page, with their dates. */
 export type Paragraph = { text: string; dates: Found[] };
@@ -230,16 +230,52 @@ const AFTER = 20;
 /** Paragraphs kept around each date when that is still too long. */
 const AROUND = 3;
 const MAX_TEXT = 30_000;
-// A list under the name of a month gives only the days.
-const MONTH_AND_YEAR = /\b(?:jan|ian|feb|mar|apr|may|mai|iun|jun|iul|jul|aug|sep|oct|nov|noi|dec)[a-z]*[\s,.]{1,3}20\d\d\b/;
+/** A year, and what makes it the year of a copyright line. */
+const YEARS = /(?<!\d)20\d\d(?!\d)/g;
+const COPYRIGHT = /©|\(c\)|copyright|rights reserved|drepturi/;
+const DAY_ALONE = /(?:^|\n)\W*\d{1,2}(?![\d:.])/;
 
-const over = (date: Found, today: string) =>
-	date.sure && (date.end ?? iso(date.year!, date.month, date.day)) < today;
+/** Whether a line can be the heading of a list with only days, such as "February" or "Shows in February". */
+function hasMonth(line: string): boolean {
+	const names = line.match(/[a-z]+/g) ?? [];
+	return isMonth(names[0]) || isMonth(names.at(-1));
+}
+
+/** Whether a folded text, without the dates that the app can read, may still hold a coming one. */
+const mayHold = (text: string, today: string) =>
+	text.split('\n').some((line) => {
+		if (!COPYRIGHT.test(line) && line.match(YEARS)?.some((year) => year >= today.slice(0, 4))) return true;
+		return hasMonth(line) || [...line.matchAll(/([a-z]+)[ .,]{1,3}\d/g)].some(([, name]) => isMonth(name));
+	});
+
+/** Whether a date is certainly over. Of one that can be read in two ways, only the year is certain. */
+function over({ year, month, day, end, sure }: Found, today: string): boolean {
+	if (!year) return false;
+	if (sure) return (end ?? iso(year, month, day)) < today;
+	return Math.max(year, Number(end?.slice(0, 4) ?? 0)) < Number(today.slice(0, 4));
+}
+
+/** What a paragraph is worth: `keep` when not all of it is over, `date` when it can hold a coming date. */
+function worth({ text, dates: found }: Paragraph, today: string): { keep: boolean; date: boolean } {
+	if (found.some((date) => !over(date, today))) return { keep: true, date: true };
+	// Most lines of a page have no number, and only a short one can be a heading with a month.
+	if (!found.length && !/\d/.test(text)) return { keep: true, date: text.length <= 40 && fold(text).split('\n').some(hasMonth) };
+	let rest = fold(text);
+	// From the last to the first, so that the places stay right.
+	if (found.length) for (const date of dates(rest).reverse()) rest = `${rest.slice(0, date.at)}x${rest.slice(date.to)}`;
+	const date = mayHold(rest, today) || (found.length > 0 && DAY_ALONE.test(rest));
+	return { keep: date || !found.length, date };
+}
 
 /** The part of a page about concerts from today on. Empty when it shows no date. */
 export function textToRead(all: Paragraph[], today: string): string {
-	const left = all.filter(({ dates: found }) => !found.length || !found.every((date) => over(date, today)));
-	const dated = left.flatMap((one, index) => (one.dates.length || (/20\d\d/.test(one.text) && MONTH_AND_YEAR.test(fold(one.text))) ? [index] : []));
+	const left: Paragraph[] = [];
+	const dated: number[] = [];
+	for (const one of all) {
+		const { keep, date } = worth(one, today);
+		if (date) dated.push(left.length);
+		if (keep) left.push(one);
+	}
 	if (!dated.length) return '';
 	let kept = left.slice(Math.max(0, dated[0] - BEFORE), dated.at(-1)! + AFTER + 1);
 	const length = kept.reduce((sum, one) => sum + one.text.length + 2, 0);

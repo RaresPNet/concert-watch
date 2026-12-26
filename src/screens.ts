@@ -226,7 +226,7 @@ function progressNote(progress: Progress | undefined, count: number): string {
 	if (state === 'trying') return `Not read yet.${again}`;
 	if (state === 'unopened') return `Could not be opened.${again}`;
 	const opened = `Opened on ${dayOf(opened_at!)}.`;
-	if (state === 'empty') return `${opened} Its text has no coming dates. It may load them with a script.`;
+	if (state === 'empty') return `${opened} The app found no coming dates in its text. It may load them with a script.`;
 	if (job === 'waiting') return `${opened} Claude is reading the dates.`;
 	if (job === 'failed') return `${opened} Claude did not finish reading it.`;
 	return `Read on ${dayOf(opened_at!)}: ${count} ${count === 1 ? 'date' : 'dates'}.`;
