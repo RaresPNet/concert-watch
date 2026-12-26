@@ -1,7 +1,8 @@
 // The concerts of the bands: opening approved pages one after another, and what the pages say together.
 
+import { render, type NoAnswer } from './browser';
 import { fold } from './dates';
-import { extract, hasMonthFirst, namesMore, textToRead, yearDoubts, type Paragraph } from './extract';
+import { extract, hasMonthFirst, namesMore, showsDay, textToRead, yearDoubts, type Paragraph } from './extract';
 import { MAX_ATTEMPTS } from './jobs';
 import { dayOf, fromEvents, save, type Input } from './reading';
 import { approvedPages, type ApprovedPage } from './sources';
@@ -18,7 +19,8 @@ const isOwn = ({ kind }: ApprovedPage) => kind === 'official_site' || kind === '
 
 /**
  * Reads the next approved page that has not been read. One each minute, because one long page can take
- * all the computing time of a run. A page that fails is tried again after an hour and after a day.
+ * all the computing time of a run. A page that fails is tried again after an hour and after a day. A page
+ * whose text has no coming date is only marked by its run, and the next run opens it in the browser.
  */
 export async function readPages(env: Env): Promise<void> {
 	const pages = await approvedPages(env);
@@ -31,26 +33,42 @@ export async function readPages(env: Env): Promise<void> {
 	const page = pages.find((one) => !done.has(one.source_id));
 	if (!page) return;
 	// Noted first: a run that is stopped half way counts as a try, and two runs never open the same page.
-	const { meta } = await env.DB.prepare(
+	const claimed = await env.DB.prepare(
 		`INSERT INTO readings (source_id, state, again_at) VALUES (?1, 'trying', ?2)
 		ON CONFLICT (source_id) DO UPDATE SET state = 'trying', tries = tries + 1,
-			again_at = CASE tries WHEN 0 THEN ?2 WHEN 1 THEN ?3 END WHERE again_at <= ?4`,
+			again_at = CASE tries WHEN 0 THEN ?2 WHEN 1 THEN ?3 END WHERE again_at <= ?4
+		RETURNING browser`,
 	)
 		.bind(page.source_id, now + HOUR, now + 24 * HOUR, now)
-		.run();
-	if (meta.changes) await env.DB.batch(await readPage(env, page, now));
+		.first<{ browser: number }>();
+	if (claimed) await env.DB.batch(await readPage(env, page, now, claimed.browser === 1));
 }
 
 /** Opens one page, and says what to save. */
-async function readPage(env: Env, page: ApprovedPage, now: number): Promise<D1PreparedStatement[]> {
+async function readPage(env: Env, page: ApprovedPage, now: number, browser: boolean): Promise<D1PreparedStatement[]> {
+	// The try is already noted. After a failure the text comes first again, because it can have dates by then.
+	const failed = (state: 'unopened' | NoAnswer) => [env.DB.prepare('UPDATE readings SET state = ?2, browser = 0 WHERE source_id = ?1').bind(page.source_id, state)];
+	/** Not a failure, so it does not count as a try. */
+	const later = (state: 'browser' | NoAnswer, at: number) => [
+		env.DB.prepare('UPDATE readings SET state = ?2, browser = ?3, again_at = ?4, tries = tries - 1 WHERE source_id = ?1').bind(page.source_id, state, Number(state === 'browser'), at),
+	];
 	let html = '';
-	const opened = await openPage(page.url, (text) => (html = text), MAX_BYTES);
-	if (opened !== 'opened') return [env.DB.prepare("UPDATE readings SET state = 'unopened' WHERE source_id = ?").bind(page.source_id)];
+	let answered = true;
+	if (browser) {
+		const answer = await render(env, page.source_id, page.url, now);
+		if (answer === 'unrendered') return failed(answer);
+		if (typeof answer === 'string') return later(answer, nextDay(now));
+		({ html, answered } = answer);
+	} else if ((await openPage(page.url, (text) => (html = text), MAX_BYTES)) !== 'opened') return failed('unopened');
 
 	const today = dayOf(now);
 	const { events, text: paragraphs } = extract(html, today);
 	const own = isOwn(page);
 	const month_first = hasMonthFirst(paragraphs);
+	if (!events.some((one) => (one.end ?? one.date) >= today) && !showsDay(paragraphs, today, month_first)) {
+		if (!browser) return later('browser', now);
+		if (!answered) return failed('unrendered');
+	}
 	const { coming, doubts: ofEvents, rest } = fromEvents(events, paragraphs, { band: page.name, own, now, month_first });
 	const doubts = [...ofEvents, ...yearDoubts(paragraphs)];
 	const text = textToRead(rest, today, month_first);
@@ -87,6 +105,9 @@ async function readPage(env: Env, page: ApprovedPage, now: number): Promise<D1Pr
 	return statements;
 }
 
+/** A little after the start of the next day in UTC, when Cloudflare counts the browser time afresh. */
+const nextDay = (now: number) => Date.parse(dayOf(now)) + 24 * HOUR + HOUR / 12;
+
 /** Whether a page seems to load what it shows with a script. Then it says nothing about the dates that it had. */
 const isBlind = (html: string, text: Paragraph[]) =>
 	/<script(?![^>]*ld\+json)/i.test(html) && text.reduce((sum, one) => sum + one.text.length, 0) < MIN_TEXT;
@@ -102,7 +123,9 @@ const doubtAll = (env: Env, source: number, now: number) => [
 
 /** How far the reading of one page has come. */
 export type Progress = {
-	state: 'trying' | 'unopened' | 'empty' | 'code' | 'claude';
+	state: 'trying' | 'unopened' | 'browser' | NoAnswer | 'empty' | 'code' | 'claude';
+	/** The browser opened it last, or does so next. */
+	browser: number;
 	again_at: number | null;
 	opened_at: number | null;
 	read_at: number | null;
@@ -112,7 +135,7 @@ export type Progress = {
 
 export async function progressOfPages(env: Env): Promise<Map<number, Progress>> {
 	const { results } = await env.DB.prepare(
-		`SELECT source_id, state, again_at, opened_at, read_at, CASE WHEN job_id IS NULL THEN NULL WHEN finished_at IS NOT NULL THEN 'done'
+		`SELECT source_id, state, browser, again_at, opened_at, read_at, CASE WHEN job_id IS NULL THEN NULL WHEN finished_at IS NOT NULL THEN 'done'
 			WHEN attempts >= ${MAX_ATTEMPTS} AND expires_at <= ? THEN 'failed' ELSE 'waiting' END AS job
 		FROM readings LEFT JOIN jobs ON jobs.id = job_id`,
 	)
@@ -193,7 +216,7 @@ export async function decideConcert(env: Env, userId: string, form: FormData): P
 	let statement: D1PreparedStatement;
 	if (action === 'read-again') {
 		statement = env.DB.prepare(
-			`UPDATE readings SET tries = 0, again_at = ?3 WHERE source_id = (SELECT id FROM sources WHERE id = ?1 AND ${watched})
+			`UPDATE readings SET tries = 0, browser = 0, again_at = ?3 WHERE source_id = (SELECT id FROM sources WHERE id = ?1 AND ${watched})
 				AND NOT EXISTS (SELECT 1 FROM jobs WHERE jobs.id = job_id AND finished_at IS NULL AND (attempts < ${MAX_ATTEMPTS} OR expires_at > ?3))`,
 		).bind(Number(form.get('source')), userId, Date.now());
 	} else {

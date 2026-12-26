@@ -4,7 +4,7 @@ import app from '../src/index';
 import { finishJob, JOB_MS, nextJob } from '../src/jobs';
 import { hash } from '../src/session';
 import { approveAll, approvedPages, MAX_PAGES } from '../src/sources';
-import { publicUrl } from '../src/web';
+import { PUBLIC_PATTERN, publicUrl } from '../src/web';
 import { testDatabase } from './database';
 
 // Invented bands and pages. `fetch` is faked, so nothing here reaches the web.
@@ -477,6 +477,9 @@ describe('a pasted link', () => {
 });
 
 describe('a public web address', () => {
+	/** What the browser may load. It sees an address as the parser writes it. */
+	const forBrowser = new RegExp(PUBLIC_PATTERN);
+
 	it.each([
 		'https://example.com',
 		'http://www.example.org/tour?city=1',
@@ -487,6 +490,7 @@ describe('a public web address', () => {
 		const stored = publicUrl(url);
 		expect(stored).not.toBeNull();
 		expect(publicUrl(stored!)).toBe(stored);
+		expect(forBrowser.test(stored!)).toBe(true);
 	});
 
 	it.each([
@@ -518,7 +522,18 @@ describe('a public web address', () => {
 		'https://raresp.net/concerts',
 		'https://www.raresp.net./',
 		'https://anything.someone.workers.dev/mcp/x',
-	])('is refused: %s', (url) => expect(publicUrl(url)).toBeNull());
+		'https://raresp.net?x=.example.com/',
+		'https://workers.dev/',
+		'http://localhost#.example.com/',
+		'http://10.0.0.5/?next=https://example.com/',
+		'http://db.internal./',
+		'wss://example.com/socket',
+		'blob:https://example.com/1',
+	])('is refused: %s', (url) => {
+		expect(publicUrl(url)).toBeNull();
+		expect(forBrowser.test(url)).toBe(false);
+		if (URL.canParse(url)) expect(forBrowser.test(new URL(url).href)).toBe(false);
+	});
 });
 
 describe('a page that Claude could not open', () => {

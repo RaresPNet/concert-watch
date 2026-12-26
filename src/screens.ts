@@ -1,6 +1,7 @@
 // What a connected person sees: Home, "Choose bands to watch" and Bands.
 
 import { suggestions, watched, type Band, type Suggestion } from './bands';
+import { PAGE_CALLS } from './browser';
 import { concerts, progressOfPages, type Concert, type Progress } from './concerts';
 import { importOf, type Import } from './import';
 import { researchJobs, type Research } from './jobs';
@@ -244,20 +245,26 @@ function concertLists(all: Concert[], fields: Fields): string {
 /** How far the reading of a watched page has come. */
 function progressNote(progress: Progress | undefined, count: number): string {
 	if (!progress) return 'Not read yet. That takes a few minutes.';
-	const { state, again_at, opened_at, read_at, job } = progress;
+	const { state, browser, again_at, opened_at, read_at, job } = progress;
 	// A page that could not be read keeps the dates that it gave before.
-	const failed = state === 'trying' || state === 'unopened';
+	const failed = ['trying', 'unopened', 'browser', 'unrendered', 'used_up', 'too_often'].includes(state);
 	const from = failed ? (read_at ?? opened_at) : read_at;
 	const older = count && from && (failed || from !== opened_at) ? ` Its dates are from ${dayOf(from)}.` : '';
 	const again = `${again_at === null ? '' : ' It will be tried again.'}${older}`;
 	if (state === 'unopened') return `Could not be opened.${again}`;
 	if (state === 'trying') return `${again_at === null ? 'Could not be read.' : older ? 'The last try to read it did not finish.' : 'Not read yet.'}${again}`;
+	const next = again_at === null ? '' : ` It will be tried again ${dayOf(again_at) === dayOf(Date.now()) ? 'later today' : `on ${dayOf(again_at)}`}.`;
+	const none = 'Its text has no coming dates';
+	if (state === 'browser') return `${none}. It will be opened in a browser soon, because it may load them with a script.${older}`;
+	if (state === 'unrendered') return `${none}, and it could not be opened in a browser.${next}${older}`;
+	if (state === 'used_up') return `${none}, and the app's browser time for the day was used up.${next}${older}`;
+	if (state === 'too_often') return `${none}, and a browser had already opened it ${PAGE_CALLS} times that day.${next}${older}`;
 	if (again_at !== null) return 'Will be read again soon.';
 	const opened = `Opened on ${dayOf(opened_at!)}.`;
-	if (state === 'empty') return `${opened} The app found no coming dates in its text. It may load them with a script.${older}`;
+	if (state === 'empty') return `Read on ${dayOf(opened_at!)}: no coming dates.${older}`;
 	if (job === 'waiting') return `${opened} Claude is reading the dates.`;
 	if (job === 'failed') return `${opened} Claude did not finish reading it.${older}`;
-	if (!count) return `Read on ${dayOf(opened_at!)}: 0 coming dates. If the page shows any, it may load them with a script.`;
+	if (!count) return `Read on ${dayOf(opened_at!)}: no coming dates.${browser ? '' : ' If the page shows any, it may load them with a script.'}`;
 	return `Read on ${dayOf(opened_at!)}: ${count} ${count === 1 ? 'date' : 'dates'}.`;
 }
 

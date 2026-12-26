@@ -540,6 +540,22 @@ export function textToRead(all: Paragraph[], today: string, monthFirst = hasMont
 	return text;
 }
 
+/**
+ * Whether the text shows a day that can be a coming one. A year or a month alone, as in "Live dates 2027", is
+ * none, but "5 Cluj" below the heading "February 2027" is.
+ */
+export function showsDay(all: Paragraph[], today: string, monthFirst: boolean): boolean {
+	let month = false;
+	return all.some(({ text, dates: found }) => {
+		if (found.length) return found.some((date) => !over(date, today, monthFirst));
+		if (month && DAY_ALONE.test(text)) return true;
+		if (text.length > 40) return false;
+		const old = text.match(YEARS)?.every((year) => year < today.slice(0, 4));
+		month ||= !old && fold(text).split('\n').some(hasMonth);
+		return false;
+	});
+}
+
 /** Whether a date on a page is this day, as far as the page says. */
 export const isOn = ({ year, month, day }: Found, date: string) => iso(year ?? Number(date.slice(0, 4)), month, day) === date;
 
