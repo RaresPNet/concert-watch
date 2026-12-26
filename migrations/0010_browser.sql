@@ -7,9 +7,10 @@ CREATE TABLE browser_calls (
 	ms INTEGER NOT NULL
 );
 CREATE INDEX browser_calls_day ON browser_calls (day);
--- 1 when the browser opened the page last, or does so next. The state of a reading can now also be `browser`
+-- 1 when the browser opens the page next, 2 when it did so last. The state of a reading can now also be `browser`
 -- (its text has no coming date, so the browser opens it next), `unrendered` (the browser failed), `used_up`
--- (no browser time is left that day) or `too_often` (the browser opened the page often enough that day).
+-- (no browser time is left that day), `too_often` (the browser tried the page often enough that day), `missing`
+-- (no coming date this time, so it is tried again) or `bare` (none, and a list may not have loaded).
 ALTER TABLE readings ADD COLUMN browser INTEGER NOT NULL DEFAULT 0;
 -- Pages that opened and gave no coming date are read once more, now with the browser. After 15 minutes, because
 -- until the new code is deployed the old code still runs every minute.

@@ -247,7 +247,7 @@ function progressNote(progress: Progress | undefined, count: number): string {
 	if (!progress) return 'Not read yet. That takes a few minutes.';
 	const { state, browser, again_at, opened_at, read_at, job } = progress;
 	// A page that could not be read keeps the dates that it gave before.
-	const failed = ['trying', 'unopened', 'browser', 'unrendered', 'used_up', 'too_often'].includes(state);
+	const failed = ['trying', 'unopened', 'browser', 'missing', 'unrendered', 'used_up', 'too_often'].includes(state);
 	const from = failed ? (read_at ?? opened_at) : read_at;
 	const older = count && from && (failed || from !== opened_at) ? ` Its dates are from ${dayOf(from)}.` : '';
 	const again = `${again_at === null ? '' : ' It will be tried again.'}${older}`;
@@ -256,12 +256,14 @@ function progressNote(progress: Progress | undefined, count: number): string {
 	const next = again_at === null ? '' : ` It will be tried again ${dayOf(again_at) === dayOf(Date.now()) ? 'later today' : `on ${dayOf(again_at)}`}.`;
 	const none = 'Its text has no coming dates';
 	if (state === 'browser') return `${none}. It will be opened in a browser soon, because it may load them with a script.${older}`;
+	if (state === 'missing') return `It showed no coming dates this time.${next}${older}`;
 	if (state === 'unrendered') return `${none}, and it could not be opened in a browser.${next}${older}`;
 	if (state === 'used_up') return `${none}, and the app's browser time for the day was used up.${next}${older}`;
-	if (state === 'too_often') return `${none}, and a browser had already opened it ${PAGE_CALLS} times that day.${next}${older}`;
+	if (state === 'too_often') return `${none}, and a browser had already tried it ${PAGE_CALLS} times that day.${next}${older}`;
 	if (again_at !== null) return 'Will be read again soon.';
 	const opened = `Opened on ${dayOf(opened_at!)}.`;
-	if (state === 'empty') return `Read on ${dayOf(opened_at!)}: no coming dates.${older}`;
+	if (state === 'empty') return `Read on ${dayOf(opened_at!)}: no coming dates.`;
+	if (state === 'bare') return `Read on ${dayOf(opened_at!)}: no coming dates. If the page has a list of them, it may not have loaded.`;
 	if (job === 'waiting') return `${opened} Claude is reading the dates.`;
 	if (job === 'failed') return `${opened} Claude did not finish reading it.${older}`;
 	if (!count) return `Read on ${dayOf(opened_at!)}: no coming dates.${browser ? '' : ' If the page shows any, it may load them with a script.'}`;

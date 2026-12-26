@@ -64,6 +64,14 @@ const event = (date: string, city: string, name = 'Quiet Circuit') => ({ '@type'
 const data = (...events: object[]) => `<script type="application/ld+json">${JSON.stringify(events)}</script>`;
 const approveVenue = () => env.DB.prepare('UPDATE sources SET approved = 1 WHERE id = 2').run();
 const tick = () => app.scheduled({} as ScheduledController, env);
+/** The two later tries of a page, after an hour and after a day. Each reads its text, and then opens it in the browser. */
+async function tryAgain() {
+	for (const hours of [1, 24]) {
+		now += hours * HOUR;
+		await tick();
+		await tick();
+	}
+}
 const claim = (date: string, city: string, passage: string, venue?: string) => ({ date, city, passage, venue });
 /** Takes the next job and answers it. */
 async function answer(...concerts: object[]) {
@@ -409,6 +417,86 @@ describe('a page that loads its dates with a script', () => {
 		expect(rendered).toHaveLength(3);
 	});
 
+	it.each([
+		['shows only a heading with a year', SHELL],
+		['shows much else and a heading with a year', `<p>${'Welcome to the site of the band. '.repeat(20)}</p>${SHELL}`],
+		['has only event data about the past', `<p>${'Welcome to the site of the band. '.repeat(20)}</p>${data(event('2026-02-05', 'Cluj'))}<script src="/widget.js"></script>`],
+		['really has an empty list', `<p>${'Welcome to the site of the band. '.repeat(20)}</p><p>No concerts are planned.</p>`],
+	])('keeps the dates that it gave until the last try, and then doubts them, when it %s', async (_what, without) => {
+		await open();
+		expect(await listed('Concert dates')).toHaveLength(2);
+		browser = () => finished(without);
+		now += 24 * HOUR;
+		await press('read-again');
+		const notes = ['later today', 'on 28 Dec'].map((when) => `It showed no coming dates this time. It will be tried again ${when}. Its dates are from 26 Dec.`);
+		for (const [index, hours] of [0, 1].entries()) {
+			now += hours * HOUR;
+			await open();
+			expect(await row()).toContain(notes[index]);
+			expect([await listed('Concert dates'), await listed('Unconfirmed')].map((list) => list.length)).toEqual([2, 0]);
+		}
+		now += 24 * HOUR;
+		await open();
+		expect(await listed('Concert dates')).toEqual([]);
+		expect(await listed('Unconfirmed')).toEqual(['5 Feb', '8 Feb'].map((day) => expect.stringMatching(new RegExp(`^${day} .*The page gave this date before, and gives no dates any more`))));
+		expect(await row()).toContain('Read on 28 Dec: no coming dates.');
+		expect(await nextJob(env)).toBeNull();
+		now += 900 * HOUR;
+		await open();
+		expect(rendered).toHaveLength(4);
+	});
+
+	it('is as sure as before when a later try shows its list again', async () => {
+		await open();
+		browser = () => finished(SHELL);
+		now += HOUR;
+		await press('read-again');
+		await open();
+		browser = () => finished(LOADED);
+		now += HOUR;
+		await open();
+		expect(await listed('Concert dates')).toHaveLength(2);
+		expect(await row()).toContain('Read on 26 Dec: 2 dates.');
+	});
+
+	it.each([
+		['hardly any text', '<h1>Tour</h1><script src="/widget.js"></script>', true],
+		['a heading for a list', `<p>${'Welcome to the site of the band. '.repeat(20)}</p>${SHELL}`, true],
+		['no script', '<h1>Tour</h1>', false],
+		['much text and no such heading', `<p>${'Welcome to the site of the band. '.repeat(20)}</p><script src="/menu.js"></script>`, false],
+	])('that never gave dates is read once, and says that a list may not have loaded, or not: %s', async (_what, page, hint) => {
+		browser = () => finished(page);
+		await open();
+		expect(await row()).toContain('Read on 26 Dec: no coming dates.');
+		expect((await row()).includes('If the page has a list of them, it may not have loaded.')).toBe(hint);
+		now += 48 * HOUR;
+		await open();
+		expect(rendered).toHaveLength(1);
+	});
+
+	it('is still opened when someone presses "Read again" while its text is read', async () => {
+		const open = globalThis.fetch;
+		vi.stubGlobal('fetch', async (url: string) => {
+			await env.DB.prepare('UPDATE readings SET tries = 0, again_at = 0').run();
+			return open(url);
+		});
+		await tick();
+		expect(await env.DB.prepare('SELECT tries, browser FROM readings').first()).toEqual({ tries: 0, browser: 1 });
+	});
+
+	it('begins with its text again after a run in the browser was stopped', async () => {
+		await tick();
+		const batch = vi.spyOn(env.DB, 'batch').mockRejectedValueOnce(new Error('stopped'));
+		await expect(tick()).rejects.toThrow('stopped');
+		batch.mockRestore();
+		expect([fetched.length, rendered.length]).toEqual([1, 1]);
+		now += HOUR;
+		await tick();
+		expect([fetched.length, rendered.length]).toEqual([2, 1]);
+		await tick();
+		expect(await listed('Concert dates')).toHaveLength(2);
+	});
+
 	it('shows its text first when it is tried again, because it can have dates by then', async () => {
 		browser = () => new Response('{}', { status: 500 });
 		await open();
@@ -426,7 +514,7 @@ describe('a page that loads its dates with a script', () => {
 			await open();
 		}
 		expect(rendered).toHaveLength(3);
-		expect(await row()).toContain('Its text has no coming dates, and a browser had already opened it 3 times that day. It will be tried again on 27 Dec. Its dates are from 26 Dec.');
+		expect(await row()).toContain('Its text has no coming dates, and a browser had already tried it 3 times that day. It will be tried again on 27 Dec. Its dates are from 26 Dec.');
 		expect(await listed('Concert dates')).toHaveLength(2);
 		now += 24 * HOUR;
 		await open();
@@ -454,12 +542,13 @@ describe('a page that loads its dates with a script', () => {
 });
 
 describe('a page that Claude reads', () => {
-	it('can be one that has a year and no day', async () => {
+	it('is not one that has a year and no day, also in the browser', async () => {
 		pages[TOUR] = '<h2>Winter tour 2027</h2><p>Cluj, then Sibiu</p>';
 		await tick();
-		expect(await nextJob(env)).toBeNull();
 		await tick();
-		expect(await nextJob(env)).not.toBeNull();
+		expect(rendered).toEqual([TOUR]);
+		expect(await nextJob(env)).toBeNull();
+		expect(await row()).toMatch(/Read on 26 Dec: no coming dates\.(?! If)/);
 	});
 
 	it('is a job with the text of the page, which is called data', async () => {
@@ -771,8 +860,9 @@ describe('reading a page again', () => {
 		expect(await all()).toEqual([2, 0]);
 		pages[TOUR] = after;
 		await readAgain();
-		expect(await all()).toEqual([2, 0]);
 		await tick();
+		expect(await all()).toEqual([2, 0]);
+		await tryAgain();
 		expect(await all()).toEqual([0, 2]);
 		expect(await row()).toContain('gives no dates any more');
 		expect(await row()).not.toContain('Its dates are from');
@@ -798,7 +888,7 @@ describe('reading a page again', () => {
 		await tick();
 		expect(rendered).toEqual([TOUR]);
 		expect(await all()).toEqual([1, 0]);
-		expect(await row()).toContain('Read on 27 Dec: no coming dates. Its dates are from 26 Dec.');
+		expect(await row()).toContain('It showed no coming dates this time. It will be tried again later today. Its dates are from 26 Dec.');
 	});
 
 	it('hides a cancelled concert, although the page shows only a script beside the event data', async () => {
@@ -817,6 +907,7 @@ describe('reading a page again', () => {
 		pages[TOUR] = data();
 		await readAgain();
 		await tick();
+		await tryAgain();
 		expect(await listed('Unconfirmed')).toEqual([expect.stringContaining('5 Feb 2027')]);
 	});
 
