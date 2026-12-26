@@ -8,3 +8,17 @@ interface Env {
 	CLAUDE_TASK_URL: string;
 	CLAUDE_TASK_TOKEN: string;
 }
+
+// Imported files arrive as their bytes: see `rules` in wrangler.jsonc.
+declare module '*.png' {
+	const data: ArrayBuffer;
+	export default data;
+}
+declare module '*.webp' {
+	const data: ArrayBuffer;
+	export default data;
+}
+declare module '*.ico' {
+	const data: ArrayBuffer;
+	export default data;
+}

@@ -319,6 +319,7 @@ There is no separate concert page. Concerts are shown on the main page, as a pla
 The images in `design/` set the mood. Colours come from `design/design_guide.md`. Where a label, button, layout or sort order in the images or the guide differs from this document, this document wins.
 
 - **Pink always means something.** It marks what is active, what to press, or what the two people share. It is never decoration.
+- **The logo is the one exception** to the rules on pink and gradients: the eye keeps the colours and gradients of its artwork.
 - **Two typefaces.** A heavy, friendly sans for names and headings. A monospace for dates, cities and column headers, like a hi-fi display.
 - **Thin cream lines** separate content. No cards, shadows or gradients. Corners are square or slightly rounded.
 - **Band photos are dark and two-toned.** Pink for the selected band, sepia for the rest. This makes any mix of photos look like one set. Logos are optional, in cream.
