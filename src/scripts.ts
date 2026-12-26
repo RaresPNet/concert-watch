@@ -314,34 +314,40 @@ list.addEventListener('click', (event) => {
 	if (!row || event.target.closest(OWN) || pressed?.closest(OWN) || String(getSelection())) return;
 	toggle(row.querySelector('.open'));
 });
-// Asks every 15 seconds for the photo addresses that rows still wait for, for five minutes and not
-// while the tab is hidden.
+// Asks every 15 seconds for the photo addresses that rows still wait for, and not while the tab is
+// hidden. After five minutes it asks one last time, and a square that still waits goes away.
 const lastAsk = Date.now() + 5 * 60 * 1000;
 async function askForPhotos() {
 	const tiles = [...list.querySelectorAll('.photo[data-wait]')];
-	if (!tiles.length || Date.now() > lastAsk) return;
-	if (!document.hidden) {
-		try {
-			const ids = new URLSearchParams(tiles.map((tile) => ['id', tile.closest('.row').dataset.id]));
-			const response = await fetch('/concerts/bands/photos?' + ids);
-			if (response.status === 401) return;
-			const states = response.ok ? await response.json() : {};
-			for (const tile of tiles) {
-				const address = states[tile.closest('.row').dataset.id];
-				if (typeof address !== 'string') continue;
-				delete tile.dataset.wait;
-				// Observed anew, so that the observer says again whether it is near.
-				done(tile);
-				if (address.startsWith('https://i.scdn.co/')) {
-					tile.dataset.photo = address;
-					watchPhoto(tile);
-				} else tile.classList.add('none');
-			}
-		} catch {
-			// It asks again.
+	if (!tiles.length) return;
+	if (document.hidden) return document.addEventListener('visibilitychange', askForPhotos, { once: true });
+	let last = Date.now() > lastAsk;
+	try {
+		const ids = new URLSearchParams(tiles.map((tile) => ['id', tile.closest('.row').dataset.id]));
+		const response = await fetch('/concerts/bands/photos?' + ids);
+		// The login has ended, so asking again is no use.
+		if (response.status === 401) last = true;
+		const states = response.ok ? await response.json() : {};
+		for (const tile of tiles) {
+			const address = states[tile.closest('.row').dataset.id];
+			if (typeof address !== 'string') continue;
+			delete tile.dataset.wait;
+			// Observed anew, so that the observer says again whether it is near.
+			done(tile);
+			if (address.startsWith('https://i.scdn.co/')) {
+				tile.dataset.photo = address;
+				watchPhoto(tile);
+			} else tile.classList.add('none');
 		}
+	} catch {
+		// It asks again, unless this was the last time.
 	}
-	setTimeout(askForPhotos, 15000);
+	if (!last) return setTimeout(askForPhotos, 15000);
+	for (const tile of tiles.filter((tile) => 'wait' in tile.dataset)) {
+		delete tile.dataset.wait;
+		done(tile);
+		tile.classList.add('none');
+	}
 }
 setTimeout(askForPhotos, 15000);
 `;
