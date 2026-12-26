@@ -133,6 +133,29 @@ describe('a page that Claude reads', () => {
 		expect(await row()).toContain('Read on 26 Dec: 3 dates.');
 	});
 
+	it('shows a concert without a city as unconfirmed', async () => {
+		pages[TOUR] = '<ul><li>5 Feb 2027 – Form Space</li><li>5 Feb 2027 – Hala Mare</li><li>8 Feb 2027 – Sibiu</li></ul>';
+		await tick();
+		const nowhere = (venue: string) => ({ date: '2027-02-05', venue, passage: `5 Feb 2027 – ${venue}` });
+		await answer(nowhere('Form Space'), nowhere('Hala Mare'), claim('2027-02-08', 'Sibiu', '8 Feb 2027 – Sibiu'));
+		expect(await listed('Unconfirmed')).toEqual(['Form Space', 'Hala Mare'].map((venue) => expect.stringMatching(new RegExp(`^5 Feb 2027 ${venue} .*The page names no city beside this date\\.`))));
+		expect(await listed('Concert dates')).toHaveLength(1);
+		// Another page names the city of one of them.
+		await approveVenue();
+		pages[VENUE] = '<p>5 Feb 2027, Cluj, FORM SPACE: Quiet Circuit</p>';
+		await tick();
+		await answer(claim('2027-02-05', 'Cluj', '5 Feb 2027, Cluj, FORM SPACE: Quiet Circuit', 'FORM SPACE'));
+		expect(await listed('Unconfirmed')).toEqual([expect.stringContaining('Hala Mare')]);
+		expect(await listed('Concert dates')).toHaveLength(2);
+		expect(await row()).toContain('Read on 26 Dec: 3 dates.');
+	});
+
+	it('gives the hint about scripts when Claude finds no date', async () => {
+		await tick();
+		await answer();
+		expect(await row()).toContain('Read on 26 Dec: 0 coming dates. If the page shows any, it may load them with a script.');
+	});
+
 	it('keeps a festival that has begun, as unconfirmed', async () => {
 		pages[TOUR] = '<p>25-28 Dec 2026 Cluj, Winter Fest</p>';
 		await tick();

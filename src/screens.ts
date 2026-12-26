@@ -229,6 +229,7 @@ function progressNote(progress: Progress | undefined, count: number): string {
 	if (state === 'empty') return `${opened} The app found no coming dates in its text. It may load them with a script.`;
 	if (job === 'waiting') return `${opened} Claude is reading the dates.`;
 	if (job === 'failed') return `${opened} Claude did not finish reading it.`;
+	if (!count) return `Read on ${dayOf(opened_at!)}: 0 coming dates. If the page shows any, it may load them with a script.`;
 	return `Read on ${dayOf(opened_at!)}: ${count} ${count === 1 ? 'date' : 'dates'}.`;
 }
 
