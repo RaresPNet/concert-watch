@@ -1,5 +1,6 @@
 // The concerts of the bands: opening approved pages one after another, and what the pages say together.
 
+import { fold } from './dates';
 import { extract, namesMore, textToRead, type Paragraph } from './extract';
 import { MAX_ATTEMPTS } from './jobs';
 import { dayOf, fromEvents, save, type Input } from './reading';
@@ -121,6 +122,7 @@ export type Concert = {
 	date: string;
 	/** The last day of a festival. */
 	end: string | null;
+	/** Empty when no page names it. */
 	city: string;
 	venue: string | null;
 	status: 'confirmed' | 'unconfirmed' | 'dismissed';
@@ -159,7 +161,20 @@ export async function concerts(env: Env): Promise<Map<number, Concert[]>> {
 		known.listed.push(source_id);
 		if (known.doubt !== null || row.doubt === null) known.sources.push({ source_id, url, read_at });
 	}
-	return Map.groupBy(byId.values(), (concert) => concert.artist_id);
+	const bands = Map.groupBy(byId.values(), (concert) => concert.artist_id);
+	for (const [id, all] of bands) {
+		// One page may name the city that another leaves out. What a person decided stays as it is.
+		const known = (one: Concert) => all.find((other) => other.city && one.venue && other.venue && other.date === one.date && fold(other.venue) === fold(one.venue));
+		bands.set(
+			id,
+			all.filter((one) => {
+				const same = one.city || one.decided ? undefined : known(one);
+				same?.listed.push(...one.listed);
+				return !same;
+			}),
+		);
+	}
+	return bands;
 }
 
 /** What a person can say about a date. "Put back" leaves it to code again. */

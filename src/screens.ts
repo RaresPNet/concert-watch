@@ -213,10 +213,13 @@ const dayOf = (time: number) => dayText(new Date(time).toISOString().slice(0, 10
 
 const concertDays = ({ date, end }: Concert) => (end ? `${dayAndMonth(date)} – ${dayText(end)}` : dayText(date));
 
+/** A page may name only the venue. */
+const placeOf = ({ city, venue }: Concert) => city || venue || 'no city';
+
 /** One concert in a list, with a link to each page that lists it. */
 function concertItem(concert: Concert, actions: [action: string, text: string][], fields: Fields): string {
 	const pages = concert.sources.map((source) => link(source.url, host(source.url))).join(' ');
-	const about = `${concertDays(concert)}, ${concert.city}`;
+	const about = `${concertDays(concert)}, ${placeOf(concert)}`;
 	const buttons = actions.map(([action, text]) => button(action, text, 'link', `${text}: ${about}`)).join('');
 	const you = concert.decided && concert.status === 'confirmed' ? 'Confirmed by you. ' : '';
 	const why = `<p class="muted">${you}${escape(concert.doubt ?? '')} Passage: “${escape(concert.passage.slice(0, 200))}”</p>`;
@@ -254,6 +257,7 @@ function progressNote(progress: Progress | undefined, count: number): string {
 	if (state === 'empty') return `${opened} The app found no coming dates in its text. It may load them with a script.${older}`;
 	if (job === 'waiting') return `${opened} Claude is reading the dates.`;
 	if (job === 'failed') return `${opened} Claude did not finish reading it.${older}`;
+	if (!count) return `Read on ${dayOf(opened_at!)}: 0 coming dates. If the page shows any, it may load them with a script.`;
 	return `Read on ${dayOf(opened_at!)}: ${count} ${count === 1 ? 'date' : 'dates'}.`;
 }
 
@@ -377,7 +381,7 @@ export async function bandsPage(env: Env, userId: string, query: URLSearchParams
 		const unsure = found.filter((concert) => concert.status === 'unconfirmed').length;
 		// What waits for a person comes before the next concert.
 		let { status } = review;
-		if (status === 'No dates yet' && next) status = `${concertDays(next)} · ${escape(next.city)}`;
+		if (status === 'No dates yet' && next) status = `${concertDays(next)} · ${escape(placeOf(next))}`;
 		else if (status === 'No dates yet' && unsure) status = `${unsure} unconfirmed ${unsure === 1 ? 'date' : 'dates'}`;
 		return `<li class="row" data-id="${id}" id="band-${id}"${review.waiting ? ' data-waiting' : ''}>
 <span class="who"><button type="button" class="open" aria-expanded="${opened}" aria-controls="detail-${id}" aria-label="Sources of ${escape(name)}">›</button>${photo(band.spotify_id, name, band.photo)}<span class="name">${escape(name)}</span></span>

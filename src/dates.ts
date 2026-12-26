@@ -31,9 +31,12 @@ export type Found = {
 const MONTHS: Record<string, number> = { jan: 1, ian: 1, feb: 2, mar: 3, apr: 4, may: 5, mai: 5, jun: 6, iun: 6, jul: 7, iul: 7, aug: 8, sep: 9, oct: 10, nov: 11, noi: 11, dec: 12 };
 const MONTH =
 	'(jan(?:uary)?|ian(?:uarie)?|feb(?:ruary|ruarie)?|mar(?:ch|tie|t)?|apr(?:il|ilie)?|may|mai|june?|iun(?:ie)?|july?|iul(?:ie)?|aug(?:ust)?|sept?(?:ember|embrie)?|oct(?:ober|ombrie)?|nov(?:ember)?|noiembrie|dec(?:ember|embrie)?)(?![a-z])';
-const DAY = '(\\d{1,2})(?:\\s?(?:st|nd|rd|th)\\b)?';
+const DAY = '(0?[1-9]|[12]\\d|3[01])(?:\\s?(?:st|nd|rd|th)\\b)?';
 // Not over the end of a line: a dash can be an empty cell between two rows.
 const TO = ' *(?:-|\\bto\\b|\\buntil\\b|\\bpana (?:la|pe)\\b) *';
+/** Also "5/6 Feb" and "5 & 6 Feb". These can be one concert or two. */
+const DAYS = TO.replace('-', '[-/&+]|\\band\\b|\\bsi\\b');
+const TWO_DAYS = /\d(?:st|nd|rd|th)? *(?:[/&+]|and|si) *\d/;
 /** 2027 or '27. Not 1930, which can be the time. */
 const YEAR = "(?:[\\s.,'/-]{0,4}(20\\d\\d|19[6-9]\\d|(?<=')\\d\\d)(?!\\d))?";
 // "Mar" is also Tuesday in Romanian. Then a whole date follows, with a month of its own.
@@ -54,11 +57,11 @@ const FULL_YEAR = '(20\\d\\d)(?!\\d)';
 const DATE = new RegExp(
 	[
 		'(?<![\\d:])(20\\d\\d)([-/.])(\\d\\d?)\\2(\\d\\d?)(?!\\d)',
-		`(?<![\\d:])(?:${DAY}${TO})?${DAY}(?: of)?[\\s.,/-]{0,4}${MONTH}${YEAR}`,
-		`(?<![a-z])(?!${TUESDAY})${MONTH}[\\s.,-]{0,3}(?!\\d+:)${DAY}(?!\\d)(?:${TO}(?!\\d+[:.])${DAY}(?!\\d))?${YEAR}`,
+		`(?<![\\d:])(?:${DAY}${DAYS})?${DAY}(?: of)?[\\s.,/-]{0,4}${MONTH}${YEAR}`,
+		`(?<![a-z])(?!${TUESDAY})${MONTH}[\\s.,-]{0,3}(?!\\d+:)${DAY}(?!\\d)(?:${DAYS}(?!\\d+[:.])${DAY}(?!\\d))?${YEAR}`,
 		'(?<![\\d:])(?:(\\d{1,2})\\s*-\\s*)?(\\d{1,2})([./-])(\\d{1,2})(?:\\16(20\\d\\d|\\d\\d))?(?!\\d)',
 		// Not understood, only noticed: "5 fevrier", "5 de febrero de 2027", "5. 2. 2027", and any other word before a year.
-		`(?<![\\d:])(\\d{1,2})(?:[\\s.]{0,3}(?:de |d')?([a-z]{3,12})(?![a-z])(?:[\\s.,'/-]{0,4}(?:del? )?${FULL_YEAR})?| ?[./] ?\\d{1,2} ?[./] ?${FULL_YEAR}|[ .]{1,2}[^\\s\\d.,:;|/()-]{1,12}[ .,'-]{1,3}${FULL_YEAR})`,
+		`(?<![\\d:])(0?[1-9]|[12]\\d|3[01])(?:[\\s.]{0,3}(?:de |d')?([a-z]{3,12})(?![a-z])(?:[\\s.,'/-]{0,4}(?:del? )?${FULL_YEAR})?| ?[./] ?\\d{1,2} ?[./] ?${FULL_YEAR}|[ .]{1,2}[^\\s\\d.,:;|/()-]{1,12}[ .,'-]{1,3}${FULL_YEAR})`,
 	].join('|'),
 	'g',
 );
@@ -69,8 +72,11 @@ const CLOCK_WORD = /(?<![a-z])(?:ora|orele|(?<!the )doors(?: open)?(?: at)?|h)[ 
 /** "Str. 1 Decembrie 1918" is an address. */
 const STREET = /(?<![a-z])(?:bd|b-dul|blvd|bulevardul|str|strada|piata|calea|aleea|sos|soseaua)[ .]{0,2}$/;
 const OLD_DAY = /^\d{1,2} [a-z]+ 19\d\d(?!\d)/;
+/** Stands in a text where a line break may not be inside a date. */
+export const APART = '\ue000';
 /** What may stand before a date that is spread over lines. */
-const LINE_START = /(?:^|\n)\s*(?:(?:mon|tue|wed|thu|fri|sat|sun|lun|mar|mie|joi|vin|sam|dum)[a-z]*[.,]?\s*)?$/;
+export const LINE_START = /(?:^|[\n\ue000])\s*(?:(?:mon|tue|wed|thu|fri|sat|sun|lun|mar|mie|joi|vin|sam|dum)[a-z]*[.,]?\s*)?$/;
+export const LINE_END = /^[\s.,]*?(?:\n|\ue000|$)/;
 const JOINT = new RegExp(`^${TO}$`);
 /** Longer ranges are whole tours or seasons, not a festival. */
 export const MAX_DAYS = 14;
@@ -100,7 +106,8 @@ export function dates(text: string): Found[] {
 			const after = text.slice(to, to + 5);
 			if (CLOCK.test(after) || (Number(b4) > 12 && (CLOCK_APART.test(after) || CLOCK_WORD.test(before)))) continue;
 		}
-		const written = y1 ?? y2 ?? y3 ?? y5.find(Boolean);
+		// "5 Feb 2000" and "5 Feb 2030" can be the time.
+		const written = y1 ?? [y2, y3].find((one) => one && !/^20[03]0$/.test(one)) ?? y5.find(Boolean);
 		// '27 is 2027, and '99 is over.
 		let year = written ? Number(written) + (written.length === 4 ? 0 : Number(written) < 70 ? 2000 : 1900) : null;
 		let month = Number(m1) || MONTHS[(m2 ?? m3)?.slice(0, 3)];
@@ -121,7 +128,8 @@ export function dates(text: string): Found[] {
 		if (d5) [day, month] = [Number(d5), 0];
 		else if (!possible(day, month)) continue;
 		// On several lines, those lines hold nothing else. Or a hall's number and the next month look like a date.
-		const alone = !whole.includes('\n') || (LINE_START.test(before) && /^[\s.,]*?(?:\n|$)/.test(text.slice(to, to + 5)));
+		const alone = !whole.includes('\n') || (LINE_START.test(before) && LINE_END.test(text.slice(to, to + 5)));
+		if (last && TWO_DAYS.test(whole)) clear = false;
 		const range = last ? iso(year ?? 0, month, last) : null;
 		found.push({ year, month, day, end: range, sure: clear && alone && year !== null && isDay(iso(year, month, day)), at, to });
 	}

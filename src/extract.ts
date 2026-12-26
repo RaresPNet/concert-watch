@@ -1,7 +1,7 @@
 // What a page says about concerts: its event data, and its text in paragraphs. Each date is in a paragraph
 // with only what the page's structure ties to it, so that a city can never slip to the next concert.
 
-import { dates, fold, isDay, isMonth, iso, MAX_DAYS, type Found } from './dates';
+import { APART, dates, fold, isDay, isMonth, iso, LINE_END, LINE_START, MAX_DAYS, type Found } from './dates';
 
 /** One concert in a page's event data (JSON-LD), of any artist. */
 export type EventData = {
@@ -28,6 +28,7 @@ export type Paragraph = { text: string; dates: Found[] };
 
 const ENTITIES: Record<string, string> = {
 	amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', ndash: '–', mdash: '—', lsquo: '‘', rsquo: '’', middot: '·', bull: '•',
+	copy: '©', reg: '®', trade: '™', hellip: '…', euro: '€', pound: '£', laquo: '«', raquo: '»',
 	acirc: 'â', icirc: 'î', abreve: 'ă', Acirc: 'Â', Icirc: 'Î', eacute: 'é', egrave: 'è', ouml: 'ö', uuml: 'ü', auml: 'ä', szlig: 'ß', Ouml: 'Ö', Uuml: 'Ü', Auml: 'Ä',
 };
 const decode = (text: string) =>
@@ -140,7 +141,7 @@ function scan(html: string): { pieces: Piece[]; data: string[]; broken: boolean 
 			breaks = name === 'hr' ? 2 : Math.min(breaks + 1, 2);
 			gap = Math.min(gap, open.length - breaks / 4);
 		} else if (closing) {
-			heading = undefined;
+			if (/^h[1-6]$/.test(name)) heading = undefined;
 			let index = open.length - 1;
 			while (index >= 0 && open[index].name !== name) index--;
 			if (index < 0) broken ||= !tag.optional;
@@ -232,28 +233,90 @@ function divide(pieces: Piece[], spans: Span[]): number[] {
 	return gaps;
 }
 
+/** Pieces looked at on each side of a date that is spread over lines. */
+const MAX_BESIDE = 12;
+const WEEKDAY = /^(?:mon|tue|wed|thu|fri|sat|sun|lun|mar|mie|joi|vin|sam|dum)/;
+
+/** Whether a folded piece is only a day, a month or a year, and so part of a date or a heading over days. */
+function isPartOfDate(text: string): boolean {
+	const parts = text.match(/[a-z]+|\d+/g) ?? [];
+	if (!parts.length || parts.length > 6 || /^\W*\d{1,2}[:.]\d\d\W*$/.test(text)) return false;
+	return parts.every((part) => /^(?:\d\d?|20\d\d)$/.test(part) || isMonth(part) || WEEKDAY.test(part));
+}
+
+/** A date with its first and last piece. */
+type Placed = Found & { from: number; last: number };
+
+/**
+ * Finds the dates of a page. A date can be spread over lines, but a year or a month below a list is the heading
+ * of the next one, and no part of the last date above it. So the page may not separate the parts of a date more
+ * strongly than it separates them from anything else, and nothing as near may be a part of another date.
+ * Otherwise the day stays without a year, and `apart` has the piece where the other part starts.
+ */
+function findDates(pieces: Piece[], broken: boolean): { found: Placed[]; text: string; starts: number[]; apart: Set<number> } {
+	const folded = pieces.map((piece) => fold(piece.text));
+	const apart = new Set<number>();
+	const lost: { day: Placed; end: number }[] = [];
+	// A heading is further from what stands before it than a paragraph is.
+	const gapAt = (index: number) => {
+		const one = pieces[index];
+		return !one ? -1 : one.rank ? Math.min(one.gap, one.depth! - 0.9 + one.rank / 20) : one.gap;
+	};
+	const starts: number[] = [];
+	let length = 0;
+	for (const one of folded) {
+		starts.push(length);
+		length += one.length + 1;
+	}
+	const splitOf = ({ at, to }: Found, text: string, from: number, last: number): number => {
+		let split = 0;
+		for (let index = from + 1; index <= last; index++) if (pieces[index].line && (!split || gapAt(index) < gapAt(split))) split = index;
+		if (!split || broken || !LINE_START.test(text.slice(Math.max(0, at - 20), at)) || !LINE_END.test(text.slice(to, to + 5))) return split;
+		const gap = gapAt(split);
+		if ((from && gapAt(from) > gap) || gapAt(last + 1) > gap) return split;
+		for (let step = 1, index = from; index > 0 && gapAt(index) >= gap; step++) if (isPartOfDate(folded[--index]) || step > MAX_BESIDE) return split;
+		for (let step = 1, index = last + 1; gapAt(index) >= gap; step++, index++) if (isPartOfDate(folded[index]) || step > MAX_BESIDE) return split;
+		return 0;
+	};
+	for (let round = 0; ; round++) {
+		let text = '';
+		for (let index = 0; index < folded.length; index++) {
+			if (index) text += apart.has(index) ? APART : pieces[index].line ? '\n' : ' ';
+			text += folded[index];
+		}
+		let piece = 0;
+		const pieceAt = (offset: number) => {
+			while (piece + 1 < starts.length && starts[piece + 1] <= offset) piece++;
+			return piece;
+		};
+		const size = apart.size;
+		const found = dates(text).map((date) => {
+			const from = pieceAt(date.at);
+			const last = pieceAt(date.to - 1);
+			const split = from < last && splitOf(date, text, from, last);
+			if (!split) return { ...date, from, last };
+			apart.add(split);
+			const day = { ...date, year: null, end: null, sure: false, to: starts[split] - 1, from, last: split - 1 };
+			lost.push({ day, end: date.to });
+			return day;
+		});
+		if (apart.size > size && round < 4) continue;
+		// A day whose month was apart is no date any more, but it still stands for one, unless a date begins with that month.
+		const days = lost.filter(({ day, end }) => !found.some((date) => date.to > day.at && date.at < end)).map(({ day }) => day);
+		return { found: [...found, ...days].sort((a, b) => a.at - b.at), text, starts, apart };
+	}
+}
+
 /** Joins the pieces to paragraphs: one for each date, and one for each line without a date. */
 function paragraphs(pieces: Piece[], broken: boolean): Paragraph[] {
-	let text = '';
-	const starts: number[] = [];
-	for (const piece of pieces) {
-		if (text) text += piece.line ? '\n' : ' ';
-		starts.push(text.length);
-		text += fold(piece.text);
-	}
+	const { found, text, starts, apart } = findDates(pieces, broken);
 	// The pieces of each date. One that is there twice in a row, with no word between, is one date.
 	const spans: Span[] = [];
-	let piece = 0;
-	const pieceAt = (offset: number) => {
-		while (piece + 1 < starts.length && starts[piece + 1] <= offset) piece++;
-		return piece;
-	};
 	let before: Found | undefined;
 	const byPiece: Found[][] = [];
-	for (const date of dates(text)) {
-		const from = pieceAt(date.at);
+	for (const date of found) {
+		const { from, last: to } = date;
 		(byPiece[from] ??= []).push(date);
-		const to = pieceAt(date.to - 1);
 		const last = spans.at(-1);
 		if (last && before && same(before, date) && !/[a-z]/.test(text.slice(last.end, date.at))) Object.assign(last, { to, end: date.to });
 		else spans.push({ from, to, end: date.to, day: iso(date.year ?? 0, date.month, date.day), words: text.slice(starts[from], date.at).match(/[a-z]+/g)?.length ?? 0 });
@@ -263,7 +326,7 @@ function paragraphs(pieces: Piece[], broken: boolean): Paragraph[] {
 	const gaps = spans.length > 1 ? divide(pieces, spans) : pieces.map((one) => one.gap);
 
 	const cuts = pieces.map((one) => one.line);
-	const edges: number[] = [];
+	const edges = [...apart];
 	const weakest = (from: number, to: number) => {
 		let gap = Infinity;
 		for (let index = from; index <= to; index++) gap = Math.min(gap, pieces[index].gap);
@@ -330,7 +393,7 @@ const AROUND = 3;
 const MAX_TEXT = 30_000;
 /** A year, and what makes it the year of a copyright line. */
 const YEARS = /(?<!\d)20\d\d(?!\d)/g;
-const COPYRIGHT = /©|\(c\)|copyright|rights reserved|drepturi/;
+const COPYRIGHT = /©|&copy|\(c\)|copyright|rights reserved|drepturi/;
 const DAY_ALONE = /(?:^|\n)\W*\d{1,2}(?![\d:.])/;
 
 /** Whether a line can be the heading of a list with only days, such as "February" or "Shows in February". */
@@ -436,7 +499,8 @@ function statusOf(data: Data): { off: boolean; clear: boolean } {
 function eventOf(data: Data, artist: string | null): EventData[] {
 	const start = plain(data.startDate);
 	const date = start.slice(0, 10);
-	const place = list(data.location).find((one) => list(one.address).length);
+	const places = list(data.location);
+	const place = places.find((one) => list(one.address).length) ?? places[0];
 	const city = plain(list(place?.address)[0]?.addressLocality);
 	if (!/^20\d\d-\d\d-\d\d$/.test(date) || !isDay(date)) return [];
 	const [time, hour, utc] = TIME.exec(start.slice(10)) ?? [];

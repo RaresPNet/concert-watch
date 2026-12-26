@@ -14,16 +14,16 @@ List every concert of this artist from today on, also those of festivals and as 
 
 For each concert give:
 - date: the day of the concert as YYYY-MM-DD. For a festival or a run of days, the first day that the text gives. If the text gives no year, give the year that fits best.
-- city: the city, spelled as in the text. If the text gives several cities for one date, list the concert once for each city, with the same passage. Leave the concert out if the text names no city for it.
+- city: the city, spelled as in the text. If the text gives several cities for one date, list the concert once for each city, with the same passage. Leave the city out if the text names none for it, but still list the concert.
 - venue: the venue, spelled as in the text. Leave it out if the text names none. Never guess.
-- passage: the exact passage of the text that gives this concert, copied letter by letter, with its line breaks, in one piece and without leaving anything out. It must hold the date with its year and the city, and also the name of the artist if that is beside them. Do not take in parts of another concert. An empty line in the text separates things, so a passage without one is best.
+- passage: the exact passage of the text that gives this concert, copied letter by letter, with its line breaks, in one piece and without leaving anything out. It must hold the date with its year and the city, if the text has them, and also the name of the artist if that is beside them. Do not take in parts of another concert. An empty line in the text separates things, so a passage without one is best.
 
 Code compares each passage with the page, and a date that it does not find there is shown as unconfirmed. So never change a passage to make it fit.`;
 
 const line = z.string().trim().min(1).max(200);
 export const RESULT = z.strictObject({
 	concerts: z
-		.array(z.strictObject({ date: z.iso.date(), city: line, venue: line.optional(), passage: z.string().trim().min(1).max(600) }))
+		.array(z.strictObject({ date: z.iso.date(), city: line.optional(), venue: line.optional(), passage: z.string().trim().min(1).max(600) }))
 		.max(300),
 });
 export type Result = z.infer<typeof RESULT>;
@@ -44,7 +44,7 @@ export type Input = {
 };
 type Doubt = { from: string; to: string; why: string };
 
-/** A concert as one page gives it. Confirmed when there is no doubt. */
+/** A concert as one page gives it. Confirmed when there is no doubt. The city is empty when the page names none. */
 export type Reading = { date: string; end: string | null; city: string; venue: string | null; passage: string; doubt: string | null };
 
 // Letters and numbers of a folded text, in any script. Spelled out, because \p{L} takes milliseconds to prepare.
@@ -84,13 +84,14 @@ export function paragraphsOf(text: string) {
 }
 type Paragraphs = ReturnType<typeof paragraphsOf>;
 
-type Claim = { date: string; city: string; venue?: string; passage: string };
+type Claim = { date: string; city?: string; venue?: string; passage: string };
 
 const whole = (text: Paragraphs) => text.map((paragraph) => paragraph.squeezed).join(' ');
+const noCity = (city = '') => (city ? 'The page does not name this city beside the date.' : 'The page names no city beside this date.');
 /** Why a passage that stands in no single paragraph is not enough. */
-function apart(page: string, { passage, city }: Claim): string {
+function apart(page: string, { passage, city = '' }: Claim): string {
 	if (!holds(page, squeeze(passage))) return 'The passage is not on the page in one piece.';
-	return has(passage, city) ? 'The page does not clearly tie this city to the date.' : 'The page does not name this city beside the date.';
+	return has(passage, city) ? 'The page does not clearly tie this city to the date.' : noCity(city);
 }
 
 /**
@@ -111,6 +112,7 @@ export function check(text: Paragraphs, claim: Claim, page: { band: string; own:
 		const [year, month, day] = claim.date.split('-').map(Number);
 		if (!found.length || found.some((date) => date.month !== month || date.day !== day || (date.year ?? year) !== year)) {
 			if (found.length > 1) return no('The page gives several dates there.');
+			if (found[0]?.end === claim.date) return no('The page gives several days there.');
 			return no(found[0]?.month ? 'The page gives another date there.' : 'The app could not read a date there.');
 		}
 		const whole = found.filter((date) => date.sure && !(monthFirst && /^[\d\s-]+\./.test(folded.slice(date.at))) && iso(date.year!, date.month, date.day) === claim.date);
@@ -122,7 +124,7 @@ export function check(text: Paragraphs, claim: Claim, page: { band: string; own:
 		if (NOT_ON.test(folded)) return no('The page says something else about this date.');
 		if (!page.own && !has(folded, page.band)) return no('The page does not name the band beside this date.');
 	}
-	if (!has(rest, claim.city)) return no('The page does not name this city beside the date.');
+	if (!claim.city || !has(rest, claim.city)) return { ...no(noCity(claim.city)), end };
 	// The day a text was written is never later than today.
 	if (claim.date <= latestToday(page.now)) return { ...no('The date is so near that it can be the day the page was written.'), end };
 	return { doubt: null, end, venue };
@@ -175,6 +177,8 @@ export function fromEvents(events: EventData[], text: Paragraph[], { band, own, 
 		.map((one) => ({ folded: fold(one.text), found: dates(fold(one.text)) }))
 		.filter(({ found }) => found.some((date) => !date.year || (date.end ?? iso(date.year, date.month || 12, date.day)) > near));
 
+	const onDay = (date: string) => shown.filter(({ found }) => found.some((one) => canBe(one, date)));
+
 	/** What speaks against an event. */
 	function doubtOf(event: EventData): string | null {
 		const { date, city, artists } = event;
@@ -185,7 +189,7 @@ export function fromEvents(events: EventData[], text: Paragraph[], { band, own, 
 		if (date <= near) return 'The date is so near that it can be the day the page was written.';
 		if (mine.some((other) => other.date === date && isTheirs(other) && other.city && city && cityKey(other.city) !== cityKey(city))) return 'The page names several cities for this date.';
 		if (!shown.length) return null;
-		const sameDay = shown.filter(({ found }) => found.some((one) => canBe(one, date)));
+		const sameDay = onDay(date);
 		if (!sameDay.length) {
 			const swapped = shown.some(({ folded, found }) => found.some((one) => !one.sure && isOn({ ...one, month: one.day, day: one.month }, date) && /^\d+[./-]\d/.test(folded.slice(one.at))));
 			return swapped ? 'The date can be read in more than one way.' : 'The text of the page does not show this date.';
@@ -207,7 +211,10 @@ export function fromEvents(events: EventData[], text: Paragraph[], { band, own, 
 		return doubt ? [{ from: date, to: end && !long ? end : date, why: 'The event data of the page leaves a doubt about this day.' }] : [];
 	});
 	return {
-		coming: judged.flatMap(({ event: { date, end, city, venue, passage }, doubt }) => (city ? [{ date, end, city, venue, passage, doubt }] : [])),
+		// When the text has the day of a concert without a city, Claude finds it there, perhaps with its city.
+		coming: judged
+			.filter(({ event }) => event.city || !onDay(event.date).length)
+			.map(({ event: { date, end, city, venue, passage }, doubt }) => ({ date, end, city, venue, passage, doubt: doubt ?? (city ? null : noCity()) })),
 		doubts: [...gone, ...doubts],
 		rest: text.filter((one) => !one.dates.length || !one.dates.every((date) => off.some((event) => isOn(date, event.date) && date.end === event.end && namesCity(one.text, event.city)))),
 	};
@@ -236,7 +243,8 @@ const DAY_NAMES = new Set(
  * and is hidden once the reading is complete: until Claude has answered, the older dates still count.
  */
 export function save(env: Env, page: { source_id: number; artist_id: number; read_at: number }, readings: Reading[], complete = true): D1PreparedStatement[] {
-	const rows = JSON.stringify(readings.map((one) => ({ ...one, key: cityKey(one.city) })));
+	// Without a city, the venue tells two concerts of one day apart.
+	const rows = JSON.stringify(readings.map((one) => ({ ...one, key: one.city ? cityKey(one.city) : `-${words(one.venue ?? one.passage)}` })));
 	return [
 		env.DB.prepare(
 			`INSERT INTO events (artist_id, date, city_key) SELECT ?1, value ->> 'date', value ->> 'key' FROM json_each(?2)
@@ -261,15 +269,16 @@ export function save(env: Env, page: { source_id: number; artist_id: number; rea
  * two cities for one paragraph, or a paragraph also names the city of another concert, there is a doubt.
  */
 export function judge(text: Paragraphs, concerts: Claim[], page: { band: string; own: boolean; now: number }): Reading[] {
-	const cities = [...new Map(concerts.map(({ city }) => [cityKey(city), words(city)]))].filter(([, city]) => city.trim());
+	const cities = [...new Map(concerts.map(({ city = '' }) => [cityKey(city), words(city)]))].filter(([, city]) => city.trim());
 	const passages = concerts.map(({ passage }) => squeeze(passage));
 	const places = text.map((paragraph) => {
 		const spaced = words(paragraph.folded);
 		const claims = new Set(passages.flatMap((passage, index) => (holds(paragraph.squeezed, passage) ? [index] : [])));
-		return { paragraph, claims, claimed: new Set([...claims].map((index) => cityKey(concerts[index].city))), named: cities.filter(([, city]) => spaced.includes(city)) };
+		return { paragraph, claims, claimed: new Set([...claims].flatMap((index) => cityKey(concerts[index].city ?? '') || [])), named: cities.filter(([, city]) => spaced.includes(city)) };
 	});
 	const all = whole(text);
-	return concerts.map((one, index) => {
+	return concerts.map(({ city = '', ...claim }, index) => {
+		const one = { ...claim, city };
 		const own = words(one.city);
 		const mine = places.filter(({ claims }) => claims.has(index));
 		// "Frankfurt am Main" also names the "Frankfurt" of another concert.
