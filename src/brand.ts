@@ -1,10 +1,13 @@
-// The logo and the tab icon: the files in brand/, and the addresses the app serves them under.
+// The logo, the tab icon and the photo treatment: the files, and the addresses the app serves them under.
 // The files are part of the Worker, not static assets, which every address of the Worker would serve.
 
 import logo from './brand/eye-logo.png';
 import motion from './brand/eye-motion.webp';
 import faviconPng from './brand/favicon-32.png';
 import favicon from './brand/favicon.ico';
+// The treatment of the band photos, as the design has it. The browser gets the file unchanged.
+// @ts-expect-error: the Worker gets this file as its bytes, not as a module: see `rules` in wrangler.jsonc.
+import treatment from '../design/photo-treatment.js';
 
 /** The address holds a fingerprint (FNV-1a) of the content, so a changed file is fetched anew. */
 export function addressOf(name: string, data: ArrayBuffer): string {
@@ -26,6 +29,7 @@ export const LOGO = add('eye-logo.png', logo, 'image/png');
 export const MOTION = add('eye-motion.webp', motion, 'image/webp');
 export const FAVICON_PNG = add('favicon-32.png', faviconPng, 'image/png');
 export const FAVICON = add('favicon.ico', favicon, 'image/x-icon');
+export const PHOTO_TREATMENT = add('photo-treatment.js', treatment, 'text/javascript; charset=utf-8');
 
 /** The file at this address. Browsers keep it for a year, because a new content has a new address. */
 export function brandFile(path: string): Response | null {

@@ -3,8 +3,8 @@
 	"name": "concert-watch",
 	"main": "src/index.ts",
 	"compatibility_date": "2026-08-25",
-	// The logo and tab icon files in src/brand are imported into the Worker as their bytes.
-	"rules": [{ "type": "Data", "globs": ["**/*.png", "**/*.webp", "**/*.ico"], "fallthrough": true }],
+	// The logo, tab icon and photo treatment files are imported into the Worker as their bytes.
+	"rules": [{ "type": "Data", "globs": ["**/*.png", "**/*.webp", "**/*.ico", "**/photo-treatment.js"], "fallthrough": true }],
 	// The app lives under this path. The rest of the domain stays free.
 	"routes": [
 		{ "pattern": "raresp.net/concerts*", "zone_name": "raresp.net" },

@@ -259,7 +259,7 @@ Rules:
 - An event is unique by artist, local date and city.
 - Concert dates are stored as local dates, with the time separate and optional.
 - A notification is marked as sent only after the send succeeds.
-- Spotify provides only the artist's ID and name. Photos and other details come from elsewhere.
+- Spotify provides the artist's ID, name and, for now, the address of a photo for the thumbnails. The image itself is not stored. Other details come from elsewhere.
 
 ## 7. User flow and screens
 
@@ -326,6 +326,10 @@ The images in `design/` set the mood. Colours come from `design/design_guide.md`
 - **Desktop first.** Phone layouts of the app come later. The email must still work on phones, because that is where it will often be read.
 
 **Band photos.** `design/photo-treatment.js` is a working version, and `design/photo-treatment.png` shows its results.
+
+**Thumbnails come from Spotify for now**, until the full look of round 3 (milestone 3). Each row of Choose bands and Bands has a square thumbnail that links to the artist on Spotify, pink when the row is ticked or open and sepia otherwise. The browser makes it from Spotify's image as the row comes near, with the crop, levels and tones of `photo-treatment.js`, and no focus point. The app stores only the address: it keeps it while reading followed and most played artists, and asks Spotify for those of watched bands that lack one, a few each minute. Without a photo, or when it cannot be read, the tile is plain.
+
+For the full look, with stored photos:
 
 1. Research finds one photo at least 1,120 px wide. The Worker stores the original and serves it from the app's own domain, because browsers refuse to edit images from other sites. Claude looks at it to confirm it shows the right band, and marks a focus point, usually a face.
 2. When the user approves the band, their browser makes every version and uploads them: three sizes (player, email, row), each in pink and sepia. This costs nothing and avoids Cloudflare's processing limit.

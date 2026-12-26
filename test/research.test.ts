@@ -219,7 +219,7 @@ describe('a research result', () => {
 
 	it('changes nothing about the artist, so nothing can use it unapproved', async () => {
 		await answer(found);
-		expect(await env.DB.prepare('SELECT * FROM artists').first()).toEqual({ id: expect.any(Number), spotify_id: 'id1', name: 'Quiet Circuit' });
+		expect(await env.DB.prepare('SELECT * FROM artists').first()).toEqual({ id: expect.any(Number), spotify_id: 'id1', name: 'Quiet Circuit', photo: null, photo_after: 0 });
 	});
 });
 

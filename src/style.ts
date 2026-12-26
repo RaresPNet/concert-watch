@@ -109,12 +109,22 @@ input[type=search], input[type=url], #add input {
 }
 .pick {
 	display: flex;
+	flex: 1;
+	align-self: stretch;
 	align-items: center;
 	gap: 16px;
+	min-width: 0;
 	padding: 12px 0;
 	cursor: pointer;
 }
-.pick input {
+/* An open row has its panel below, so the row's height alone would leave the photo no space. */
+.removable .who {
+	padding-block: 6px;
+}
+.who:has(input) {
+	gap: 16px;
+}
+.who input {
 	flex: none;
 	width: 22px;
 	height: 22px;
@@ -143,6 +153,25 @@ input[type=search], input[type=url], #add input {
 	align-items: center;
 	gap: 8px;
 	min-width: 0;
+}
+/* The two tones lie on each other, and the row says which one shows. */
+.photo {
+	display: grid;
+	flex: none;
+	width: 48px;
+	height: 48px;
+	background: var(--divider);
+}
+.photo img {
+	grid-area: 1 / 1;
+	width: 100%;
+	height: 100%;
+}
+.photo .pink, .row:has(:checked) .sepia, .row:has([aria-expanded=true]) .sepia {
+	visibility: hidden;
+}
+.row:has(:checked) .pink, .row:has([aria-expanded=true]) .pink {
+	visibility: visible;
 }
 .open {
 	flex: none;

@@ -4,6 +4,7 @@ import { findArtist, setVolume, unwatch, volumeOf, watch, watched } from './band
 import { queueResearch, startClaude } from './jobs';
 import { connector } from './mcp';
 import { importStep, restartImport, type Import } from './import';
+import { fetchPhotos } from './photos';
 import { connectPage, page, progressText } from './page';
 import { bandsPage, choosePage, homeContent } from './screens';
 import { cookie, endSessions, readCookie, sessionUser, startSession } from './session';
@@ -131,6 +132,8 @@ export default {
 		// Bands can be watched without a job: those chosen before research existed.
 		await queueResearch(env).run();
 		await startClaude(env);
+		// Last, so that nothing else waits for Spotify.
+		await fetchPhotos(env);
 	},
 } satisfies ExportedHandler<Env>;
 

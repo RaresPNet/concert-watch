@@ -2,6 +2,7 @@
 
 import { accessToken } from './import';
 import { queueResearch } from './jobs';
+import { photoOf, type Image } from './photos';
 import { read } from './spotify';
 import { ADDED_VOLUME, startingVolume } from './volume';
 
@@ -13,9 +14,10 @@ export type Suggestion = {
 	half_rank: number | null;
 	saved_songs: number;
 	volume: number;
+	photo: string | null;
 };
-export type Band = { id: number; spotify_id: string | null; name: string; volume: number };
-export type Candidate = { id: string; name: string; volume: number };
+export type Band = { id: number; spotify_id: string | null; name: string; volume: number; photo: string | null };
+export type Candidate = { id: string; name: string; volume: number; photo?: string };
 
 const byLoudness = (a: { volume: number; name: string }, b: { volume: number; name: string }) =>
 	b.volume - a.volume || a.name.localeCompare(b.name);
@@ -23,7 +25,7 @@ const byLoudness = (a: { volume: number; name: string }, b: { volume: number; na
 /** Followed and most played artists that are not watched yet, loudest first. */
 export async function suggestions(env: Env, userId: string): Promise<Suggestion[]> {
 	const { results } = await env.DB.prepare(
-		`SELECT artist_id AS spotify_id, name, followed, year_rank, half_rank, saved_songs FROM spotify_artists
+		`SELECT artist_id AS spotify_id, name, followed, year_rank, half_rank, saved_songs, photo FROM spotify_artists
 		WHERE user_id = ?1 AND (followed = 1 OR year_rank IS NOT NULL OR half_rank IS NOT NULL)
 			AND artist_id NOT IN (
 				SELECT spotify_id FROM artists JOIN watches ON watches.artist_id = artists.id
@@ -39,7 +41,7 @@ export async function suggestions(env: Env, userId: string): Promise<Suggestion[
 
 export async function watched(env: Env, userId: string): Promise<Band[]> {
 	const { results } = await env.DB.prepare(
-		'SELECT id, spotify_id, name, volume FROM watches JOIN artists ON id = artist_id WHERE user_id = ?',
+		'SELECT id, spotify_id, name, volume, photo FROM watches JOIN artists ON id = artist_id WHERE user_id = ?',
 	)
 		.bind(userId)
 		.all<Band>();
@@ -66,9 +68,12 @@ export async function watch(env: Env, userId: string, form: FormData): Promise<v
 	const json = JSON.stringify(picked);
 	await env.DB.batch([
 		env.DB.prepare(
-			`INSERT INTO artists (spotify_id, name) SELECT value ->> 'id', value ->> 'name' FROM json_each(?)
+			`INSERT INTO artists (spotify_id, name, photo)
+			SELECT value ->> 'id', value ->> 'name',
+				(SELECT photo FROM spotify_artists WHERE user_id = ?1 AND artist_id = value ->> 'id')
+			FROM json_each(?2)
 			WHERE true ON CONFLICT (spotify_id) DO NOTHING`,
-		).bind(json),
+		).bind(userId, json),
 		env.DB.prepare(
 			`INSERT INTO watches (user_id, artist_id, volume, set_by_hand)
 			SELECT ?1, artists.id, value ->> 'volume', value ->> 'hand'
@@ -108,11 +113,14 @@ export async function findArtist(
 	const token = await accessToken(env, userId);
 	// Spotify gives at most 10 results for a search.
 	const query = new URLSearchParams({ q: name, type: 'artist', limit: '10' });
-	const { artists } = await read<{ artists: { items: { id: string; name: string }[] } }>(token, `/search?${query}`);
+	const { artists } = await read<{ artists: { items: { id: string; name: string; images?: Image[] }[] } }>(token, `/search?${query}`);
 	const watchedAs = new Map(bands.map((band) => [band.spotify_id, band.name]));
 	const candidates = artists.items
 		.filter((artist) => !watchedAs.has(artist.id))
-		.map((artist) => ({ id: artist.id, name: artist.name, volume: ADDED_VOLUME }));
+		.map((artist): Candidate => {
+			const photo = photoOf(artist.images);
+			return { id: artist.id, name: artist.name, volume: ADDED_VOLUME, ...(photo && { photo }) };
+		});
 	const exact = candidates.find((candidate) => same(candidate.name, name));
 	if (exact) return { add: exact };
 	if (candidates.length) return { choices: candidates.slice(0, 5) };
