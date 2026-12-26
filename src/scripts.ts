@@ -330,3 +330,42 @@ export const EYE_SCRIPT = `
 	reduceMotion.addEventListener('change', () => reduceMotion.matches && stop());
 })();
 `;
+
+// Selects a concert of the queue. The address names it, after the #. No element has that as its id, so the
+// browser does not jump anywhere by itself.
+export const PLAYER_SCRIPT = `
+const player = document.querySelector('.player');
+const list = player.querySelector('aside ol');
+const items = [...list.querySelectorAll('a')];
+const skips = [['prev', -1], ['next', 1]].map(([id, step]) => [document.getElementById(id), step]);
+const play = document.getElementById('play');
+let at = 0;
+function reveal() {
+	const row = items[at];
+	if (row.offsetTop < list.scrollTop) list.scrollTop = row.offsetTop;
+	else list.scrollTop = Math.max(list.scrollTop, row.offsetTop + row.offsetHeight - list.clientHeight);
+}
+function select() {
+	at = Math.max(0, items.findIndex((item) => item.hash === location.hash));
+	const { key } = items[at].dataset;
+	for (const part of player.querySelectorAll('.now, .countdown')) part.hidden = part.dataset.key !== key;
+	items.forEach((item, index) => (index === at ? item.setAttribute('aria-current', 'true') : item.removeAttribute('aria-current')));
+	// Not the disabled attribute, which would take the focus away from a button at the end of the queue.
+	for (const [button, step] of skips) button.setAttribute('aria-disabled', String(!items[at + step]));
+	const now = player.querySelector('.now:not([hidden])');
+	play.toggleAttribute('hidden', !now.dataset.play);
+	if (now.dataset.play) play.href = now.dataset.play;
+	reveal();
+	return now.dataset.said;
+}
+for (const [button, step] of skips) button.addEventListener('click', () => items[at + step] && (location.hash = items[at + step].hash));
+// On a narrow screen the queue is below the player.
+list.addEventListener('click', (event) => event.target.closest('a') && matchMedia('(max-width: 720px)').matches && player.scrollIntoView());
+document.getElementById('toggle').addEventListener('click', (event) => {
+	const closed = player.classList.toggle('closed');
+	event.target.setAttribute('aria-expanded', String(!closed));
+	if (!closed) reveal();
+});
+addEventListener('hashchange', () => (document.getElementById('selected').textContent = select()));
+select();
+`;

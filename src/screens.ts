@@ -2,13 +2,13 @@
 
 import { loudness, suggestions, watched, type Band, type Suggestion } from './bands';
 import { PAGE_CALLS } from './browser';
-import { concerts, dueAt, progressOfPages, type Concert, type Progress } from './concerts';
+import { byDay, concerts, dueAt, progressOfPages, type Concert, type Progress } from './concerts';
 import { importOf, type Import } from './import';
 import { researchJobs, type Research } from './jobs';
 import type { Unopened } from './research';
 import { header, page, progressText, shell } from './page';
-import { BANDS_SCRIPT, CHOOSE_SCRIPT, PHOTO_SCRIPT, PROGRESS_SCRIPT, VOLUME_SCRIPT } from './scripts';
-import { allSources, identities, MAX_PAGES, reviewOf, type Said, type Source } from './sources';
+import { BANDS_SCRIPT, CHOOSE_SCRIPT, PHOTO_SCRIPT, PLAYER_SCRIPT, PROGRESS_SCRIPT, VOLUME_SCRIPT } from './scripts';
+import { allSources, approvedPages, identities, MAX_PAGES, reviewOf, type Said, type Source } from './sources';
 import { checkedText, MUTED_TEXT } from './volume';
 import { publicUrl } from './web';
 
@@ -19,10 +19,14 @@ const progress = (state: Import) => `<p id="progress" role="status">${progressTe
 <script>${PROGRESS_SCRIPT}</script>
 `;
 
+const CONNECTED = '<p class="status">Spotify connected</p>\n';
+
 export async function homeContent(env: Env, userId: string): Promise<string> {
 	const state = await importOf(env, userId);
-	if (!state) return '';
-	if (state.phase !== 'done') return progress(state);
+	if (!state) return CONNECTED;
+	if (state.phase !== 'done') return CONNECTED + progress(state);
+	const bands = await watched(env, userId);
+	if (bands.length) return player(env, bands);
 	const count = (await env.DB.prepare(
 		`SELECT count(*) AS artists, coalesce(sum(followed), 0) AS followed, count(nullif(saved_songs, 0)) AS saved,
 			count(coalesce(year_rank, half_rank)) AS top
@@ -30,13 +34,105 @@ export async function homeContent(env: Env, userId: string): Promise<string> {
 	)
 		.bind(userId)
 		.first<{ artists: number; followed: number; saved: number; top: number }>())!;
-	const choose = (await watched(env, userId)).length
-		? ''
-		: '<p><a class="button" href="/concerts/choose">Choose bands to watch</a></p>\n';
-	return `<h1>Found ${count.artists} artists</h1>
+	return `${CONNECTED}<h1>Found ${count.artists} artists</h1>
 <p>${count.followed} you follow, ${count.top} among your most played, ${count.saved} with saved songs.</p>
 <p class="status">Ranks from Spotify: ${state.year_ranks} for the last year (it reports ${state.year_total}), ${state.half_ranks} for the last six months (it reports ${state.half_total}).</p>
-${choose}`;
+<p><a class="button" href="/concerts/choose">Choose bands to watch</a></p>
+`;
+}
+
+const DAY = 86_400_000;
+
+/** How far today is from the day the concert was found to the day it happens, and how long is left. */
+export function countdown(found: number | null, date: string, now: number): { percent: number; left: string } {
+	const day = (time: number) => Math.floor(time / DAY);
+	const today = day(now);
+	const concert = day(Date.parse(date));
+	const start = found === null ? today : day(found);
+	const percent = concert <= today ? 100 : concert <= start ? 0 : Math.max(0, Math.round(((today - start) * 100) / (concert - start)));
+	const days = concert - today;
+	return { percent, left: days < 0 ? 'On now' : days === 0 ? 'Today' : `${days} ${days === 1 ? 'day' : 'days'} left` };
+}
+
+/** The soonest next check of an approved page of these bands. Empty when none is known. */
+async function nextCheck(env: Env, bands: Band[]): Promise<string> {
+	const volumes = await loudness(env);
+	const progress = await progressOfPages(env);
+	const mine = new Set(bands.map((band) => band.id));
+	const due = (await approvedPages(env)).flatMap((page) => {
+		const volume = volumes.get(page.artist_id);
+		if (!mine.has(page.artist_id) || volume === undefined) return [];
+		const reading = progress.get(page.source_id);
+		return [reading ? dueAt(reading, volume) : 0];
+	});
+	if (!due.length) return '';
+	const next = Math.min(...due);
+	return `<p class="muted">Next check ${next <= Date.now() ? 'soon' : dayOf(next)}.</p>\n`;
+}
+
+/** The queue of concerts, and the one that is selected. The address names it, so that a reload keeps it. */
+async function player(env: Env, bands: Band[]): Promise<string> {
+	const all = await concerts(env);
+	const queue = bands
+		.flatMap((band) =>
+			byDay((all.get(band.id) ?? []).filter((one) => one.status === 'confirmed')).map((same) => ({ band, same, date: same[0].date })),
+		)
+		.sort((a, b) => a.date.localeCompare(b.date));
+	if (!queue.length) return `<h1>No new dates yet</h1>\n${await nextCheck(env, bands)}`;
+	const shown = queue.map(({ band, same, date }, index) => {
+		const key = `${band.id}-${date}`;
+		const name = escape(band.name);
+		const days = concertDays(same[0]);
+		const cities = same.map(placeOf).join(', ');
+		const found = same.flatMap((one) => one.found ?? []);
+		const first = found.length ? Math.min(...found) : null;
+		const { percent, left } = countdown(first, date, Date.now());
+		const places = same.map((one) => {
+			const where = [one.city, one.venue ?? ''].filter(Boolean).join(', ') || 'No city named';
+			const url = one.sources[0].url;
+			const from = webAddress(url) ? link(url, `Listed on ${host(url)}, seen ${dayOf(one.seen)}`) : '';
+			return `<p class="place">${escape(where)}</p>\n<p class="from">${from}</p>`;
+		});
+		const hidden = index ? ' hidden' : '';
+		return {
+			now: `<section class="now" data-key="${key}" data-play="${escape(webAddress(same[0].sources[0].url))}" data-said="${name}, ${days}, ${escape(cities)}"${hidden}>
+<p class="label">Now playing</p>
+<div><h1>${name}</h1>
+<p class="when">${days}</p>
+${places.join('\n')}</div>
+</section>`,
+			bar: `<div class="countdown" data-key="${key}" style="--p:${percent}"${hidden}>
+<p class="left">${left}</p>
+<div class="line" aria-hidden="true"></div>
+<p class="ends"><span>Found${first === null ? '' : ` ${dayOf(first)}`}</span><span>Concert ${days}</span></p>
+</div>`,
+			item: `<li><a href="#concert-${key}" data-key="${key}"${index ? '' : ' aria-current="true"'}><span class="day">${days}</span> <span><span class="name">${name}</span> <span class="city">${escape(cities)}</span></span></a></li>`,
+		};
+	});
+	const play = webAddress(queue[0].same[0].sources[0].url);
+	const skip = (id: string, label: string, path: string) =>
+		`<button type="button" id="${id}" aria-label="${label}"${id === 'prev' || queue.length < 2 ? ' aria-disabled="true"' : ''}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/></svg></button>`;
+	return `<div class="player">
+<button type="button" class="plain" id="toggle" aria-expanded="true" aria-controls="queue">Queue</button>
+<div class="stage">
+${shown.map(({ now }) => now).join('\n')}
+<div class="controls">
+${skip('prev', 'Previous concert', 'M5 5h2v14H5zM20 5v14L9 12z')}
+<a id="play" aria-label="Open the page that lists this concert" target="_blank" rel="noopener noreferrer"${play ? ` href="${escape(play)}"` : ' hidden'}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg></a>
+${skip('next', 'Next concert', 'M17 5h2v14h-2zM4 5v14l11-7z')}
+</div>
+${shown.map(({ bar }) => bar).join('\n')}
+<p id="selected" class="unseen" role="status"></p>
+</div>
+<aside id="queue" aria-label="Queue">
+<h2>Queue</h2>
+<ol>
+${shown.map(({ item }) => item).join('\n')}
+</ol>
+</aside>
+</div>
+<script>${PLAYER_SCRIPT}</script>
+`;
 }
 
 /** A speaker with a line for each third of the volume, and a cross for a muted band. */
@@ -133,11 +229,16 @@ ${volumeScript()}
 	);
 }
 
-/** A link out of the app. Only an http or https address becomes one, whatever was stored. */
-function link(url: string, text: string): string {
+/** The address when it is an http or https one, and else nothing. Nothing else becomes a link, whatever was stored. */
+function webAddress(url: string): string {
 	const parsed = URL.canParse(url) ? new URL(url) : null;
-	if (parsed?.protocol !== 'https:' && parsed?.protocol !== 'http:') return escape(text);
-	return `<a href="${escape(parsed.href)}" target="_blank" rel="noopener noreferrer">${escape(text)} ↗</a>`;
+	return parsed?.protocol === 'https:' || parsed?.protocol === 'http:' ? parsed.href : '';
+}
+
+/** A link out of the app. */
+function link(url: string, text: string): string {
+	const href = webAddress(url);
+	return href ? `<a href="${escape(href)}" target="_blank" rel="noopener noreferrer">${escape(text)} ↗</a>` : escape(text);
 }
 
 const host = (url: string) => new URL(url).hostname;
@@ -238,7 +339,10 @@ function concertItem(concert: Concert, actions: [action: string, text: string][]
 	const you = concert.decided && concert.status === 'confirmed' ? 'Confirmed by you. ' : '';
 	const why = `<p class="muted">${you}${escape(concert.doubt ?? '')} Passage: “${escape(concert.passage.slice(0, 200))}”</p>`;
 	const seen = concert.status === 'gone' ? `<div class="decide"><p class="muted">Last seen on ${dayOf(concert.seen)}.</p></div>` : '';
-	return `<li><span class="day">${concertDays(concert)}</span><span>${escape(concert.city)}</span><span>${escape(concert.venue ?? '')}</span><span class="from">${pages}</span>${seen}${
+	// Only what Home shows can be opened there.
+	const day =
+		concert.status === 'confirmed' ? `<a href="/concerts#concert-${concert.artist_id}-${concert.date}">${concertDays(concert)}</a>` : concertDays(concert);
+	return `<li><span class="day">${day}</span><span>${escape(concert.city)}</span><span>${escape(concert.venue ?? '')}</span><span class="from">${pages}</span>${seen}${
 		buttons ? `<div class="decide">${why}${form({ ...fields, event: concert.id }, buttons, 'dates')}</div>` : ''
 	}</li>`;
 }

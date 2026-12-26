@@ -1,7 +1,7 @@
 // The daily email about new concerts: when it is due, what is in it, and that it is sent once.
 
 import { watched } from './bands';
-import { concerts } from './concerts';
+import { byDay, concerts } from './concerts';
 import { fold } from './dates';
 import { MAX_ATTEMPTS } from './jobs';
 import { escape } from './screens';
@@ -134,16 +134,15 @@ export async function sendDigest(env: Env): Promise<void> {
 	const dates: string[] = [];
 	const news = (await watched(env, userId)).flatMap((band) => {
 		if (band.muted) return [];
-		const days = new Map<string, Day>();
-		for (const one of all.get(band.id) ?? []) {
-			if (one.status !== 'confirmed' || sent.has(`${band.id}:${one.date}`)) continue;
-			const known = days.get(one.date) ?? { date: one.date, end: one.end, announced: true, places: [] };
-			known.announced &&= announced.has(one.id);
-			known.places.push({ city: one.city, venue: one.venue, url: one.sources[0].url, seen: one.seen });
-			days.set(one.date, known);
-		}
-		dates.push(...[...days.keys()].map((date) => `${band.id}:${date}`));
-		return days.size ? [{ name: band.name, dates: [...days.values()] }] : [];
+		const fresh = (all.get(band.id) ?? []).filter((one) => one.status === 'confirmed' && !sent.has(`${band.id}:${one.date}`));
+		const days = byDay(fresh).map((same): Day => ({
+			date: same[0].date,
+			end: same[0].end,
+			announced: same.every((one) => announced.has(one.id)),
+			places: same.map((one) => ({ city: one.city, venue: one.venue, url: one.sources[0].url, seen: one.seen })),
+		}));
+		dates.push(...days.map(({ date }) => `${band.id}:${date}`));
+		return days.length ? [{ name: band.name, dates: days }] : [];
 	});
 	if (!news.length) return;
 	const email = compose(news);

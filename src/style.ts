@@ -440,3 +440,170 @@ button.speaker {
 	}
 }
 `;
+
+// The player on Home, with its queue at the side.
+export const PLAYER_STYLE = `
+.player {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) 20rem;
+	gap: 12px 32px;
+	align-items: start;
+	padding-block: 16px 32px;
+}
+.player.closed {
+	grid-template-columns: minmax(0, 1fr);
+}
+#toggle {
+	grid-column: 1 / -1;
+	justify-self: end;
+}
+.now[hidden], .countdown[hidden], .closed aside, #play[hidden] {
+	display: none;
+}
+/* The plain tile that stands in for a photo of the band. */
+.now {
+	display: flex;
+	flex-direction: column;
+	justify-content: space-between;
+	gap: 24px;
+	min-height: min(52vh, 440px);
+	padding: clamp(16px, 3vw, 40px);
+	background: var(--selected);
+	overflow-wrap: anywhere;
+}
+.now p, .now h1 {
+	margin: 0;
+}
+.now h1 {
+	font-size: clamp(32px, 4vw, 56px);
+}
+.label, .when, .place, .now .from {
+	font-family: var(--mono);
+}
+.label, .when {
+	letter-spacing: 0.2em;
+	text-transform: uppercase;
+}
+.place {
+	padding-top: 8px;
+}
+.now .from {
+	color: var(--muted);
+	font-size: 13px;
+}
+.controls {
+	display: flex;
+	justify-content: center;
+	align-items: center;
+	gap: 48px;
+	padding-block: 16px;
+}
+.controls button {
+	display: flex;
+	padding: 8px;
+	border: 0;
+	background: none;
+}
+.controls button[aria-disabled=true] {
+	opacity: 0.35;
+	cursor: default;
+}
+.controls svg {
+	width: 40px;
+	height: 40px;
+	fill: currentColor;
+}
+.controls #play:not([hidden]) {
+	display: flex;
+	padding: 20px;
+	border-radius: 50%;
+	background: var(--accent);
+	color: var(--on-accent);
+}
+.countdown {
+	max-width: 52rem;
+	margin: 0 auto;
+	font: 14px var(--mono);
+}
+/* The text and the marker stay inside the bar at both of its ends. */
+.left {
+	position: relative;
+	left: calc(var(--p) * 1%);
+	transform: translateX(calc(var(--p) * -1%));
+	width: max-content;
+	margin: 0 0 8px;
+}
+.line {
+	position: relative;
+	height: 4px;
+	background: linear-gradient(to right, var(--accent) calc(var(--p) * 1%), var(--track) 0);
+}
+.line::after {
+	content: "";
+	position: absolute;
+	top: -6px;
+	left: calc(var(--p) * 1%);
+	transform: translateX(calc(var(--p) * -1%));
+	width: 16px;
+	height: 16px;
+	border-radius: 50%;
+	background: var(--accent);
+}
+.ends {
+	display: flex;
+	justify-content: space-between;
+	gap: 16px;
+}
+aside h2 {
+	margin: 0 0 8px;
+}
+aside ol {
+	position: relative;
+	max-height: 70vh;
+	margin: 0;
+	padding: 0;
+	overflow-y: auto;
+	list-style: none;
+}
+aside li a {
+	display: grid;
+	grid-template-columns: 5.5rem minmax(0, 1fr);
+	gap: 12px;
+	align-items: center;
+	padding: 10px 8px;
+	border-left: 4px solid transparent;
+	border-bottom: 1px solid var(--divider);
+	text-decoration: none;
+	overflow-wrap: anywhere;
+}
+/* Inside the row, because the list cuts off what reaches past it. */
+aside li a:focus-visible {
+	outline-offset: -2px;
+}
+aside li a[aria-current] {
+	border-left-color: var(--accent);
+	background: var(--selected);
+}
+aside .day, aside .city {
+	font: 13px var(--mono);
+	text-transform: uppercase;
+}
+aside .name, aside .city {
+	display: block;
+}
+aside .city {
+	text-transform: none;
+}
+.unseen {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	overflow: hidden;
+	clip-path: inset(50%);
+}
+@media (max-width: 720px) {
+	.player {
+		grid-template-columns: minmax(0, 1fr);
+	}
+}
+`;

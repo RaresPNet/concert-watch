@@ -273,6 +273,8 @@ export type Concert = {
 	status: 'confirmed' | 'unconfirmed' | 'dismissed' | 'gone';
 	/** When a page last listed it. */
 	seen: number;
+	/** When the app first saved it. */
+	found: number | null;
 	/** A person decided this, not code. */
 	decided: boolean;
 	/** Why code did not confirm it. */
@@ -293,7 +295,7 @@ type Row = Omit<Concert, 'end' | 'status' | 'decided' | 'sources' | 'listed'> &
  */
 export async function concerts(env: Env): Promise<Map<number, Concert[]>> {
 	const { results } = await env.DB.prepare(
-		`SELECT events.id, events.artist_id, date, decided, source_id, url, evidence.read_at, city, venue, end_date, passage, doubt, sure,
+		`SELECT events.id, events.artist_id, date, decided, found_at AS found, source_id, url, evidence.read_at, city, venue, end_date, passage, doubt, sure,
 			evidence.read_at >= coalesce(readings.read_at, 0) AS current, coalesce(seen_at, evidence.read_at) AS seen
 		FROM events JOIN evidence ON event_id = events.id JOIN readings USING (source_id) JOIN sources ON sources.id = source_id
 		WHERE sources.approved = 1 AND coalesce(end_date, date) >= ?
@@ -338,6 +340,9 @@ export async function concerts(env: Env): Promise<Map<number, Concert[]>> {
 	}
 	return bands;
 }
+
+/** Two entries of one band on one day are one date, with several places. In the order given. */
+export const byDay = (all: Concert[]): Concert[][] => [...Map.groupBy(all, (one) => one.date).values()];
 
 /** What a person can say about a date. "Put back" leaves it to code again. */
 const DECISIONS = new Map([['confirm-date', 1], ['dismiss-date', 0], ['put-back', null]]);
