@@ -25,8 +25,14 @@ export function authorizeUrl(env: Env, redirectUri: string, state: string): stri
 	return `https://accounts.spotify.com/authorize?${query}`;
 }
 
+/** A call that gets no answer counts as refused, with the status 0. */
+const call = (address: string, init: RequestInit) =>
+	fetch(address, init).catch(() => {
+		throw new SpotifyError(0);
+	});
+
 export async function requestTokens(env: Env, form: Record<string, string>): Promise<Tokens> {
-	const response = await fetch('https://accounts.spotify.com/api/token', {
+	const response = await call('https://accounts.spotify.com/api/token', {
 		method: 'POST',
 		headers: { authorization: `Basic ${btoa(`${env.SPOTIFY_CLIENT_ID}:${env.SPOTIFY_CLIENT_SECRET}`)}` },
 		body: new URLSearchParams(form),
@@ -36,7 +42,7 @@ export async function requestTokens(env: Env, form: Record<string, string>): Pro
 }
 
 export async function read<T>(accessToken: string, path: string): Promise<T> {
-	const response = await fetch(`https://api.spotify.com/v1${path}`, {
+	const response = await call(`https://api.spotify.com/v1${path}`, {
 		headers: { authorization: `Bearer ${accessToken}` },
 	});
 	if (response.ok) return response.json();

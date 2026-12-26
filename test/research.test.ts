@@ -109,6 +109,9 @@ describe('a research job', () => {
 		const job = (await nextJob(env))!;
 		expect(job.instructions).toMatch(/spotify_url/);
 		expect(job.instructions).toMatch(/never guess/i);
+		expect(job.instructions).toMatch(/503.*wait.*try again/i);
+		expect(job.instructions).toMatch(/do not start summary with the artist's name/i);
+		expect(JSON.stringify(job.result_format)).toContain('Do not start it with the name.');
 		expect(JSON.stringify(job)).not.toMatch(/DESIGN|AGENTS|\.md\b|section \d|src\//);
 		expect(job.result_format).toHaveProperty('oneOf');
 	});
@@ -164,6 +167,40 @@ describe('a research result', () => {
 		expect(shown).toContain('rel="noopener noreferrer"');
 	});
 
+	it.each(['nothing_found', 'could_not_complete'])('shows the note of %s as plain text', async (outcome) => {
+		expect(await answer({ outcome, note: '<img src=x onerror=alert(1)> "quoted"' })).toBeNull();
+		const shown = await row('Quiet Circuit');
+		expect(shown).not.toContain('<img src=x');
+		expect(shown).toContain('&lt;img src=x onerror=alert(1)&gt; &quot;quoted&quot;');
+	});
+
+	it.each(['https://группа.рф/', 'https://xn--80afe0be6a.xn--p1ai/'])('may give an address with a non-Latin ending: %s', async (url) => {
+		expect(await answer({ ...found, pages: [{ ...official, url }] })).toBeNull();
+		expect(await row('Quiet Circuit')).toContain(`href="${new URL(url).href}"`);
+	});
+
+	it.each([
+		['Quiet Circuit, the synth trio from Cluj.', 'The synth trio from Cluj.'],
+		['Quiet Circuit: synth trio.', 'Synth trio.'],
+		['Quiet Circuit - synth trio.', 'Synth trio.'],
+		['Quiet Circuit – synth trio.', 'Synth trio.'],
+		['Quiet Circuit—synth trio.', 'Synth trio.'],
+		['Quiet Circuit is a synth trio.', 'A synth trio.'],
+		['QUIÉT circuit, synth trio.', 'Synth trio.'],
+		['Quie\u0301t Circuit, synth trio.', 'Synth trio.'],
+		['Synth trio from Cluj.', 'Synth trio from Cluj.'],
+		['Quiet Circuits, a synth trio.', 'Quiet Circuits, a synth trio.'],
+		['Quiet Circuit Trio is from Cluj.', 'Quiet Circuit Trio is from Cluj.'],
+		['Quiet Circuit-like synth trio.', 'Quiet Circuit-like synth trio.'],
+		['Quiet Circuit.', 'Quiet Circuit.'],
+		['Quiet Circuit, ', 'Quiet Circuit, '],
+		['Quiet Circuit, <b>loud</b>', '&lt;b&gt;loud&lt;/b&gt;'],
+	])('is shown without the name in front: %s', async (summary, shown) => {
+		await answer({ ...found, summary });
+		const html = await row('Quiet Circuit');
+		expect(html).toContain(`<p>${shown}</p>`);
+	});
+
 	it('looks right when independent sources agree', async () => {
 		await answer(found);
 		expect(await row('Quiet Circuit')).toContain('Looks right');
@@ -215,6 +252,14 @@ describe('a research result', () => {
 		await pick(['id2', 'quiét circuit']);
 		await answer(found);
 		expect(await row('Quiet Circuit')).toContain('Another band here has the same name.');
+	});
+
+	it('does not count a band that nobody watches as one with the same name', async () => {
+		await pick(['id2', 'quiét circuit']);
+		await answer(found);
+		await env.DB.prepare("DELETE FROM watches WHERE artist_id = (SELECT id FROM artists WHERE spotify_id = 'id2')").run();
+		expect(await row('Quiet Circuit')).not.toContain('Another band here has the same name.');
+		expect(await row('Quiet Circuit')).toContain('Looks right');
 	});
 
 	it('changes nothing about the artist, so nothing can use it unapproved', async () => {

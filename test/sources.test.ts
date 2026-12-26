@@ -484,6 +484,8 @@ describe('a public web address', () => {
 		'https://example.com',
 		'http://www.example.org/tour?city=1',
 		'https://bücher.example.net/',
+		'https://группа.рф/tour',
+		'https://xn--80afe0be6a.xn--p1ai/',
 		'https://example.com:443/',
 		`https://пример.example.com/${'ж'.repeat(400)}?q=ж ж#ж`,
 	])('is accepted, and again as it is stored: %s', (url) => {
@@ -512,6 +514,8 @@ describe('a public web address', () => {
 		'http://[::1]/',
 		'http://[2001:db8::1]/',
 		'http://localhost/',
+		'http://группа.рф:8080/',
+		'https://user@группа.рф/',
 		'http://localhost./',
 		'http://router/',
 		'http://printer.local/',

@@ -7,7 +7,7 @@ import { connector } from './mcp';
 import { decideConcert, readPages } from './concerts';
 import { importOf, importStep, restartImport, type Import } from './import';
 import { fetchPhotos } from './photos';
-import { connectPage, page, progressText } from './page';
+import { connectPage, page, progressText, waitText } from './page';
 import { bandsPage, choosePage, homeContent } from './screens';
 import { cookie, endSessions, readCookie, sessionUser, startSession } from './session';
 import { authorizeUrl, read, requestTokens, SpotifyError } from './spotify';
@@ -206,7 +206,7 @@ async function step(env: Env, userId: string): Promise<Response> {
 	} catch (error) {
 		if (!(error instanceof SpotifyError)) throw error;
 		console.log(`Reading Spotify stopped with status ${error.status}`);
-		if (error.wait) return Response.json({ wait: error.wait });
+		if (error.wait) return Response.json({ wait: error.wait, text: waitText(error.wait) });
 		return (
 			(await disconnected(env, userId, error)) ??
 			Response.json({ message: 'Spotify cannot be read right now. Reload this page later to carry on.' })
