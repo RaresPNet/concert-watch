@@ -382,6 +382,13 @@ function asOne(group: Entry[]): Concert {
 	const decided = status === 'dismissed' || (status === 'confirmed' && !byCode);
 	const why = lead.find((one) => one.doubt !== null) ?? lead[0];
 	const found = all.flatMap((one) => one.found ?? []);
+	// The email and the play button link to the first page only: one that confirms the date, then one that
+	// lists it with a doubt, then one that no longer does. A page stands where it comes first.
+	const proof = (one: Entry) => (one.status === 'gone' ? 2 : Number(one.doubt !== null));
+	const sources = all
+		.toSorted((a, b) => proof(a) - proof(b))
+		.flatMap((one) => one.sources)
+		.filter((source, index, every) => every.findIndex((other) => other.source_id === source.source_id) === index);
 	return {
 		...lead[0],
 		ids: all.flatMap((one) => one.ids),
@@ -394,7 +401,7 @@ function asOne(group: Entry[]): Concert {
 		passage: why.passage,
 		seen: Math.max(...lead.map((one) => one.seen)),
 		found: found.length ? Math.min(...found) : null,
-		sources: [...new Map(all.flatMap((one) => one.sources).reverse().map((source) => [source.source_id, source])).values()].reverse(),
+		sources,
 		listed: [...new Set(listed.flatMap((one) => one.listed))],
 	};
 }

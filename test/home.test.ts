@@ -166,6 +166,17 @@ describe('one concert that pages name differently', () => {
 		expect(await home()).not.toContain('quiet.example.com');
 	});
 
+	it('puts a page that dropped the concert last, also when another page dropped it too', async () => {
+		// Page 4 now writes Köln. It wrote Cologne before, as page 1 did, which has the lower id and lists nothing now.
+		await concert(1, '2027-03-05', 'Köln', { venue: 'Gloria', source: 4 });
+		await concert(2, '2027-03-05', 'Cologne', { venue: 'Gloria', source: 4, read: 1 });
+		await env.DB.prepare("INSERT INTO evidence (event_id, source_id, read_at, city, venue, passage, sure, seen_at) VALUES (2, 1, 1, 'Cologne', 'Gloria', '', 1, ?)").bind(NOW).run();
+		await env.DB.prepare("UPDATE sources SET kind = 'other' WHERE id = 1").run();
+		const [one] = await found();
+		expect(one.sources.map(({ source_id }) => source_id)).toEqual([4, 1]);
+		expect(one.listed).toEqual([4]);
+	});
+
 	it('keeps what a person said, a confirmation before a dismissal', async () => {
 		await two(['Köln', 'Gloria'], ['Cologne', 'Gloria']);
 		await decide(1, 0);
