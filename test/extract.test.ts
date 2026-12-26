@@ -49,7 +49,7 @@ describe('a date in the text of a page', () => {
 
 describe('the saved text of a page', () => {
 	it('is what a person can read, with each concert as one paragraph', () => {
-		const html = `<title>Tour</title><style>p{}</style><script>var d = "1 May 2027"</script><!-- 2 May 2027 --><ul data-x="a > 3 May 2027">
+		const html = `<title>Tour</title><style>p{}</style><SCRIPT>var d = "1 May 2027"</SCRIPT><!-- 2 May 2027 --><ul data-x="a > 3 May 2027">
 			<li><b>5 februarie 2027</b> <div>T&acirc;rgu Mure&#537;</div><div>Sala&nbsp;Mare</div></li>
 			<li><b>8 februarie 2027</b> <div>Sibiu</div></li></ul>`;
 		expect(saved(html)).toBe('5 februarie 2027\nTârgu Mureș\nSala Mare\n\n8 februarie 2027\nSibiu');
