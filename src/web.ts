@@ -41,12 +41,14 @@ export function publicUrl(text: string): string | null {
 /**
  * Whether the page at a public address can be opened. `refused` means that it sends on to an address
  * that is not public. Cloudflare itself refuses names that resolve to a private address. `read` is
- * given the start of a page that opened.
+ * given the start of a page that opened, and what the site says about its version. With `since`, the site
+ * is asked whether the page changed, and `same` is called instead of `read` when it did not.
  */
 export async function openPage(
 	address: string,
-	read?: (text: string) => void,
+	read?: (text: string, headers: Headers) => void,
 	most = MAX_BYTES,
+	since?: { etag: string | null; modified: string | null; same: () => void },
 ): Promise<'opened' | 'unopened' | 'refused'> {
 	const signal = AbortSignal.timeout(TIMEOUT_MS);
 	let next = address;
@@ -55,8 +57,17 @@ export async function openPage(
 			const response = await fetch(next, {
 				redirect: 'manual',
 				signal,
-				headers: { accept: 'text/html', 'user-agent': USER_AGENT },
+				headers: {
+					accept: 'text/html',
+					'user-agent': USER_AGENT,
+					...(since?.etag && { 'if-none-match': since.etag }),
+					...(since?.modified && { 'if-modified-since': since.modified }),
+				},
 			});
+			if (response.status === 304 && (since?.etag || since?.modified)) {
+				since.same();
+				return 'opened';
+			}
 			const location = response.status >= 300 && response.status < 400 && response.headers.get('location');
 			if (location) {
 				await response.body?.cancel();
@@ -79,7 +90,7 @@ export async function openPage(
 }
 
 /** Reads the page up to the size limit, so that one that stops half way counts as not opened. */
-async function readStart(response: Response, most: number, read?: (text: string) => void): Promise<void> {
+async function readStart(response: Response, most: number, read?: (text: string, headers: Headers) => void): Promise<void> {
 	const reader = response.body?.getReader();
 	if (!reader) return;
 	const decoder = new TextDecoder();
@@ -93,5 +104,5 @@ async function readStart(response: Response, most: number, read?: (text: string)
 	}
 	// Does nothing when the page has ended.
 	await reader.cancel();
-	read?.(text);
+	read?.(text, response.headers);
 }

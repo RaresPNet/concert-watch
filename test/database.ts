@@ -71,7 +71,7 @@ function client(url: string): Env['DB'] {
  * A local, empty D1 with every migration applied, as the live one gets them. With `before`, only
  * those up to that file are applied, and `migrate` applies the rest.
  */
-export async function testDatabase(before = '~'): Promise<{ DB: Env['DB']; migrate: () => Promise<void>; dispose: () => Promise<void> }> {
+export async function testDatabase(before = '~'): Promise<{ DB: Env['DB']; migrate: (until?: string) => Promise<void>; dispose: () => Promise<void> }> {
 	const miniflare = new Miniflare(
 		convertV4MiniflareOptions({
 			modules: true,
@@ -89,5 +89,5 @@ export async function testDatabase(before = '~'): Promise<{ DB: Env['DB']; migra
 		}
 	};
 	await apply(files.filter((file) => file < before));
-	return { DB, migrate: () => apply(files.filter((file) => file >= before)), dispose: () => miniflare.dispose() };
+	return { DB, migrate: (until = '~') => apply(files.filter((file) => file >= before && file < until)), dispose: () => miniflare.dispose() };
 }

@@ -1440,7 +1440,7 @@ describe('links that were approved before pasted links had to wait', () => {
 		const old = await testDatabase('0006');
 		try {
 			await old.DB.batch([
-				old.DB.prepare("INSERT INTO watches VALUES ('listener', 1, 50, 0)"),
+				old.DB.prepare("INSERT INTO watches (user_id, artist_id, volume, set_by_hand) VALUES ('listener', 1, 50, 0)"),
 				old.DB.prepare(
 					`INSERT INTO sources (artist_id, url, kind, added_by, approved, reachable) VALUES
 					(1, 'https://venue.example.com/list', 'added', 'listener', 1, 0), (1, 'https://quietcircuit.example.com/', 'official_site', NULL, 1, NULL)`,

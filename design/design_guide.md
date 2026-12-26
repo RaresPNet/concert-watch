@@ -57,10 +57,10 @@ The screenshots establish the type style. The named font families, sizes and sec
 | Player controls | Previous `\|◀`, round pink Play `▶` and Next `▶\|`. Use icons alone visually, with accessible names **Previous concert**, **Open concert** and **Next concert**. |
 | Volume slider | Range of 0–100 with a cream round thumb and a gray unfilled track. On hover, keyboard focus or drag, show the resulting cadence, such as **Checked every 2 days**. On touch, reveal it while adjusting. |
 | Shared volume | A pink segment and a small heart on the track mark the other person's manually chosen minimum. The tooltip names whose setting it is and states the check cadence. Store manually chosen values separately from inherited floors so an inherited value creates no additional floor. |
-| Mute | A speaker button controls the signed-in person's alerts for that artist. Dim muted rows and show a muted speaker icon. Zero volume mutes an unshared artist. The speaker still lets either person mute a shared artist while its floor is in force. |
+| Mute | A speaker button replaces the number beside the slider. It has no lines at 0 and one to three as the volume rises, and is crossed out when muted. It controls the signed-in person's alerts for that artist. Muted rows are dimmed and their slider does not move. Zero volume is not muted. In Choose bands the icon only shows the level. |
 | Sources | Underlined source links show the page that was watched or that supplied the date. Pair an external-link icon with text. Show a short **Added by you** label next to user-added sources. |
 
-The initial check-cadence anchors from the product brief are 100 daily, 75 every two days, 50 every five days, 25 every thirteen days, and 1 roughly monthly. Use the actual cadence from the scheduling logic in tooltips so all views show consistent values.
+The initial check-cadence anchors from the product brief are 100 daily, 75 every three days, 50 every nine days, 25 every twenty-nine days, and 0 every ninety days. Use the actual cadence from the scheduling logic in tooltips so all views show consistent values.
 
 ## First visit
 
@@ -70,7 +70,7 @@ Start with a narrow layout, the same charcoal canvas and one clear action per st
 
 ### Choose bands to watch
 
-Show this immediately after Spotify connects. The greeting stays at left and **Spotify connected** at right confirms success. Use a full-width checklist styled like Bands, with search, **Select all**, a checkbox for each artist and an editable numeric volume slider.
+Show this immediately after Spotify connects. The greeting stays at left and **Spotify connected** at right confirms success. Use a full-width checklist styled like Bands, with search, **Select all**, a checkbox for each artist and an editable volume slider.
 
 - List the person's followed artists and their most played ones (top 100 of either period), and rank them using two top-artist signals, roughly the past year and past six months, plus the number of saved songs per artist. The rank sets initial list order and starting volume. Keep the exact weighting in the recommendation logic so it can be tuned independently of the UI.
 - Give followed artists a **Followed** tag: a pill with a Spotify green border and text on a transparent background.

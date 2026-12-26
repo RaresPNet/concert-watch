@@ -86,7 +86,7 @@ describe('a research job', () => {
 	it('is created by the next run for a band that was watched before research existed', async () => {
 		await env.DB.batch([
 			env.DB.prepare("INSERT INTO artists (id, spotify_id, name) VALUES (7, 'old1', 'Night Atlas')"),
-			env.DB.prepare("INSERT INTO watches VALUES ('listener', 7, 50, 0)"),
+			env.DB.prepare("INSERT INTO watches (user_id, artist_id, volume, set_by_hand) VALUES ('listener', 7, 50, 0)"),
 		]);
 		expect(await row('Night Atlas')).toContain('Researching');
 		await tick();

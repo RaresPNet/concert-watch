@@ -15,12 +15,12 @@ export function startingVolume(savedSongs: number, yearRank: number | null, half
 }
 
 export function daysBetweenChecks(volume: number, master = 100): number {
-	return Math.round(30 ** (1 - (volume / 100) * (master / 100)));
+	return Math.round(90 ** (1 - (volume / 100) * (master / 100)));
 }
 
-/** A volume of 0 mutes a band. */
+export const MUTED_TEXT = 'Muted: not checked';
+
 export function checkedText(volume: number): string {
-	if (volume === 0) return 'Muted: not checked';
 	const days = daysBetweenChecks(volume);
 	return days === 1 ? 'Checked every day' : `Checked every ${days} days`;
 }
