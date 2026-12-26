@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { dates, fold } from '../src/dates';
-import { extract, namesMore, textToRead } from '../src/extract';
+import { extract, hasMonthFirst, namesMore, textToRead } from '../src/extract';
 import { check, fromEvents, judge as judgeAll, paragraphsOf } from '../src/reading';
 
 // Invented bands and pages. The page text is judged on 26 December 2026.
@@ -105,7 +105,7 @@ describe('the saved text of a page', () => {
 			<li><b>5 februarie 2027</b> <div>T&acirc;rgu Mure&#537;</div><div>Sala&nbsp;Mare</div></li>
 			<li><b>8 februarie 2027</b> <div>Sibiu</div></li></ul>`;
 		expect(saved(html)).toBe('5 februarie 2027\nTârgu Mureș\nSala Mare\n\n8 februarie 2027\nSibiu');
-		expect(saved('<p>5 Feb 2027 &laquo;Cluj&raquo; 9 &euro;&hellip; &copy;</p>')).toBe('5 Feb 2027 «Cluj» 9 €… ©');
+		expect(saved('<p>5 Feb 2027 &laquo;Cluj&raquo; 9 &euro;&hellip; &copy; M&aacute;laga &Aring;rhus</p>')).toBe('5 Feb 2027 «Cluj» 9 €… © Málaga Århus');
 	});
 
 	it('leaves out concerts that are over, and is empty without any date', () => {
@@ -186,6 +186,12 @@ describe('the saved text of a page', () => {
 		const html = '<table><tr><td>5 Mar 2027<td>Sibiu<td>25</tr><tr><td>Feb 8, 2027<td>Cluj<td>12</tr></table>';
 		expect(doubt(html, '2027-02-08', 'Cluj', 'Feb 8, 2027 Cluj')).toBeNull();
 		expect(doubt(html, '2027-03-05', 'Sibiu', '5 Mar 2027 Sibiu')).toBeNull();
+	});
+
+	it('keeps a date that can be coming when the page has the month first', () => {
+		const read = (html: string) => textToRead(extract(html).text, '2027-03-01');
+		expect(read('<p>04.02.2027 Cluj</p><p>10.05.2027 Sibiu</p><p>11.28.2026 Arad</p>')).toBe('04.02.2027 Cluj\n\n10.05.2027 Sibiu');
+		expect(read('<p>04.02.2027 Cluj</p><p>10.05.2027 Sibiu</p><p>28.11.2026 Arad</p>')).toBe('10.05.2027 Sibiu');
 	});
 
 	it('leaves out what is over in any language', () => {
@@ -441,7 +447,7 @@ describe('event data as a claim', () => {
 	const read = (fields: object | object[], { own = true, text = '' }: Page = {}) => {
 		const html = [fields].flat().map((one) => event({ name: 'Quiet Circuit', startDate: '2027-02-05', ...one })).join('');
 		const { events, text: all } = extract(html + text);
-		return fromEvents(events, all, { band: 'Quiet Circuit', own, now: NOW });
+		return fromEvents(events, all, { band: 'Quiet Circuit', own, now: NOW, month_first: hasMonthFirst(all) });
 	};
 	const said = (fields: object | object[], page?: Page) => read(fields, page).coming.map((one) => one.doubt ?? 'confirmed');
 	const by = (...names: string[]) => ({ performer: names.map((name) => ({ name })) });
@@ -533,15 +539,38 @@ describe('event data as a claim', () => {
 		expect(read(noCity, { text: '<p>5 Feb 2027 Cluj</p>' }).doubts).toEqual([]);
 	});
 
-	it('is unconfirmed without a city, unless the text has the day for Claude to read', () => {
+	it('is unconfirmed without a city, whatever the text has', () => {
 		const noCity = { location: { name: 'Hall', address: 'Somewhere 5' } };
 		const why = 'The page names no city beside this date.';
 		expect(read(noCity).coming).toMatchObject([{ date: '2027-02-05', city: '', venue: 'Hall', doubt: why }]);
 		expect(said([{}, noCity])).toEqual(['confirmed', why]);
 		expect(said(noCity, { text: '<p>8 Feb 2027 Cluj</p>' })).toEqual([expect.stringContaining('does not show this date')]);
-		expect(said(noCity, { text: '<p>5 Feb 2027 Cluj</p>' })).toEqual([]);
+		expect(said(noCity, { text: '<p>5 Feb 2027 Cluj</p>' })).toEqual([why]);
 		// A cancelled one hides no concert of the text.
 		expect(read({ ...noCity, eventStatus: 'EventCancelled' }, { text: '<p>5 Feb 2027 Cluj</p>' }).rest).toHaveLength(1);
+	});
+
+	it('is not confirmed by a date with dots when the page has the month first', () => {
+		const why = 'The date can be read in more than one way.';
+		const text = (day: string, proof = '11.28.2026') => ({ text: `<ul><li>${day} Cluj</li><li>${proof} Arad</li></ul>` });
+		for (const day of ['05.02.2027', '02.05.2027', '05/02/2027', '05.02']) expect(said({}, text(day)), day).toEqual([why]);
+		expect(said({}, text('05.02.2027', '28.11.2026'))).toEqual(['confirmed']);
+		expect(said({}, text('5 Feb 2027'))).toEqual(['confirmed']);
+		expect(said({ startDate: '2027-02-15' }, text('15.02.2027'))).toEqual(['confirmed']);
+		// 1 December, or 12 January: the text can have a coming date that the data lacks.
+		expect(said({}, text('01.12.2027'))).toEqual([expect.stringContaining('does not show this date')]);
+		const july = { band: 'Quiet Circuit', own: true, now: Date.UTC(2027, 6, 1), month_first: true };
+		const { events, text: all } = extract(`${event({ startDate: '2027-08-06' })}<p>08.05.2027 Cluj</p>`);
+		expect(fromEvents(events, all, july).coming[0].doubt).toContain('does not show this date');
+		expect(fromEvents(events, all, { ...july, month_first: false }).coming[0].doubt).toBeNull();
+	});
+
+	it('gives a true reason', () => {
+		expect(said({ performer: 'Organization', name: 'Live at Form Space' })).toEqual(['The page does not say that the band itself plays.']);
+		expect(said({ ...by('Organization', 'Soft Relay'), name: 'Live' })).toEqual(['The page names another artist.']);
+		const nights = [{}, { startDate: '2027-02-06' }];
+		expect(said(nights, { text: '<p>5 & 6 februarie, Cluj</p>' })).toEqual([expect.stringContaining('another last day'), 'The page gives several days there.']);
+		for (const day of ['5 & 7 martie', '1 & 2 februarie', '8 - 9 februarie']) expect(said(nights[1], { text: `<p>${day}, Cluj</p>` }), day).toEqual([expect.stringContaining('does not show this date')]);
 	});
 
 	it('is not confirmed when other data calls a concert on that day cancelled', () => {
@@ -561,8 +590,11 @@ describe('event data as a claim', () => {
 	});
 
 	it('leaves to Claude what the text has besides', () => {
-		const more = (text: string) => namesMore(extract(text).text, ['2027-02-05'], '2026-12-26');
+		const more = (text: string, day = '2026-12-26', monthFirst = false) => namesMore(extract(text).text, ['2027-02-05'], day, monthFirst);
 		for (const text of ['<ul><li>5 Feb 2027 Cluj</li><li>1 Dec 2026 Sibiu</li></ul><h2>Tour 2027</h2>', '<p>5 Feb Cluj</p>']) expect(more(text), text).toBe(false);
 		for (const text of ['<p>8 Feb 2027 Sibiu</p>', '<p>5 février 2027 Cluj</p>', '<div><h3>February 2027</h3></div><p>8 – Sibiu</p>', '<p>2027年2月8日</p>']) expect(more(text), text).toBe(true);
+		// 2 April, or 4 February.
+		expect(more('<p>04.02.2027 Sibiu</p>', '2027-03-01')).toBe(false);
+		expect(more('<p>04.02.2027 Sibiu</p>', '2027-03-01', true)).toBe(true);
 	});
 });

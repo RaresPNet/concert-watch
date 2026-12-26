@@ -237,6 +237,30 @@ describe('a page that Claude reads', () => {
 		expect(await row()).toContain('Read on 26 Dec: 3 dates.');
 	});
 
+	it.each([
+		['a past year', '11.28.2026', Date.UTC(2027, 0, 2, 12)],
+		['this year', '11.28.2026', Date.UTC(2026, 11, 26, 12)],
+		['a past year, with slashes', '11/28/2025', Date.UTC(2026, 11, 26, 12)],
+	])('knows that the month comes first from a date that is over: %s', async (_what, past, day) => {
+		now = day;
+		const page = (old: string) => `<ul><li>02.05.2027 Cluj</li><li>02.08.2027 Sibiu</li><li>${old} Arad</li></ul>`;
+		pages[TOUR] = page(past);
+		await tick();
+		const job = await answer(claim('2027-05-02', 'Cluj', '02.05.2027 Cluj'), claim('2027-02-08', 'Sibiu', '02.08.2027 Sibiu'));
+		expect(job.input).toMatchObject({ month_first: true, text: expect.stringContaining('02.05.2027 Cluj\n\n02.08.2027 Sibiu') });
+		expect(job.instructions).toContain('When month_first is true');
+		expect(await listed('Concert dates')).toEqual([]);
+		expect(await listed('Unconfirmed')).toHaveLength(2);
+
+		// Without that proof, or without the mark in an older job, the day comes first.
+		pages[TOUR] = page('28.11.2025');
+		await env.DB.batch([env.DB.prepare('DELETE FROM readings'), env.DB.prepare('DELETE FROM evidence')]);
+		await tick();
+		await env.DB.prepare("UPDATE jobs SET input = json_remove(input, '$.month_first') WHERE type = 'read_page' AND finished_at IS NULL").run();
+		await answer(claim('2027-05-02', 'Cluj', '02.05.2027 Cluj'));
+		expect(await listed('Concert dates')).toHaveLength(1);
+	});
+
 	it('shows a concert without a city as unconfirmed', async () => {
 		pages[TOUR] = '<ul><li>5 Feb 2027 – Form Space</li><li>5 Feb 2027 – Hala Mare</li><li>8 Feb 2027 – Sibiu</li></ul>';
 		await tick();
@@ -269,6 +293,62 @@ describe('a page that Claude reads', () => {
 		expect(await listed('Unconfirmed')).toHaveLength(1);
 		await env.DB.prepare('UPDATE events SET decided = NULL').run();
 		expect(await listed('Unconfirmed')).toEqual([expect.stringContaining('5 Feb 2027 Cluj Form Space')]);
+	});
+
+	it('keeps event data without a city until Claude finds that day', async () => {
+		const nowhere = { ...event('2027-02-05', ''), location: { name: 'Form Space' } };
+		pages[TOUR] = `${data(nowhere)}<p>5 februarie 2027</p><p>8 februarie 2027</p>`;
+		const readAgain = async (...concerts: object[]) => {
+			now += HOUR;
+			await env.DB.prepare('UPDATE readings SET again_at = 0').run();
+			await tick();
+			await answer(...concerts);
+		};
+		const why = expect.stringMatching(/^5 Feb 2027 Form Space .*names no city/);
+		await tick();
+		await answer();
+		expect(await listed('Unconfirmed')).toEqual([why]);
+		await readAgain(claim('2027-02-08', 'Sibiu', 'invented'));
+		expect(await listed('Unconfirmed')).toEqual([why, expect.stringContaining('Sibiu')]);
+		const cluj = claim('2027-02-05', 'Cluj', 'invented');
+		await readAgain(cluj);
+		expect(await listed('Unconfirmed')).toEqual([expect.stringContaining('5 Feb 2027 Cluj')]);
+		// What a person decided stays.
+		await readAgain();
+		await press('confirm-date');
+		await readAgain(cluj);
+		expect(await listed('Concert dates')).toEqual([expect.stringContaining('Form Space')]);
+		expect(await listed('Unconfirmed')).toHaveLength(1);
+	});
+
+	it('keeps what a person dismissed when the page changes what it says about the place', async () => {
+		const readAgain = async (location: object, startDate = '2027-02-05') => {
+			now += HOUR;
+			pages[TOUR] = data({ ...event(startDate, ''), location });
+			await env.DB.prepare('UPDATE readings SET again_at = 0').run();
+			await tick();
+		};
+		const lists = async () => [(await listed('Concert dates')).length, (await listed('Unconfirmed')).length, (await listed('Dismissed')).length];
+		const cluj = { address: { addressLocality: 'Cluj' } };
+		await tick();
+		await readAgain({ '@type': 'VirtualLocation' });
+		await press('dismiss-date');
+		await readAgain({ '@type': 'VirtualLocation' }, '2027-02-05T21:00');
+		expect(await lists()).toEqual([0, 0, 1]);
+		// Without a venue, nothing says that it is the same concert.
+		await readAgain(cluj);
+		expect(await lists()).toEqual([1, 0, 0]);
+		await env.DB.prepare('DELETE FROM events').run();
+		await readAgain({ name: 'Form Space' });
+		await press('dismiss-date');
+		await readAgain({ ...cluj, name: 'Hala Mare' });
+		expect(await lists()).toEqual([1, 0, 0]);
+		await env.DB.prepare("DELETE FROM events WHERE city_key NOT LIKE '-%'").run();
+		await readAgain({ ...cluj, name: 'FORM SPACE' });
+		expect(await lists()).toEqual([0, 0, 1]);
+		await press('put-back');
+		await readAgain({ ...cluj, name: 'Form Space' });
+		expect(await lists()).toEqual([1, 0, 0]);
 	});
 
 	it('gives the hint about scripts when Claude finds no date', async () => {
@@ -414,6 +494,7 @@ describe('reading a page again', () => {
 
 	it.each([
 		['does not open', undefined, 'Could not be opened. It will be tried again. Its dates are from 26 Dec.'],
+		['has only event data of the past beside a script', `${data(event('2025-02-05', 'Cluj'))}<div id="widget"></div><script src="/widget.js"></script>`, 'with a script. Its dates are from 26 Dec.'],
 		['shows its content with a script', '<h1>Tour</h1><div id="widget"></div><script src="/widget.js"></script>', 'with a script. Its dates are from 26 Dec.'],
 	])('keeps its dates when it %s', async (_what, after, note) => {
 		pages[TOUR] = data(event('2027-02-05', 'Cluj'));

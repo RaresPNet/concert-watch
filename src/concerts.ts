@@ -1,7 +1,7 @@
 // The concerts of the bands: opening approved pages one after another, and what the pages say together.
 
 import { fold } from './dates';
-import { extract, namesMore, textToRead, type Paragraph } from './extract';
+import { extract, hasMonthFirst, namesMore, textToRead, type Paragraph } from './extract';
 import { MAX_ATTEMPTS } from './jobs';
 import { dayOf, fromEvents, save, type Input } from './reading';
 import { approvedPages, type ApprovedPage } from './sources';
@@ -50,14 +50,18 @@ async function readPage(env: Env, page: ApprovedPage, now: number): Promise<D1Pr
 	const today = dayOf(now);
 	const { events, text: paragraphs } = extract(html);
 	const own = isOwn(page);
-	const { coming, doubts, rest } = fromEvents(events, paragraphs, { band: page.name, own, now });
-	const text = textToRead(rest, today);
+	const month_first = hasMonthFirst(paragraphs);
+	const { coming, doubts, rest } = fromEvents(events, paragraphs, { band: page.name, own, now, month_first });
+	const text = textToRead(rest, today, month_first);
 	// Event data can hold only some of the concerts, or be uncertain. Then Claude reads the text too.
-	const claude = text !== '' && (!coming.length || coming.some((one) => one.doubt) || namesMore(rest, coming.map((one) => one.date), today));
-	const state = claude ? 'claude' : events.length ? 'code' : 'empty';
+	const claude = text !== '' && (!coming.length || coming.some((one) => one.doubt) || namesMore(rest, coming.map((one) => one.date), today, month_first));
+	// Beside a page that shows nothing, data about the past alone says nothing about the coming dates.
+	const silent = isBlind(html, paragraphs) && events.every((one) => (one.end ?? one.date) < today);
+	const known = events.length > 0 && !silent;
+	const state = claude ? 'claude' : known ? 'code' : 'empty';
 
-	const statements = events.length ? save(env, { ...page, read_at: now }, coming, !claude) : [];
-	if (state === 'empty' && !isBlind(html, paragraphs)) statements.push(...doubtAll(env, page.source_id, now));
+	const statements = known ? save(env, { ...page, read_at: now }, coming, !claude) : [];
+	if (state === 'empty' && !silent) statements.push(...doubtAll(env, page.source_id, now));
 	if (claude) {
 		const input: Input = {
 			source_id: page.source_id,
@@ -67,6 +71,7 @@ async function readPage(env: Env, page: ApprovedPage, now: number): Promise<D1Pr
 			own_page: own,
 			today,
 			read_at: now,
+			month_first,
 			text,
 			...(doubts.length && { doubts }),
 		};
