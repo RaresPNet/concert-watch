@@ -60,7 +60,7 @@ The screenshots establish the type style. The named font families, sizes and sec
 | Mute | A speaker button replaces the number beside the slider. It has no lines at 0 and one to three as the volume rises, and is crossed out when muted. It controls the signed-in person's alerts for that artist. Muted rows are dimmed and their slider does not move. Zero volume is not muted. In Choose bands the icon only shows the level. |
 | Sources | Underlined source links show the page that was watched or that supplied the date. Pair an external-link icon with text. Show a short **Added by you** label next to user-added sources. |
 
-The initial check-cadence anchors from the product brief are 100 daily, 75 every two days, 50 every five days, 25 every thirteen days, and 1 roughly monthly. Use the actual cadence from the scheduling logic in tooltips so all views show consistent values.
+The initial check-cadence anchors from the product brief are 100 daily, 75 every three days, 50 every nine days, 25 every twenty-nine days, and 0 every ninety days. Use the actual cadence from the scheduling logic in tooltips so all views show consistent values.
 
 ## First visit
 

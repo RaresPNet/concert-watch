@@ -571,13 +571,21 @@ export const namesMore = (all: Paragraph[], days: string[], today: string, month
 /** Words of a notice that takes concerts back, also when no date stands beside it. */
 const CALLED_OFF = /\b(?:cancel|postpon|reschedul|abgesagt|verschoben|anulat|amanat)/;
 
+/** Whether a folded paragraph has no word beside its dates, so that its city or venue stands elsewhere. */
+function isBare(text: string, found: Found[]): boolean {
+	let rest = text;
+	for (const { at, to } of [...found].reverse()) rest = `${rest.slice(0, at)} ${rest.slice(to)}`;
+	return (rest.match(/[a-z]+/g) ?? []).every(isWeekday);
+}
+
 /**
  * The paragraphs of a saved text that are about concerts still to come, to compare two readings of a page.
- * A date without a year is taken as the next one after `since`, so that it too can be over.
+ * `dated` is whether one has a date itself. A date without a year is taken as the next one after `since`,
+ * so that it too can be over. Beside a date that stands alone, all up to the dates around it counts.
  */
-export function concertPart(text: string, since: string, today: string, monthFirst: boolean): string[] {
+export function concertPart(text: string, since: string, today: string, monthFirst: boolean): { text: string; dated: boolean }[] {
 	let month = false;
-	return text.split('\n\n').flatMap((one) => {
+	const parts = text.split('\n\n').map((one) => {
 		const folded = fold(one);
 		const found = dates(folded, since).map((date) => {
 			if (date.year || !date.month) return date;
@@ -587,8 +595,17 @@ export function concertPart(text: string, since: string, today: string, monthFir
 		const day = !found.length && month && DAY_ALONE.test(one);
 		if (!found.length && one.length <= 40) month ||= folded.split('\n').some(hasMonth);
 		const about = day || CALLED_OFF.test(folded) || worth({ text: one, dates: found }, today, monthFirst).date;
-		return about ? [one.replace(/\s+/g, ' ').trim()] : [];
-	}).sort();
+		return { text: one.replace(/\s+/g, ' ').trim(), folded, found, about };
+	});
+	const dated = parts.flatMap(({ found }, index) => (found.length ? [index] : []));
+	for (const [order, index] of dated.entries()) {
+		const { folded, found, about } = parts[index];
+		if (!about || !isBare(folded, found)) continue;
+		for (let near = (dated[order - 1] ?? -1) + 1; near < (dated[order + 1] ?? parts.length); near++) {
+			if (!parts[near].found.length) parts[near].about = true;
+		}
+	}
+	return parts.flatMap(({ text, found, about }) => (about ? [{ text, dated: found.length > 0 }] : []));
 }
 
 const EVENTS = new Set(['Event', 'MusicEvent', 'Festival', 'TheaterEvent', 'SocialEvent']);

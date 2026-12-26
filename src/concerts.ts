@@ -72,37 +72,60 @@ export async function readPages(env: Env): Promise<void> {
 	// Without a complete reading to compare with, or when Claude gave up, the page is read in full.
 	const quick = claimed.done !== null && !claimed.full && reading?.job !== 'failed';
 	const check = { now, next, browser: claimed.browser === 2, last: claimed.tries === 3, saved: claimed, quick };
-	await env.DB.batch(await readPage(env, page, check));
+	await env.DB.batch(await readPage(env, page, { ...check, checked: reading?.checked_at ?? null }));
 }
 
-type Check = { now: number; next: number; browser: boolean; last: boolean; saved: Saved; quick: boolean };
+/** `checked` is when the page was checked before this run. */
+type Check = { now: number; next: number; browser: boolean; last: boolean; saved: Saved; quick: boolean; checked: number | null };
 
-/** What a page says about concerts still to come. Two readings that give the same need not be read again. */
-function concertsOn(page: ApprovedPage, text: string, events: EventData[], since: string, today: string, monthFirst: boolean): string {
+type Version = { text: string; events: EventData[] };
+
+/**
+ * Whether two readings of a page say the same about concerts still to come, so that it need not be read again.
+ * In doubt they do not.
+ */
+function sameConcerts(page: ApprovedPage, before: Version, after: Version, since: string, today: string, monthFirst: boolean): boolean {
 	const own = isOwn(page);
-	// A page about many bands changes often. Only what names this one counts there.
-	const named = (...words: string[]) => own || words.some((one) => fold(one).includes(fold(page.name)));
-	return JSON.stringify([
-		concertPart(text, since, today, monthFirst).filter((one) => named(one)),
-		events
-			.filter((one) => (one.end ?? one.date) >= today && named(one.name, ...one.artists))
-			.map((one) => JSON.stringify(one))
-			.sort(),
-	]);
+	const named = (...words: string[]) => words.some((one) => fold(one).includes(fold(page.name)));
+	const both = [before, after].map(({ text }) => concertPart(text, since, today, monthFirst));
+	// A page about many bands changes often. Only what names this one counts there, but only when its dates name it:
+	// a page can also name the band once, in its title.
+	const narrow = !own && both.every((parts) => parts.some((one) => one.dated && named(one.text)));
+	const [first, second] = [before, after].map(({ events }, index) =>
+		JSON.stringify([
+			both[index].flatMap(({ text }) => (!narrow || named(text) ? [text] : [])).sort(),
+			events
+				.filter((one) => (one.end ?? one.date) >= today && (own || named(one.name, ...one.artists)))
+				.map((one) => JSON.stringify(one))
+				.sort(),
+		]),
+	);
+	return first === second;
 }
 
 /** Checks one page, and says what to save. */
-async function readPage(env: Env, page: ApprovedPage, { now, next, browser, last, saved, quick }: Check): Promise<D1PreparedStatement[]> {
+async function readPage(env: Env, page: ApprovedPage, { now, next, browser, last, saved, quick, checked }: Check): Promise<D1PreparedStatement[]> {
 	// The try is already noted. The next one begins with the text again, because it can have dates by then.
 	const failed = (state: 'unopened' | 'missing' | NoAnswer) => [env.DB.prepare('UPDATE readings SET state = ?2 WHERE source_id = ?1').bind(page.source_id, state)];
 	/** Not a failure, so it does not count as a try. */
 	const later = (state: 'browser' | NoAnswer, at: number) => [
-		env.DB.prepare('UPDATE readings SET state = ?2, browser = ?3, again_at = ?4, tries = max(tries - 1, 0) WHERE source_id = ?1').bind(page.source_id, state, Number(state === 'browser'), at),
+		// The run in the browser finishes this check, so it needs the time of the one before.
+		env.DB.prepare('UPDATE readings SET state = ?2, browser = ?3, again_at = ?4, checked_at = iif(?3, ?5, checked_at), tries = max(tries - 1, 0) WHERE source_id = ?1').bind(
+			page.source_id,
+			state,
+			Number(state === 'browser'),
+			at,
+			checked,
+		),
 	];
 	/** Nothing changed: only the time of the check is noted, and that the page still lists its dates. */
 	const unchanged = (etag: string | null, modified: string | null) => [
 		env.DB.prepare('UPDATE readings SET state = done, tries = 0, again_at = ?2, etag = ?3, modified = ?4 WHERE source_id = ?1').bind(page.source_id, next, etag, modified),
-		env.DB.prepare('UPDATE evidence SET seen_at = ?2 WHERE source_id = ?1 AND read_at >= (SELECT coalesce(read_at, 0) FROM readings WHERE source_id = ?1)').bind(page.source_id, now),
+		// A page that is empty now lists nothing, whatever it listed before.
+		env.DB.prepare(
+			`UPDATE evidence SET seen_at = ?2 WHERE source_id = ?1 AND read_at >= (SELECT coalesce(read_at, 0) FROM readings WHERE source_id = ?1)
+				AND (SELECT done FROM readings WHERE source_id = ?1) NOT IN ('empty', 'bare')`,
+		).bind(page.source_id, now),
 	];
 	let html = '';
 	let answered = true;
@@ -135,12 +158,13 @@ async function readPage(env: Env, page: ApprovedPage, { now, next, browser, last
 	const { coming, doubts: ofEvents, rest } = fromEvents(events, paragraphs, { band: page.name, own, now, month_first });
 	const text = textToRead(rest, today, month_first);
 	const data = events.length ? JSON.stringify(events) : null;
-	if (quick && answered) {
+	// A browser that gives no status is trusted when it shows dates: a list that did not load shows none.
+	if (quick && (answered || shows)) {
 		// Most often all of it is as before, and then nothing needs to be worked out.
 		if (text === (saved.text ?? '') && data === saved.events) return unchanged(etag, modified);
-		const since = dayOf(saved.opened_at ?? now);
-		const before = concertsOn(page, saved.text ?? '', JSON.parse(saved.events ?? '[]') as EventData[], since, today, month_first);
-		if (before === concertsOn(page, text, events, since, today, month_first)) return unchanged(etag, modified);
+		const since = dayOf(checked ?? saved.opened_at ?? now);
+		const before = { text: saved.text ?? '', events: JSON.parse(saved.events ?? '[]') as EventData[] };
+		if (sameConcerts(page, before, { text, events }, since, today, month_first)) return unchanged(etag, modified);
 	}
 	if (!shows) {
 		if (!answered) return failed('unrendered');

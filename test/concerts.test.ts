@@ -283,6 +283,16 @@ describe('a page that loads its dates with a script', () => {
 		expect(await nextJob(env)).not.toBeNull();
 	});
 
+	it('is not read again when the browser gives no status and the list is as before', async () => {
+		browser = () => finished(SHELL + LIST, 5000, 0);
+		await open();
+		await answer();
+		now += 9 * 24 * HOUR;
+		await open();
+		expect(rendered).toHaveLength(2);
+		expect(await nextJob(env)).toBeNull();
+	});
+
 	it('is read by Claude when it has no event data', async () => {
 		browser = () => finished(SHELL + LIST);
 		await tick();
@@ -1222,6 +1232,52 @@ describe('checking for changes', () => {
 		await tick();
 		expect(fetched.filter((url) => url === VENUE)).toHaveLength(2);
 		expect(await jobs()).toBe(2);
+	});
+
+	const rows = (...days: [string, string][]) => days.map(([date, city]) => `<li>${date} <p>${city}</p></li>`).join('');
+	const another: [string, string][] = [two[0], ['9 februarie 2027', 'Sibiu']];
+	it.each([
+		['had dates', rows(...two)],
+		['was empty', ''],
+	])('sees a new date on a pasted page whose rows do not name the band, when it %s', async (_what, before) => {
+		await env.DB.prepare("UPDATE sources SET approved = 1, kind = 'added' WHERE id = 2").run();
+		const page = (list: string) => `<h1>Quiet Circuit</h1><ul>${list}</ul>`;
+		pages[VENUE] = page(before);
+		await tick();
+		await tick();
+		if (before) await answer();
+		const read = await jobs();
+		pages[VENUE] = page(rows(...another));
+		await after();
+		await tick();
+		await tick();
+		expect(await jobs()).toBe(read + 1);
+	});
+
+	it.each([
+		['the city after the date', (city: string) => `<div>5 februarie 2027</div><div>${city}</div><div>8 februarie 2027</div><div>Sibiu</div>`],
+		['each thing apart', (city: string) => `<div>Form Space</div><div>5 februarie 2027</div><div>Winter night</div><div>${city}</div>`],
+	])('sees a changed city that stands in its own paragraph: %s', async (_what, page) => {
+		await env.DB.prepare('UPDATE readings SET full = 1, again_at = 0').run();
+		pages[TOUR] = page('Cluj-Napoca');
+		await tick();
+		await answer();
+		const read = await jobs();
+		pages[TOUR] = page('Oradea');
+		await after();
+		expect(await jobs()).toBe(read + 1);
+	});
+
+	it('does not move the day a date was last seen when the page is empty', async () => {
+		await env.DB.prepare("UPDATE readings SET state = 'empty', done = 'empty', text = NULL, events = NULL").run();
+		const seen = async () => (await env.DB.prepare('SELECT max(seen_at) AS seen FROM evidence').first<{ seen: number }>())!.seen;
+		const before = await seen();
+		pages[TOUR] = '<p>5 Feb 2026 Cluj</p>';
+		browser = () => finished(pages[TOUR]);
+		await after();
+		await tick();
+		expect(rendered).toHaveLength(1);
+		expect(await seen()).toBe(before);
 	});
 
 	it('does not read a page again while Claude is reading it', async () => {
