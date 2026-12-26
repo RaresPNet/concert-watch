@@ -148,7 +148,7 @@ export type Researched = { id: number; name: string; finds: (Found & { job: numb
 
 /**
  * Why a found result needs a person to look at it closely. Empty means that it looks right.
- * `pages` are those that nobody has decided on. `earlier` are the searches before it with a page that
+ * `pages` are those that can be doubtful. `earlier` are the searches before it with a page that
  * is watched or still suggested: nothing may join those pages without a warning if it is of another artist.
  * `others` are the other bands, watched or researched: two of them must not end up as one artist.
  */

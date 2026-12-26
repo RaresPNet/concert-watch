@@ -88,7 +88,8 @@ export function reviewOf(band: Band, research: Research | undefined, others: Res
 	const before = [...finds.slice(finds.indexOf(latest!) + 1), ...(research?.wrong ?? [])];
 	const earlier = before.filter((result) => pagesOf(result).some((page) => beside.has(page.url)));
 	// Of a watched band, only undecided suggestions can be doubtful.
-	const reasons = latest && (!approved.length || suggestions.length) ? doubts(band, latest, suggestions, earlier, others) : [];
+	const doubtful = approved.length ? suggestions : [...(latest?.pages ?? []), ...suggestions];
+	const reasons = latest && doubtful.length ? doubts(band, latest, doubtful, earlier, others) : [];
 	if (latest && !reasons.length && !approvable.length && !approved.length) reasons.push('No page is left to approve.');
 	// What a person left undecided when approving another page is not new.
 	const seen = Math.max(0, ...sources.map((source) => source.seen));
