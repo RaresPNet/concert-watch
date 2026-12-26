@@ -46,8 +46,14 @@ function siteOf(url: string): string {
 
 /** The subject, the HTML and the plain text. `news` has the loudest band first. */
 export function compose(news: News[]): { subject: string; html: string; text: string } {
-	const count = news[0].dates.length;
-	const subject = line(`${news[0].name} announced ${count} ${count === 1 ? 'date' : 'dates'}`);
+	// Only what was not announced before the app looked counts as news.
+	const fresh = news.map(({ name, dates }) => ({ name, count: dates.filter((day) => !day.announced).length })).find(({ count }) => count > 0);
+	const others = news.length - 1;
+	const subject = line(
+		fresh
+			? `${fresh.name} announced ${fresh.count} ${fresh.count === 1 ? 'date' : 'dates'}`
+			: `Coming concerts of ${news[0].name}${others ? ` and ${others} more ${others === 1 ? 'band' : 'bands'}` : ''}`,
+	);
 	const html: string[] = [];
 	const text: string[] = [];
 	const muted = 'color:#B7ABA8;font-size:13px';
@@ -119,7 +125,8 @@ export async function sendDigest(env: Env): Promise<void> {
 	)
 		.bind(userId, new Date(now).toISOString().slice(0, 10))
 		.first();
-	if (!some) return;
+	// Before the concerts are loaded, so that the minutes of waiting stay cheap.
+	if (!some || (await waits(env, userId, owner.waiting_since, now))) return;
 
 	const sent = new Set((await env.DB.prepare(SENT).bind(userId).all<{ value: string }>()).results.map(({ value }) => value));
 	const announced = new Set((await env.DB.prepare('SELECT id FROM events WHERE announced = 1').all<{ id: number }>()).results.map(({ id }) => id));
@@ -138,7 +145,7 @@ export async function sendDigest(env: Env): Promise<void> {
 		dates.push(...[...days.keys()].map((date) => `${band.id}:${date}`));
 		return days.size ? [{ name: band.name, dates: [...days.values()] }] : [];
 	});
-	if (!news.length || (await waits(env, userId, owner.waiting_since, now))) return;
+	if (!news.length) return;
 	const email = compose(news);
 
 	// Noted before it is sent, in one statement, so that two runs never both send it.
@@ -156,9 +163,11 @@ export async function sendDigest(env: Env): Promise<void> {
 	try {
 		await env.EMAIL.send({ from: env.DIGEST_FROM_ADDRESS, to: env.OWNER_EMAIL, ...email });
 	} catch (error) {
-		state = 'failed';
+		const { code } = error as { code?: string };
+		// Without a code nobody knows whether the email left. Left as `sending`, it is not sent again today.
+		state = code ? 'failed' : 'sending';
 		// The message can name the address. The code says enough.
-		console.log(`Sending the email failed with ${(error as { code?: string }).code ?? 'no code'}`);
+		console.log(`Sending the email failed with ${code ?? 'no code'}`);
 	}
 	await env.DB.prepare('UPDATE emails SET state = ?3 WHERE user_id = ?1 AND day = ?2').bind(userId, day, state).run();
 }

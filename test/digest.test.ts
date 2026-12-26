@@ -111,6 +111,19 @@ describe('the daily email', () => {
 		expect(sent()[5].text).toContain('5 Feb');
 	});
 
+	it('does not send again that day after an error without a code, and sends the dates the next day', async () => {
+		await concert(1, '2027-02-05', 'Sibiu');
+		send.mockRejectedValueOnce(new Error('cut off'));
+		await sendDigest(env);
+		now += 5 * HOUR;
+		await sendDigest(env);
+		expect(send).toHaveBeenCalledTimes(1);
+		now += 24 * HOUR;
+		await sendDigest(env);
+		expect(send).toHaveBeenCalledTimes(2);
+		expect(sent()[1].text).toContain('5 Feb');
+	});
+
 	it('does not send again the day of a stopped run, and sends its dates the next day', async () => {
 		await concert(1, '2027-02-05', 'Sibiu');
 		await env.DB.prepare("INSERT INTO emails VALUES ('owner', '2026-12-26', 'sending', 1, ?, '[\"1:2027-02-05\"]')").bind(now).run();
@@ -166,7 +179,7 @@ describe('the daily email', () => {
 		await env.DB.batch(save(env, { ...page, read_at: now + 1 }, [reading('2027-02-05', 'Sibiu'), reading('2027-02-05', 'Hermannstadt'), reading('2027-03-05', 'Arad')]));
 		await sendDigest(env);
 		const { subject, text } = sent()[0];
-		expect(subject).toBe('Quiet Circuit announced 2 dates');
+		expect(subject).toBe('Quiet Circuit announced 1 date');
 		expect(text).toContain('Fri 5 Feb 2027 (Already announced)');
 		expect(text).not.toContain('5 Mar 2027 (Already');
 		expect(text.match(/5 Feb/g)).toHaveLength(1);
@@ -195,6 +208,14 @@ describe('the content of the email', () => {
 		expect(text.indexOf('Cluj-Napoca')).toBeLessThan(text.indexOf('Lyon'));
 		expect(text.match(/Lyon/g)).toHaveLength(4);
 		expect(text).toContain('and 2 more in the app: https://raresp.net/concerts/bands');
+	});
+
+	it('says "announced" only of dates that are new, else names the bands', () => {
+		const old = { ...day('2027-02-05', 'Sibiu'), announced: true };
+		const loud = { name: 'Quiet Circuit', dates: [old] };
+		expect(compose([loud]).subject).toBe('Coming concerts of Quiet Circuit');
+		expect(compose([loud, { name: 'Paper Harbour', dates: [old] }]).subject).toBe('Coming concerts of Quiet Circuit and 1 more band');
+		expect(compose([loud, { name: 'Paper Harbour', dates: [old, day('2027-03-05', 'Sibiu')] }]).subject).toBe('Paper Harbour announced 1 date');
 	});
 
 	it('escapes text from pages and keeps the subject on one line', () => {
