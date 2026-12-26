@@ -2,6 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { compose, romanianTime, sendDigest, type News } from '../src/digest';
 import app from '../src/index';
 import { save } from '../src/reading';
+import { bandsPage } from '../src/screens';
 import { testDatabase } from './database';
 
 // Invented bands, pages and addresses. The email binding is a stand-in: nothing is sent.
@@ -83,12 +84,15 @@ describe('the daily email', () => {
 		await concert(1, '2027-02-05', 'Cugir', { source: 3 });
 		await concert(2, '2027-03-05', 'Cugir', { doubt: 'Not clear.' });
 		await sendDigest(env);
-		expect(send).not.toHaveBeenCalled();
+		// The doubted date is only counted: neither it nor its city is in the email.
+		expect(sent()[0].subject).toBe('Dates to check: Quiet Circuit');
+		expect(JSON.stringify(sent()[0])).not.toMatch(/Cugir|Mar|Feb|rumour/);
 		// Confirmed later, by a person: sent then.
 		await env.DB.prepare('UPDATE events SET decided = 1 WHERE id = 2').run();
+		now += 24 * HOUR;
 		await sendDigest(env);
-		expect(sent()[0].text).toContain('5 Mar 2027');
-		expect(sent()[0].text).not.toContain('5 Feb');
+		expect(sent()[1].text).toContain('5 Mar 2027');
+		expect(sent()[1].text).not.toContain('5 Feb');
 	});
 
 	it("keeps another person's bands and muted bands out", async () => {
@@ -201,6 +205,143 @@ describe('the daily email', () => {
 		await concert(1, '2027-02-05', 'Sibiu');
 		await app.scheduled({} as ScheduledController, env);
 		expect(send).toHaveBeenCalledTimes(1);
+	});
+});
+
+const PHOTO = 'https://i.scdn.co/image/invented';
+const doubt = 'Not clear.';
+const link = (id: number) => `https://raresp.net/concerts/bands?open=${id}#band-${id}`;
+
+describe('dates to check', () => {
+	it('counts a new unconfirmed date in one email only, with the band and the number alone', async () => {
+		await concert(1, '2027-02-05', 'Sibiu', { doubt });
+		await concert(2, '2027-02-05', 'Arad', { doubt });
+		await concert(3, '2027-03-05', 'Deva', { doubt });
+		await env.DB.prepare("UPDATE evidence SET venue = 'Gloria'").run();
+		await sendDigest(env);
+		now += 24 * HOUR;
+		await sendDigest(env);
+		expect(send).toHaveBeenCalledTimes(1);
+		const { subject, text, html } = sent()[0];
+		expect(subject).toBe('Dates to check: Quiet Circuit');
+		expect(text).toContain(`Quiet Circuit: 2 dates\n${link(1)}`);
+		expect(html).toContain(`href="${link(1)}"`);
+		expect(JSON.stringify(sent()[0])).not.toMatch(/Sibiu|Arad|Deva|Gloria|Feb|Mar|2027|example\.com\/tour|quietcircuit/);
+	});
+
+	it("links to the band's row, open and with its dates", async () => {
+		await concert(1, '2027-02-05', 'Sibiu', { doubt });
+		await sendDigest(env);
+		const address = new URL(sent()[0].text.match(/https:\S+open=\S+/)![0]);
+		expect([address.pathname, address.hash]).toEqual(['/concerts/bands', '#band-1']);
+		const row = (await bandsPage(env, 'owner', address.searchParams)).split('id="band-1"')[1];
+		expect(row).toContain('aria-expanded="true"');
+		expect(row).toContain('Sibiu');
+	});
+
+	it('emails a counted date as a concert once it is confirmed', async () => {
+		await concert(1, '2027-02-05', 'Sibiu', { doubt });
+		await sendDigest(env);
+		await env.DB.prepare('UPDATE events SET decided = 1').run();
+		now += 24 * HOUR;
+		await sendDigest(env);
+		expect(sent()[1].subject).toBe('Quiet Circuit announced 1 date');
+		expect(sent()[1].text).toContain('5 Feb 2027');
+		expect(sent()[1].text).not.toContain('to check');
+	});
+
+	it('ends an email of confirmed dates with them, and keeps its subject', async () => {
+		await concert(1, '2027-02-05', 'Sibiu');
+		await concert(2, '2027-03-05', 'Deva', { doubt });
+		await sendDigest(env);
+		const { subject, text } = sent()[0];
+		expect(subject).toBe('Quiet Circuit announced 1 date');
+		expect(text.indexOf('DATES TO CHECK')).toBeGreaterThan(text.indexOf('Sibiu'));
+		expect(text).toContain('Quiet Circuit: 1 date\n');
+		expect(text).not.toMatch(/Deva|Mar/);
+	});
+
+	it.each([
+		['dismissed', 'UPDATE events SET decided = 0'],
+		['of a muted band', 'UPDATE watches SET muted = 1'],
+		['of a band that the person does not watch', "DELETE FROM watches WHERE user_id = 'owner'"],
+		['over', "UPDATE events SET date = '2026-12-01'"],
+		['no longer listed', 'UPDATE evidence SET read_at = 4'],
+	])('does not count a date that is %s', async (_why, sql) => {
+		await concert(1, '2027-02-05', 'Sibiu', { doubt });
+		await env.DB.prepare(sql).run();
+		await sendDigest(env);
+		expect(send).not.toHaveBeenCalled();
+	});
+
+	it('does not remind of a day that was emailed as a concert, and does not load the concerts for it', async () => {
+		await concert(1, '2027-02-05', 'Sibiu');
+		await concert(2, '2027-02-05', 'Hermannstadt', { doubt });
+		await sendDigest(env);
+		now += 24 * HOUR;
+		await env.DB.prepare('UPDATE events SET decided = NULL').run();
+		await env.DB.prepare("UPDATE evidence SET doubt = 'Not clear.'").run();
+		const prepare = vi.spyOn(env.DB, 'prepare');
+		await sendDigest(env);
+		expect(send).toHaveBeenCalledTimes(1);
+		expect(prepare).toHaveBeenCalledTimes(2);
+		prepare.mockRestore();
+	});
+
+	it('counts the date again after a failed send', async () => {
+		await concert(1, '2027-02-05', 'Sibiu', { doubt });
+		send.mockRejectedValueOnce(Object.assign(new Error(), { code: 'E_DELIVERY_FAILED' }));
+		await sendDigest(env);
+		now += HOUR;
+		await sendDigest(env);
+		expect(send).toHaveBeenCalledTimes(2);
+		expect(sent()[1].text).toContain('Quiet Circuit: 1 date');
+	});
+
+	it('names one band or counts the others in the subject, and escapes names', () => {
+		const one = { id: 1, name: 'Quiet\r\n<b>', count: 1 };
+		const { subject, html } = compose([], [one]);
+		expect(subject).toBe('Dates to check: Quiet <b>');
+		expect(html).not.toContain('<b>');
+		expect(compose([], [one, one]).subject).toBe('Dates to check for Quiet <b> and 1 more band');
+		expect(compose([], [one, one, one]).subject).toBe('Dates to check for Quiet <b> and 2 more bands');
+	});
+});
+
+describe('the logo and the photos', () => {
+	const images = (html: string) => html.match(/<img [^>]*>/g) ?? [];
+	const news = (photo: string | null): News[] => [{ name: 'Quiet Circuit', photo, dates: [day('2027-02-05', 'Sibiu')] }];
+
+	it('has the eye at the top, loaded without a login, and no app name', async () => {
+		const { subject, html, text } = compose(news(null));
+		const logo = images(html)[0]!;
+		expect(logo).toContain('alt=""');
+		const address = logo.match(/src="([^"]+)"/)![1];
+		expect(address).toMatch(/^https:\/\/raresp\.net\/concerts\/eye-logo\.[0-9a-f]{8}\.png$/);
+		const response = await app.fetch(new Request(address), env);
+		expect(response.status).toBe(200);
+		expect(response.headers.get('content-type')).toBe('image/png');
+		expect(html.indexOf(logo)).toBeLessThan(html.indexOf('Quiet Circuit'));
+		expect(`${subject}${html}${text}`).not.toMatch(/concert-watch/i);
+	});
+
+	it("shows a band's Spotify photo beside its name", () => {
+		const photo = images(compose(news(PHOTO)).html)[1];
+		expect(photo).toContain(`src="${PHOTO}"`);
+		expect(photo).toContain('width="64" height="64" alt=""');
+	});
+
+	it.each([null, 'https://elsewhere.example.com/a.jpg'])('shows only the name of a band with the photo %s', (photo) => {
+		const { html } = compose(news(photo));
+		expect(images(html)).toHaveLength(1);
+		expect(html).toContain('Quiet Circuit</h2>');
+	});
+
+	it('takes the photo from the band', async () => {
+		await env.DB.prepare('UPDATE artists SET photo = ?1 WHERE id = 1').bind(PHOTO).run();
+		await concert(1, '2027-02-05', 'Sibiu');
+		await sendDigest(env);
+		expect(sent()[0].html).toContain(`src="${PHOTO}"`);
 	});
 });
 
