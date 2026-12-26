@@ -195,6 +195,19 @@ input[type=search], input[type=url], #add input {
 	height: 48px;
 	background: var(--divider);
 }
+.photo.none {
+	background: none;
+}
+/* While a photo is on its way, a soft light moves from the top left to the bottom right. */
+.photo.near {
+	background: linear-gradient(135deg, transparent 38%, color-mix(in srgb, var(--text) 22%, transparent) 50%, transparent 62%) var(--divider);
+	background-size: 300% 300%;
+	animation: glimmer 1.6s linear infinite;
+}
+@keyframes glimmer {
+	from { background-position: 100% 100%; }
+	to { background-position: 0 0; }
+}
 .photo img {
 	grid-area: 1 / 1;
 	width: 100%;
@@ -570,6 +583,9 @@ button.speaker {
 @media (prefers-reduced-motion: reduce) {
 	*, *::before, *::after, ::backdrop {
 		transition: none !important;
+	}
+	.photo.near {
+		animation: none;
 	}
 }
 `;

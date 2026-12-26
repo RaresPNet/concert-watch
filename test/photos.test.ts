@@ -205,15 +205,15 @@ describe('the photo in a row', () => {
 	const offer = (id: string, found: string | null) =>
 		env.DB.prepare('INSERT INTO spotify_artists VALUES (?, ?, ?, 1, NULL, NULL, 0, ?)').bind('listener', id, `Band ${id}`, found).run();
 
-	const tile = (id: string, found: string | null) =>
-		`<a class="photo" href="https://open.spotify.com/artist/${id}" target="_blank" rel="noopener noreferrer" aria-label="Band ${id} on Spotify"${found ? ` data-photo="${found}"` : ''}></a>`;
+	const tile = (found: string | null) => (found ? `<span class="photo" data-photo="${found}"></span>` : '<span class="photo none"></span>');
 
-	it('is offered in Choose bands, with a link to the artist, or a plain tile without it', async () => {
+	it('is offered in Choose bands, where a click on it ticks the band, and no square without it', async () => {
 		await offer('a', address('a-160'));
 		await offer('b', null);
 		const [a, b] = rows(await read('/choose'));
-		expect(a).toContain(tile('a', address('a-160')));
-		expect(b).toContain(tile('b', null));
+		expect(a).toContain(`<label class="pick" for="pick-a">${tile(address('a-160'))}<span class="name">`);
+		expect(b).toContain(`<label class="pick" for="pick-b">${tile(null)}<span class="name">`);
+		expect(a).not.toContain('open.spotify.com');
 	});
 
 	it('is escaped', async () => {
@@ -227,14 +227,54 @@ describe('the photo in a row', () => {
 		await send('/choose', { method: 'POST', body: new URLSearchParams({ pick: 'a', 'name:a': 'Band a', 'volume:a': '50', 'was:a': '50' }) });
 		await env.DB.prepare('DELETE FROM spotify_artists').run();
 		const [row] = rows(await read('/bands'));
-		expect(row).toContain(tile('a', address('a-160')));
+		expect(row).toContain(tile(address('a-160')));
 		expect(await run()).toEqual([]);
 	});
 
-	it('is a plain tile without a link for a band that Spotify does not know', async () => {
-		await band(1, true, null);
-		const [row] = rows(await read('/bands'));
-		expect(row).toContain('<span class="photo"></span>');
+	const set = (id: number, found: string | null, after: number) =>
+		env.DB.prepare('UPDATE artists SET photo = ?, photo_after = ? WHERE id = ?').bind(found, after, id).run();
+
+	/** Bands 1 to 5: waiting, with a photo, without one at Spotify, unknown to Spotify, and not watched. */
+	async function fiveBands() {
+		await band(1);
+		await band(2);
+		await band(3);
+		await band(4, true, null);
+		await band(5, false);
+		await set(2, address('two'), 0);
+		await set(3, null, NOW + 30 * DAY);
+		await set(5, address('five'), 0);
+	}
+
+	it('waits in Bands while the address may still come, and leaves no square when there is none', async () => {
+		await fiveBands();
+		const html = await read('/bands');
+		const row = (id: number) => rows(html).find((row) => row.includes(`data-id="${id}"`));
+		expect(row(1)).toContain('<span class="photo" data-wait></span>');
+		expect(row(2)).toContain(tile(address('two')));
+		expect(row(3)).toContain(tile(null));
+		expect(row(4)).toContain(tile(null));
+	});
+
+	const states = async (...ids: (number | string)[]) => (await send(`/bands/photos?${ids.map((id) => `id=${id}`).join('&')}`)).json();
+
+	it('tells the page which have a photo, which wait and which have none, without asking Spotify', async () => {
+		await fiveBands();
+		expect(await states(1, 2, 3, 4, 5, 99, 'x')).toEqual({ 1: null, 2: address('two'), 3: '', 4: '' });
+		expect(calls).toEqual([]);
+	});
+
+	it('still waits after a failure or a pause, which last a day at most', async () => {
+		await band(1);
+		await set(1, null, NOW + DAY);
+		expect(await states(1)).toEqual({ 1: null });
+	});
+
+	it('answers nobody who is not signed in', async () => {
+		await fiveBands();
+		const response = await app.fetch(new Request(`${SITE}/bands/photos?id=2`), env);
+		expect(response.status).toBe(401);
+		expect(await response.json()).toEqual({ goto: '/concerts' });
 	});
 
 	it('comes with a band that is added by name', async () => {

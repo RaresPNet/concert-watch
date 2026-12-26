@@ -87,6 +87,28 @@ export async function fetchPhotos(env: Env): Promise<void> {
 	}
 }
 
+/**
+ * Whether the address of a band without one may still come. A band for which Spotify has no photo waits
+ * a month to be asked about again, and every other wait is a day at most.
+ */
+export const photoMayCome = (spotifyId: string | null, after: number) => spotifyId !== null && after <= Date.now() + DAY;
+
+/**
+ * For the page that waits: of each of these bands that the person watches, the address, empty when there
+ * will be none, or null while it may still come. It only reads the database.
+ */
+export async function photoStates(env: Env, userId: string, ids: number[]): Promise<Record<number, string | null>> {
+	const { results } = await env.DB.prepare(
+		`SELECT id, spotify_id, photo, photo_after FROM watches JOIN artists ON id = artist_id
+		WHERE user_id = ? AND id IN (SELECT value FROM json_each(?))`,
+	)
+		.bind(userId, JSON.stringify(ids))
+		.all<{ id: number; spotify_id: string | null; photo: string | null; photo_after: number }>();
+	return Object.fromEntries(
+		results.map(({ id, spotify_id, photo, photo_after }) => [id, photo ?? (photoMayCome(spotify_id, photo_after) ? null : '')]),
+	);
+}
+
 /** A token of whoever is connected. Null when nobody is, and empty when no login can be renewed. */
 async function anyToken(env: Env): Promise<string | null> {
 	const { results } = await env.DB.prepare('SELECT id FROM users').all<{ id: string }>();
