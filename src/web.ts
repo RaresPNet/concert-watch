@@ -35,6 +35,7 @@ export function publicUrl(text: string): string | null {
 export async function openPage(
 	address: string,
 	read?: (text: string) => void,
+	most = MAX_BYTES,
 ): Promise<'opened' | 'unopened' | 'refused'> {
 	const signal = AbortSignal.timeout(TIMEOUT_MS);
 	let next = address;
@@ -57,7 +58,7 @@ export async function openPage(
 				await response.body?.cancel();
 				return 'unopened';
 			}
-			await readStart(response, read);
+			await readStart(response, most, read);
 			return 'opened';
 		}
 	} catch {
@@ -67,13 +68,13 @@ export async function openPage(
 }
 
 /** Reads the page up to the size limit, so that one that stops half way counts as not opened. */
-async function readStart(response: Response, read?: (text: string) => void): Promise<void> {
+async function readStart(response: Response, most: number, read?: (text: string) => void): Promise<void> {
 	const reader = response.body?.getReader();
 	if (!reader) return;
 	const decoder = new TextDecoder();
 	let text = '';
 	let size = 0;
-	while (size < MAX_BYTES) {
+	while (size < most) {
 		const { done, value } = await reader.read();
 		if (done) break;
 		size += value.byteLength;

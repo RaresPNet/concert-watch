@@ -237,6 +237,40 @@ input[type=search], input[type=url], #add input {
 	width: auto;
 	min-width: 12rem;
 }
+/* The dates of a band, in a box of its own height that scrolls. */
+.dates {
+	max-height: 290px;
+	margin: 8px 0;
+	padding: 0 12px 0 0;
+	overflow-y: auto;
+	scrollbar-color: var(--text) var(--track);
+	list-style: none;
+}
+.dates li {
+	display: grid;
+	grid-template-columns: 8rem minmax(0, 1fr) minmax(0, 1fr) 9rem;
+	gap: 0 16px;
+	padding: 6px 0;
+	border-bottom: 1px solid var(--divider);
+}
+.dates .day {
+	font: 14px/24px var(--mono);
+	text-transform: uppercase;
+}
+.dates .from a {
+	display: block;
+	font-size: 13px;
+}
+.dates p {
+	grid-column: 1 / -1;
+}
+.detail:has(.dates) {
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.next {
+	color: var(--text);
+	text-transform: uppercase;
+}
 /* The pink of the main action, on the filters and on "Add source". */
 main a.filter {
 	padding: 4px 14px;
@@ -345,7 +379,10 @@ button[value=add] {
 	.why {
 		grid-column: 1;
 	}
-	.detail {
+	.dates li {
+		grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+	}
+	.detail, .detail:has(.dates) {
 		grid-template-columns: minmax(0, 1fr);
 		/* Reaches the foot of the row, which has padding of its own on a narrow screen. */
 		margin-bottom: -8px;

@@ -3,6 +3,7 @@ import { brandFile } from './brand';
 import { findArtist, setVolume, unwatch, volumeOf, watch, watched } from './bands';
 import { queueResearch, startClaude } from './jobs';
 import { connector } from './mcp';
+import { readPages } from './concerts';
 import { importStep, restartImport, type Import } from './import';
 import { fetchPhotos } from './photos';
 import { connectPage, page, progressText } from './page';
@@ -132,6 +133,8 @@ export default {
 		// Bands can be watched without a job: those chosen before research existed.
 		await queueResearch(env).run();
 		await startClaude(env);
+		// After the rest: a page can take longer than a run may take. It is not opened again right away.
+		await readPages(env);
 		// Last, so that nothing else waits for Spotify.
 		await fetchPhotos(env);
 	},
