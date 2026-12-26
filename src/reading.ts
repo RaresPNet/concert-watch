@@ -84,6 +84,7 @@ export function paragraphsOf(text: string, known = false) {
 }
 type Paragraphs = ReturnType<typeof paragraphsOf>;
 
+const TWO_WAYS = 'The date can be read in more than one way.';
 type Claim = { date: string; city?: string; venue?: string; passage: string };
 
 const whole = (text: Paragraphs) => text.map((paragraph) => paragraph.squeezed).join(' ');
@@ -113,11 +114,13 @@ export function check(text: Paragraphs, claim: Claim, page: { band: string; own:
 		if (!found.length || found.some((date) => date.month !== month || date.day !== day || (date.year ?? year) !== year)) {
 			if (found.length > 1) return no('The page gives several dates there.');
 			if (found[0]?.end === claim.date) return no('The page gives several days there.');
+			// The other reading of a date in numbers.
+			if (found.some((date) => (monthFirst || !date.sure) && date.month === day && date.day === month && /^[\d\s-]+[./]\s*\d/.test(folded.slice(date.at)))) return no(TWO_WAYS);
 			return no(found[0]?.month ? 'The page gives another date there.' : 'The app could not read a date there.');
 		}
-		const whole = found.filter((date) => date.sure && !(monthFirst && /^[\d\s-]+\./.test(folded.slice(date.at))) && iso(date.year!, date.month, date.day) === claim.date);
+		const whole = found.filter((date) => date.sure && !(monthFirst && /^[\d\s-]+\.\s*\d/.test(folded.slice(date.at))) && iso(date.year!, date.month, date.day) === claim.date);
 		const inside = whole.filter((date) => holds(passage, squeeze(folded.slice(date.at, date.to))));
-		if (!inside.length) return no(found[0].year ? 'The date can be read in more than one way.' : 'The page gives no full year there.');
+		if (!inside.length) return no(found[0].year ? TWO_WAYS : 'The page gives no full year there.');
 		if (found.some((date) => date.end !== found[0].end)) return no('The page gives several dates there.');
 		end = found[0].end;
 		for (const date of inside) rest = rest.replace(squeeze(folded.slice(date.at, date.to)), ' | ');
@@ -198,7 +201,7 @@ export function fromEvents(events: EventData[], text: Paragraph[], { band, own, 
 		const sameDay = shown.filter(({ found }) => found.some((one) => canBe(one, date)));
 		if (!sameDay.length) {
 			const swapped = shown.some(({ folded, found }) => found.some((one) => (!one.sure || isTurned(folded, one)) && isOn({ ...one, month: one.day, day: one.month }, date) && /^\d+[./-]\d/.test(folded.slice(one.at))));
-			if (swapped) return 'The date can be read in more than one way.';
+			if (swapped) return TWO_WAYS;
 			// "5 & 6 February", without a year.
 			const later = shown.some(({ found }) => found.some((one) => one.end && !one.year && isOn({ ...one, day: 1 }, `${date.slice(0, 7)}-01`) && one.day < Number(date.slice(8)) && date.slice(5) <= one.end.slice(-5)));
 			return later ? 'The page gives several days there.' : 'The text of the page does not show this date.';
@@ -206,7 +209,7 @@ export function fromEvents(events: EventData[], text: Paragraph[], { band, own, 
 		const withBand = sameDay.filter(({ folded }) => has(folded, band));
 		const places = withBand.length ? withBand : sameDay;
 		if (places.some(({ folded }) => NOT_ON.test(folded))) return 'The page says something else about this date.';
-		if (!places.some(({ folded, found }) => found.some((one) => canBe(one, date) && !isTurned(folded, one)))) return 'The date can be read in more than one way.';
+		if (!places.some(({ folded, found }) => found.some((one) => canBe(one, date) && !isTurned(folded, one)))) return TWO_WAYS;
 		// Without the years, because the text may leave them out.
 		if (!places.some(({ found }) => found.some((one) => canBe(one, date) && one.end?.slice(-5) === event.end?.slice(-5)))) return 'The text of the page gives another last day.';
 		if (!city) return null;

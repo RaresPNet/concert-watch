@@ -387,12 +387,18 @@ export function extract(html: string): { events: EventData[]; text: Paragraph[] 
 	return { events, text: paragraphs(pieces, broken) };
 }
 
-const MONTH_FIRST = /(?<![\d./])(?:0?[1-9]|1[0-2])([./])(?:1[3-9]|2\d|3[01])\1(?:20\d\d)(?!\d)/;
+/** A day that cannot be a month, after a number that can: 02.13.2027, 02.13-14.2027, 02.13-03.05.2027 and 02.13.27. */
+const MONTH_FIRST = new RegExp(
+	'(?<!\\d)(?:0?[1-9]|1[0-2])(?: ?[./] ?(?:\\d\\d?\\s*[-/&+]\\s*)?DAY ?[./] ?20\\d\\d(?!\\d)|([./])DAY(?:\\s*[-/]\\s*\\d\\d?\\1\\d\\d?\\1(?:20)\\d\\d(?!\\d)|\\1(?:1[3-9]|[2-9]\\d)(?!\\d|\\1\\d)))'.replaceAll(
+		'DAY',
+		'(?:1[3-9]|2\\d|3[01])',
+	),
+);
 /**
  * Whether a page writes the month before the day: 02.13.2027 shows it, and then 03.04.2027 can be 4 March too.
  * Asks for all paragraphs of the page, because often only a date that is over shows it.
  */
-export const hasMonthFirst = (all: Pick<Paragraph, 'text'>[]) => all.some(({ text }) => MONTH_FIRST.test(text));
+export const hasMonthFirst = (all: Pick<Paragraph, 'text'>[]) => all.some(({ text }) => /\d/.test(text) && MONTH_FIRST.test(fold(text)));
 
 /** Paragraphs kept before the first date and after the last. */
 const BEFORE = 10;

@@ -188,6 +188,17 @@ describe('the saved text of a page', () => {
 		expect(doubt(html, '2027-03-05', 'Sibiu', '5 Mar 2027 Sibiu')).toBeNull();
 	});
 
+	it.each([
+		'02.13.2027', '2.13.2027', '02/13/2027', '02.13.27', '11.28.26', '02. 13. 2027', 'Cluj, 02.13.2027.',
+		'02.13/02.14.2027', '11.27/11.28.2026', 'Cluj/02.13.2027', 'Sat.02.13.2027', 'Sibiu.....02.13.2027', '02.13.27/03.05.27',
+		'02.13-14.2027', '02.13 – 14.2027', '11/27-28/2026', '02.10-14.2027', '02.13/14.2027', '02.28 - 03.03.2027',
+	])('shows the month first in %j', (text) => expect(hasMonthFirst([{ text: 'Tour' }, { text }])).toBe(true));
+
+	it.each([
+		'5.11.2026', '31.12.2026', '13.02.2027', '02.05.2027', '05.02.-13.02.2027', '05.02-13.02.2027', '05.02-13.02', '05.02/13.02.2027', '5/6.02.2027', '10-13.06.2027', '5.02.27',
+		'2027-02-13', '2027.02.13', '20.30', '10.30-22.30', '9.30 - 17.30', '7.30 - 05/02/2027', '32.13.2027', '02.32.2027', '0264.123.456',
+	])('does not show the month first in %j', (text) => expect(hasMonthFirst([{ text }])).toBe(false));
+
 	it('keeps a date that can be coming when the page has the month first', () => {
 		const read = (html: string) => textToRead(extract(html).text, '2027-03-01');
 		expect(read('<p>04.02.2027 Cluj</p><p>10.05.2027 Sibiu</p><p>11.28.2026 Arad</p>')).toBe('04.02.2027 Cluj\n\n10.05.2027 Sibiu');
@@ -340,6 +351,13 @@ describe('a date that Claude read', () => {
 		expect(doubt('<p>5. März 2027 Berlin</p>', '2027-03-05', 'Berlin', '5. März 2027 Berlin')).toBe('The app could not read a date there.');
 		expect(doubt('<p>5 Feb 2027 Berlin</p>', '2027-03-05', 'Berlin', '5 Feb 2027 Berlin')).toBe('The page gives another date there.');
 		expect(doubt('<p>5/6 Feb 2027 Cluj</p>', '2027-02-06', 'Cluj', '5/6 Feb 2027 Cluj')).toBe('The page gives several days there.');
+		const american = '<p>02/05/2027 Cluj</p><p>02.08.2027 Sibiu</p><p>5. April 2027 Arad</p><p>02.13.2027 Deva</p>';
+		expect(doubt(american, '2027-02-05', 'Cluj', '02/05/2027 Cluj')).toBe('The date can be read in more than one way.');
+		expect(doubt(american, '2027-02-08', 'Sibiu', '02.08.2027 Sibiu')).toBe('The date can be read in more than one way.');
+		expect(doubt(american, '2027-02-09', 'Sibiu', '02.08.2027 Sibiu')).toBe('The page gives another date there.');
+		expect(doubt(american, '2027-04-05', 'Arad', '5. April 2027 Arad')).toBeNull();
+		expect(doubt('<p>02.08.2027 Sibiu</p>', '2027-02-08', 'Sibiu', '02.08.2027 Sibiu')).toBe('The page gives another date there.');
+		expect(doubt('<p>2 Aug 2027 Sibiu</p><p>02.13.2027 Deva</p>', '2027-02-08', 'Sibiu', '2 Aug 2027 Sibiu')).toBe('The page gives another date there.');
 		for (const day of [26, 27]) {
 			expect(doubt(`<p>${day} Dec 2026 Cluj</p>`, `2026-12-${day}`, 'Cluj', `${day} Dec 2026 Cluj`)).toBe('The date is so near that it can be the day the page was written.');
 		}

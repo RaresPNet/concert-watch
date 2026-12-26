@@ -240,6 +240,8 @@ describe('a page that Claude reads', () => {
 	it.each([
 		['a past year', '11.28.2026', Date.UTC(2027, 0, 2, 12)],
 		['this year', '11.28.2026', Date.UTC(2026, 11, 26, 12)],
+		['a past year, two days', '11.27/11.28.2025', Date.UTC(2026, 11, 26, 12)],
+		['a coming date for two days', '02.13/02.14.2027', Date.UTC(2026, 11, 26, 12)],
 		['a past year, with slashes', '11/28/2025', Date.UTC(2026, 11, 26, 12)],
 	])('knows that the month comes first from a date that is over: %s', async (_what, past, day) => {
 		now = day;
