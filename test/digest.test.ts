@@ -168,7 +168,7 @@ describe('the daily email', () => {
 
 	it.each([
 		['a page has not been read yet', "DELETE FROM readings WHERE source_id = 3"],
-		['Claude has a reading to do', "INSERT INTO jobs (type, input) VALUES ('read_page', '{}')"],
+		['Claude has a reading to do', `INSERT INTO jobs (type, input) VALUES ('read_page', '{"artist_id":1}')`],
 	])('waits while %s, at most 3 hours', async (_why, sql) => {
 		await concert(1, '2027-02-05', 'Sibiu');
 		await env.DB.prepare("INSERT INTO sources (id, artist_id, url, kind, approved) VALUES (3, 1, 'https://venue.example.com/', 'added', 1)").run();
@@ -450,8 +450,21 @@ describe('two people', () => {
 		expect(to('owner')).toHaveLength(1);
 	});
 
-	it('waits for Claude at most 3 hours for each, from when their own wait began', async () => {
-		await env.DB.prepare("INSERT INTO jobs (type, input) VALUES ('read_page', '{}')").run();
+	const reading = (artist: number) => env.DB.prepare("INSERT INTO jobs (type, input) VALUES ('read_page', json_object('artist_id', ?))").bind(artist).run();
+
+	it("does not wait, or start to wait, for a reading of the other person's band", async () => {
+		await reading(2);
+		await run(1);
+		expect(sent().map((email) => email.to)).toEqual(['owner@example.com']);
+		expect((await env.DB.prepare('SELECT user_id FROM waiting').all()).results).toEqual([]);
+		await run(1);
+		expect((await env.DB.prepare('SELECT user_id FROM waiting').all()).results).toEqual([{ user_id: 'other' }]);
+		expect(send).toHaveBeenCalledTimes(1);
+	});
+
+	it('waits for a reading of a shared band, at most 3 hours for each from when their own wait began', async () => {
+		await bothWatch(0);
+		await reading(1);
 		await run(1);
 		now += 3 * HOUR;
 		await run(3);

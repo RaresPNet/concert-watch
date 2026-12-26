@@ -255,13 +255,14 @@ async function send(env: Env, { name, user_id: userId }: Due, { email, dates }: 
 
 /**
  * Whether the email waits, so that the concerts of one band arrive together: a page of a watched band has
- * not been read completely yet, or Claude has a reading to do. At most 3 hours in one day.
+ * not been read completely yet, or Claude has a reading of one to do. At most 3 hours in one day.
  */
 async function waits(env: Env, userId: string, since: number | null, now: number): Promise<boolean> {
 	const busy = await env.DB.prepare(
 		`SELECT 1 WHERE EXISTS (SELECT 1 FROM watches JOIN sources USING (artist_id) LEFT JOIN readings ON source_id = sources.id
 				WHERE user_id = ?1 AND muted = 0 AND approved = 1 AND read_at IS NULL AND (source_id IS NULL OR tries BETWEEN 1 AND 2 OR state IN ('trying', 'browser')))
-			OR EXISTS (SELECT 1 FROM jobs WHERE type = 'read_page' AND finished_at IS NULL AND (attempts < ${MAX_ATTEMPTS} OR expires_at > ?2))`,
+			OR EXISTS (SELECT 1 FROM jobs WHERE type = 'read_page' AND finished_at IS NULL AND (attempts < ${MAX_ATTEMPTS} OR expires_at > ?2)
+					AND CAST(input ->> 'artist_id' AS INTEGER) IN (SELECT artist_id FROM watches WHERE user_id = ?1 AND muted = 0))`,
 	)
 		.bind(userId, now)
 		.first();
