@@ -140,7 +140,7 @@ describe('a year from the day of the week', () => {
 	it.each([
 		// 5 February 2028 is a Saturday. Each of these would prove 2028 if the word belonged to the date.
 		'Fri & Sat, 5 Feb', 'Fri/Sat 5 Feb', '5 Feb - Sat', '5 Feb Sat - Sun', 'Fri 5 Feb, Sat', '5 Feb Cluj, Sat', '5 Feb, doors Sat', 'Doors Sat\n5 Feb', 'Doors: Sat\n5 Feb', '5 Feb\nSat 01:00',
-		'Club night, Sat\n5 Feb', 'Black Sat 5 Feb', '5 Feb Sat Hall', 'Sat Hall, 5 Feb', '"Sat" 5 Feb', 'Mon\nTue\nWed\nThu\nFri\nSat\n5 Feb', 'Sam, 5 Feb', '5 Feb, Sat 6 Feb', '5 Feb\nSat\n6 Feb', '5/6 Feb Sat',
+		'Club night, Sat\n5 Feb', 'Black Sat 5 Feb', '5 Feb Sat Hall', 'Sat Hall, 5 Feb', '"Sat" 5 Feb', 'Mon\nTue\nWed\nThu\nFri\nSat\n5 Feb', 'Sam, 5 Feb', '5 Feb, Sat 6 Feb', '5 Feb\nSat\n6 Feb', '5/6 Feb Sat', '5 - 6 Feb Sat',
 		// Numbers can be a time, or have the month first.
 		'Sat 5.02', 'Sat 05.02', 'Sat 05/02',
 		// Another year stands beside the date.
@@ -164,7 +164,8 @@ describe('a year from the day of the week', () => {
 		// Left from last year.
 		expect(read('Wed 21 Jan', '2027-01-02')).toBe('?-1-21 unsure');
 		expect(read('Tue 29 Feb', '2027-01-02')).toBe('2028-2-29');
-		expect(read('Tue 29 Feb')).toBe('?-2-29 unsure');
+		// 1 March 2027 is a Monday.
+		for (const day of ['Tue', 'Mon']) expect(read(`${day} 29 Feb`)).toBe('?-2-29 unsure');
 		// No two years beside each other have the same day of the week, and none has the one of last year.
 		for (let year = 2026; year < 2054; year++) {
 			for (const [month, name] of [[2, 'Feb'], [3, 'Mar']] as const) {
@@ -206,6 +207,8 @@ describe('a year from the day of the week', () => {
 		// A month above other days is the month of the next list, also with a day of the week between.
 		const html = '<p>Cluj</p><p>28</p><p>Fri</p><p>January</p><p>Sibiu</p><p>5</p>';
 		expect(saved(html)).not.toMatch(/28\nFri\nJanuary/);
+		const table = '<table><tr><td>Cluj<td>Fri<td>28</table><h2>January</h2><p>Sibiu</p><p>5</p>';
+		expect(extract(table, '2027-03-01').text.flatMap((one) => one.dates)).toMatchObject([{ day: 28, year: null }]);
 	});
 
 	it('says why in words that are true', () => {
@@ -231,7 +234,11 @@ describe('a year from the day of the week', () => {
 		const days = (html: string) => yearDoubts(extract(html, '2026-12-26').text).map((one) => one.from);
 		// 2021 and 1999 have the same days of the week as 2027.
 		for (const year of ['2021', 'Shows 1999', 'Sat 6 Mar 2021 Sibiu']) expect(days(`<h2>2027</h2><ul><li>Sat 6 Feb Arad</li></ul><h2>${year}</h2><ul><li>Fri 5 Feb Cluj</li><li>Sat 5 Jun Deva</li></ul>`), year).toEqual(['2027-02-05', '2027-06-05']);
-		for (const year of ['2026', '2027', '© 2021', 'Soon']) expect(days(`<h2>${year}</h2><p>Fri 5 Feb Cluj</p><p>Album 2021</p>`), year).toEqual([]);
+		for (const year of ['2026', '2027', '© 2021', 'Soon']) {
+			const { text } = extract(`<h2>${year}</h2><ul><li>Fri 5 Feb Cluj</li><li>Sat 6 Feb Arad</li></ul><p>Album 2021</p>`, '2026-12-26');
+			expect(text.flatMap((one) => one.dates.map((date) => date.year)), year).toEqual([2027, 2027]);
+			expect(yearDoubts(text), year).toEqual([]);
+		}
 	});
 
 	it('agrees with event data, or speaks against it', () => {
