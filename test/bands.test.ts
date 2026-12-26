@@ -20,20 +20,25 @@ const year = { id: 'year1', name: 'Soft Relay' };
 const half = { id: 'half1', name: 'Glass <Choir>' };
 const saved = { id: 'saved1', name: 'Night Atlas' };
 let searches: URL[];
+// What the faked Spotify lists as followed, and the status with which it refuses the saved songs.
+let following: { id: string; name: string }[];
+let refusal: number;
 let searchAnswer: () => Response;
 const found = (...items: { id: string; name: string }[]) => () => Response.json({ artists: { items } });
 
 beforeEach(async () => {
 	searches = [];
+	following = [followed];
+	refusal = 0;
 	searchAnswer = found();
-	for (const table of ['users', 'sessions', 'imports', 'spotify_artists', 'artists', 'watches']) {
+	for (const table of ['users', 'sessions', 'imports', 'spotify_artists', 'offered', 'artists', 'watches']) {
 		await env.DB.prepare(`DELETE FROM ${table}`).run();
 	}
 	vi.stubGlobal('fetch', async (input: string) => {
 		const url = new URL(input);
 		if (url.hostname === 'accounts.spotify.com') return Response.json({ access_token: 'a', refresh_token: 'r', expires_in: 3600 });
 		if (url.pathname === '/v1/me') return Response.json({ id: 'listener' });
-		if (url.pathname === '/v1/me/following') return Response.json({ artists: { items: [followed], cursors: { after: null } } });
+		if (url.pathname === '/v1/me/following') return Response.json({ artists: { items: following, cursors: { after: null } } });
 		if (url.pathname === '/v1/me/top/artists') {
 			const items = url.searchParams.get('offset') === '0' ? [url.searchParams.get('time_range') === 'long_term' ? year : half] : [];
 			return Response.json({ items, total: 1 });
@@ -42,6 +47,7 @@ beforeEach(async () => {
 			searches.push(url);
 			return searchAnswer();
 		}
+		if (refusal) return new Response('', { status: refusal });
 		return Response.json({ items: [{ track: { artists: [saved, followed] } }], total: 1, next: null });
 	});
 });
@@ -168,7 +174,8 @@ describe('the Bands page', () => {
 		const loudest = rows(during)[0][0];
 		expect(loudest).toContain('<span class="tip" aria-hidden="true">Checked every 2 days</span>');
 		expect(loudest).toContain('aria-valuetext="80. Checked every 2 days"');
-		expect(await read(second)).toBe('/concerts');
+		// Every connection after the first reads again, and then offers only what is new.
+		expect(await read(second)).toBe('/concerts/choose?new');
 		expect(await show('/bands', second)).toContain('Soft Relay');
 	});
 
@@ -284,5 +291,103 @@ describe('adding a band by name', () => {
 		searchAnswer = () => new Response('', { status: 401 });
 		expect(await add(headers, 'Anything')).toEqual({ goto: '/concerts?problem=expired' });
 		expect((await post('/choose/add', headers, [['name', 'Anything']])).status).toBe(401);
+	});
+});
+
+describe('syncing Spotify again', () => {
+	const fresh = { id: 'fresh1', name: 'Paper Harbor' };
+	const sync = (headers: Browser) => post('/sync', headers, []);
+	const step = async (headers: Browser) =>
+		(await send(`${SITE}/spotify/import`, { method: 'POST', headers })).json<{ goto?: string; message?: string }>();
+	const listed = async (headers: Browser, path = '/choose?new') => rows(await show(path, headers)).map((row) => row[1]);
+	const everything = async () =>
+		(await env.DB.prepare('SELECT * FROM watches ORDER BY artist_id').all()).results;
+
+	/** Connected, watching one band at a volume of their own, and muted. */
+	async function watching() {
+		const headers = await connected();
+		await post('/choose', headers, pick(year, 90, 68));
+		await env.DB.prepare('UPDATE watches SET muted = 1').run();
+		return headers;
+	}
+
+	it('offers only a newly followed artist, with a link to all suggestions', async () => {
+		const headers = await watching();
+		following = [followed, fresh];
+		expect((await sync(headers)).headers.get('location')).toBe('/concerts/choose');
+		expect(await read(headers)).toBe('/concerts/choose?new');
+		expect(await listed(headers)).toEqual(['fresh1']);
+		expect(await show('/choose?new', headers)).toContain('href="/concerts/choose">Show all suggestions</a>');
+		expect((await listed(headers, '/choose')).sort()).toEqual(['follow1', 'fresh1', 'half1']);
+	});
+
+	it('removes no band and changes no volume or mute', async () => {
+		const headers = await watching();
+		await post('/choose', headers, pick(followed, 38));
+		const before = await everything();
+		following = [];
+		await sync(headers);
+		await read(headers);
+		expect(await everything()).toEqual(before);
+	});
+
+	it('says in one sentence that there is nothing new', async () => {
+		const headers = await watching();
+		await sync(headers);
+		await read(headers);
+		const html = await show('/choose?new', headers);
+		expect(rows(html)).toEqual([]);
+		expect(html).toContain('Nothing new since your last sync.');
+		expect(html).toContain('href="/concerts/bands">Back to Bands</a>');
+	});
+
+	it('keeps what was offered when a sync stops half way and is started again', async () => {
+		const headers = await watching();
+		following = [followed, fresh];
+		await sync(headers);
+		refusal = 500;
+		await step(headers);
+		await step(headers);
+		expect((await step(headers)).message).toBeTruthy();
+
+		const bands = await show('/bands', headers);
+		expect(bands).toContain('Soft Relay');
+		expect(bands).toContain('A Spotify sync is unfinished.');
+		expect(bands).not.toContain('action="/concerts/sync"');
+		expect(await show('', headers)).not.toContain('id="progress"');
+
+		// Pressed again, from a page that was still open: it carries on.
+		await sync(headers);
+		refusal = 0;
+		await read(headers);
+		expect(await listed(headers)).toEqual(['fresh1']);
+	});
+
+	it('keeps what was offered when the login expires and Spotify is connected again', async () => {
+		const headers = await watching();
+		following = [followed, fresh];
+		await sync(headers);
+		await step(headers);
+		refusal = 401;
+		await step(headers);
+		expect((await step(headers)).goto).toBe('/concerts?problem=expired');
+
+		refusal = 0;
+		const again = await connected();
+		expect(await listed(again)).toEqual(['fresh1']);
+	});
+
+	it('takes a doubled press as one sync', async () => {
+		const headers = await watching();
+		following = [followed, fresh];
+		await Promise.all([sync(headers), sync(headers)]);
+		await read(headers);
+		expect(await listed(headers)).toEqual(['fresh1']);
+	});
+
+	it('takes no sync from another site', async () => {
+		const headers = await watching();
+		expect((await sync({ ...headers, origin: 'https://other.example.com' })).status).toBe(404);
+		expect(await show('/bands', headers)).toContain('action="/concerts/sync"');
 	});
 });

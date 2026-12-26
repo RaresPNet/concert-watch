@@ -24,9 +24,10 @@ const CONNECTED = '<p class="status">Spotify connected</p>\n';
 export async function homeContent(env: Env, userId: string): Promise<string> {
 	const state = await importOf(env, userId);
 	if (!state) return CONNECTED;
-	if (state.phase !== 'done') return CONNECTED + progress(state);
 	const bands = await watched(env, userId);
+	// Also while a sync is unfinished.
 	if (bands.length) return player(env, bands);
+	if (state.phase !== 'done') return CONNECTED + progress(state);
 	const count = (await env.DB.prepare(
 		`SELECT count(*) AS artists, coalesce(sum(followed), 0) AS followed, count(nullif(saved_songs, 0)) AS saved,
 			count(coalesce(year_rank, half_rank)) AS top
@@ -195,11 +196,21 @@ ${slider(field('volume'), artist?.name ?? '', volume)}
 </li>`;
 }
 
-export async function choosePage(env: Env, userId: string): Promise<string> {
+export async function choosePage(env: Env, userId: string, query: URLSearchParams): Promise<string> {
 	const state = await importOf(env, userId);
 	const top = header('<p class="connected">✓ Spotify connected</p>');
-	if (state && state.phase !== 'done') return shell('Choose bands', `${top}\n<main>\n${progress(state)}</main>`);
-	const artists = await suggestions(env, userId);
+	const back = '<a href="/concerts/bands">Back to Bands</a>';
+	if (state && state.phase !== 'done') {
+		const leave = (await watched(env, userId)).length ? `<p>${back}</p>\n` : '';
+		return shell('Choose bands', `${top}\n<main>\n${progress(state)}${leave}</main>`);
+	}
+	// After a sync, only what it found.
+	const onlyNew = query.has('new');
+	const artists = await suggestions(env, userId, onlyNew);
+	if (onlyNew && !artists.length) {
+		return shell('Choose bands', `${top}\n<main>\n<p>Nothing new since your last sync.</p>\n<p>${back}</p>\n</main>`);
+	}
+	const since = onlyNew ? '<p>New since your last sync. <a href="/concerts/choose">Show all suggestions</a></p>\n' : '';
 	return shell(
 		'Choose bands',
 		`${top}
@@ -207,7 +218,7 @@ export async function choosePage(env: Env, userId: string): Promise<string> {
 <h1>Choose bands to watch</h1>
 <p>Pick the artists you want concert alerts for. Higher volume means more frequent checks.<br>
 <span class="muted">Starting volumes use your top artists from the last year and six months, plus saved songs.</span></p>
-<div class="tools">
+${since}<div class="tools">
 <input type="search" id="find" placeholder="Find an artist" aria-label="Find an artist" autocomplete="off">
 <form id="add"><input name="name" maxlength="100" placeholder="Not listed? Type a name" aria-label="Name of a band to add" autocomplete="off" required><button class="plain">+ Add band</button></form>
 <button type="button" class="link" id="all"></button>
@@ -495,7 +506,16 @@ ${limit ? `<p class="muted">${limit}</p>\n` : ''}${leftOut ? '<p class="muted">"
 ${explained}</div>`;
 }
 
+/** The button that reads Spotify again, or the way to carry on with a reading that is unfinished. */
+async function syncSpotify(env: Env, userId: string): Promise<string> {
+	const state = await importOf(env, userId);
+	return state && state.phase !== 'done'
+		? '<span>A Spotify sync is unfinished. <a href="/concerts/choose">Carry on</a></span>'
+		: '<form method="post" action="/concerts/sync"><button class="plain">Sync Spotify</button></form>';
+}
+
 export async function bandsPage(env: Env, userId: string, query: URLSearchParams): Promise<string> {
+	const sync = await syncSpotify(env, userId);
 	const bands = await watched(env, userId);
 	const research = await researchJobs(env);
 	const sources = await allSources(env);
@@ -550,6 +570,7 @@ ${panel(userId, band, research, review, show, opened ? message : '', opened && q
 ${filter('/concerts/bands', !show, `All <span id="total">${bands.length}</span>`)}
 ${waiting.length ? `${filter('/concerts/bands?show=review', !!show, `To review <span id="waiting">${waiting.length}</span>`)}\n` : ''}<input type="search" id="find" placeholder="Find a band" aria-label="Find a band" autocomplete="off">
 <a href="/concerts/choose">+ Add band</a>
+${sync}
 </div>
 <p id="saved" role="status">${above}</p>
 ${approveAll}<div class="columns removable" aria-hidden="true"><span>Artist</span><span>Next concert</span><span>Volume</span></div>
@@ -562,6 +583,7 @@ ${volumeScript()}
 `
 		: `<p>You are not watching any band yet.</p>
 <p><a class="button" href="/concerts/choose">Choose bands to watch</a></p>
+${sync}
 `;
 	return page('Bands', `<h1>Bands</h1>\n${list}`);
 }

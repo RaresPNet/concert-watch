@@ -29,9 +29,20 @@ export function importOf(env: Env, userId: string): Promise<Import | null> {
 	return env.DB.prepare('SELECT * FROM imports WHERE user_id = ?').bind(userId).first<Import>();
 }
 
-/** Starts over: what an earlier connection read is thrown away. */
+// The artists that are suggested to choose from.
+export const SUGGESTED = '(followed = 1 OR year_rank IS NOT NULL OR half_rank IS NOT NULL)';
+
+/**
+ * Starts over: what an earlier reading found is thrown away. What a complete one suggested is noted
+ * first. After one that stopped half way, the earlier note stays.
+ */
 export async function restartImport(env: Env, userId: string): Promise<void> {
+	const complete = "EXISTS (SELECT 1 FROM imports WHERE user_id = ?1 AND phase = 'done')";
 	await env.DB.batch([
+		env.DB.prepare(`DELETE FROM offered WHERE user_id = ?1 AND ${complete}`).bind(userId),
+		env.DB.prepare(
+			`INSERT INTO offered SELECT user_id, artist_id FROM spotify_artists WHERE user_id = ?1 AND ${SUGGESTED} AND ${complete}`,
+		).bind(userId),
 		env.DB.prepare('DELETE FROM spotify_artists WHERE user_id = ?').bind(userId),
 		env.DB.prepare('INSERT OR REPLACE INTO imports (user_id) VALUES (?)').bind(userId),
 	]);

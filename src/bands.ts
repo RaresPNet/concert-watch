@@ -1,6 +1,6 @@
 // The bands people watch, and the artists they can choose from.
 
-import { accessToken } from './import';
+import { accessToken, SUGGESTED } from './import';
 import { queueResearch } from './jobs';
 import { photoOf, type Image } from './photos';
 import { read } from './spotify';
@@ -22,17 +22,21 @@ export type Candidate = { id: string; name: string; volume: number; photo?: stri
 const byLoudness = (a: { volume: number; name: string }, b: { volume: number; name: string }) =>
 	b.volume - a.volume || a.name.localeCompare(b.name);
 
-/** Followed and most played artists that are not watched yet, loudest first. */
-export async function suggestions(env: Env, userId: string): Promise<Suggestion[]> {
+/**
+ * Followed and most played artists that are not watched yet, loudest first. With `onlyNew`, only
+ * those that the reading before the last one did not suggest.
+ */
+export async function suggestions(env: Env, userId: string, onlyNew = false): Promise<Suggestion[]> {
 	const { results } = await env.DB.prepare(
 		`SELECT artist_id AS spotify_id, name, followed, year_rank, half_rank, saved_songs, photo FROM spotify_artists
-		WHERE user_id = ?1 AND (followed = 1 OR year_rank IS NOT NULL OR half_rank IS NOT NULL)
+		WHERE user_id = ?1 AND ${SUGGESTED}
+			AND NOT (?2 AND artist_id IN (SELECT artist_id FROM offered WHERE user_id = ?1))
 			AND artist_id NOT IN (
 				SELECT spotify_id FROM artists JOIN watches ON watches.artist_id = artists.id
 				WHERE watches.user_id = ?1 AND spotify_id IS NOT NULL
 			)`,
 	)
-		.bind(userId)
+		.bind(userId, Number(onlyNew))
 		.all<Omit<Suggestion, 'volume'>>();
 	return results
 		.map((row) => ({ ...row, volume: startingVolume(row.saved_songs, row.year_rank, row.half_rank) }))
