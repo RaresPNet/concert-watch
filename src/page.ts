@@ -1,7 +1,7 @@
 import { FAVICON, FAVICON_PNG, LOGO, MOTION } from './brand';
 import type { Import } from './import';
 import { EYE_SCRIPT } from './scripts';
-import { BANDS_STYLE } from './style';
+import { BANDS_STYLE, PLAYER_STYLE } from './style';
 
 export type View = 'Home' | 'Bands';
 
@@ -12,8 +12,7 @@ const LINKS: [View, string][] = [
 
 export function page(view: View, content: string): string {
 	const links = LINKS.map(([name, path]) => `<a href="${path}"${name === view ? ' aria-current="page"' : ''}>${name}</a>`);
-	const status = view === 'Home' ? '<p class="status">Spotify connected</p>\n' : '';
-	return shell(view, `${header(`<nav>${links.join('')}</nav>`)}\n<main>\n${status}${content}</main>`);
+	return shell(view, `${header(`<nav>${links.join('')}</nav>`)}\n<main>\n${content}</main>`);
 }
 
 export const header = (right: string) => `<header>
@@ -171,4 +170,4 @@ input:focus-visible {
 	outline: 2px solid var(--accent);
 	outline-offset: 4px;
 }
-${BANDS_STYLE}`;
+${BANDS_STYLE}${PLAYER_STYLE}`;
