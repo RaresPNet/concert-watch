@@ -387,3 +387,151 @@ describe('removing a band', () => {
 		expect(await count('SELECT count(*) AS n FROM photos')).toBe(0);
 	});
 });
+
+const change = (fields: Record<string, string>, { session = 'one', origin = ORIGIN } = {}) =>
+	send('/bands/photos/crop', { session, method: 'POST', headers: { origin }, body: new URLSearchParams({ id: '1', ...fields }) });
+const nameOf = (kind: Kind, from: string) =>
+	env.DB.prepare('SELECT name FROM photos WHERE kind = ? AND made_from = ? AND stored = 1').bind(kind, from).first<string>('name');
+const player = async (from: string) => `/concerts/photos/${await nameOf('player-pink', from)}.jpg`;
+const point = async () => [await column(1, 'focus_x'), await column(1, 'focus_y'), await column(1, 'use_square')];
+
+describe('the photo in the player on Home', () => {
+	beforeEach(async () => {
+		for (const table of ['imports', 'sources', 'events', 'evidence', 'readings']) await env.DB.prepare(`DELETE FROM ${table}`).run();
+		for (const user of ['listener', 'other']) await env.DB.prepare("INSERT INTO imports (user_id, phase) VALUES (?, 'done')").bind(user).run();
+		await env.DB.prepare("INSERT OR IGNORE INTO has_watched VALUES ('other')").run();
+	});
+
+	async function concert(artist: number) {
+		await env.DB.batch([
+			env.DB.prepare("INSERT INTO sources (id, artist_id, url, kind, approved) VALUES (?1, ?1, 'https://example.com/tour', 'tour_page', 1)").bind(artist),
+			env.DB.prepare("INSERT INTO readings (source_id, state, done, read_at, checked_at, again_at) VALUES (?, 'code', 'code', 5, ?, ?)").bind(artist, NOW, NOW + DAY),
+			env.DB.prepare("INSERT INTO events (id, artist_id, date, city_key, found_at) VALUES (?1, ?1, '2026-03-05', 'sibiu', ?2)").bind(artist, NOW),
+			env.DB.prepare("INSERT INTO evidence (event_id, source_id, read_at, city, venue, passage, doubt, sure, seen_at) VALUES (?1, ?1, 5, 'Sibiu', null, '', null, 1, ?2)").bind(artist, NOW),
+		]);
+	}
+	const home = async (session = 'one') => (await send('', { session })).text();
+
+	it('fills the player with the stored photo, for both people, and leaves a band without one as it was', async () => {
+		await band(1, { header: wide(1) });
+		await watch(1, 'other');
+		await band(2, { header: wide(2) });
+		await concert(1);
+		await concert(2);
+		expect(await home()).not.toContain('now pictured');
+		await put(1, 'player-pink', `${wide(1)} 0.5 0.35`);
+		const picture = `<img data-src="${await player(`${wide(1)} 0.5 0.35`)}" alt="" decoding="sync" style="object-position:50% 50%">`;
+		for (const session of ['one', 'two']) expect(await home(session)).toContain(picture);
+		const html = await home();
+		expect(html.match(/class="now pictured"/g)).toHaveLength(1);
+		expect(html.match(/<img data-src/g)).toHaveLength(1);
+		expect(html).toContain('<section class="now" data-key="2-2026-03-05"');
+	});
+
+	it('runs the making of photos also without a coming concert', async () => {
+		await band(1, { header: wide(1) });
+		const html = await home();
+		expect(html).toContain('No new dates yet');
+		expect(html).toContain('/concerts/bands/photos/missing');
+	});
+
+	it('takes a new focus point, shows the last photo meanwhile, and finds an earlier one again', async () => {
+		await band(1, { header: wide(1) });
+		await concert(1);
+		await visit();
+		const first = await player(`${wide(1)} 0.5 0.35`);
+		await env.DB.prepare('UPDATE artists SET make_after = ?').bind(NOW + DAY).run();
+		expect((await change({ x: '0.20444', y: '0.9' })).status).toBe(204);
+		expect(await point()).toEqual([0.2, 0.9, 0]);
+		expect(await home()).toContain(first);
+		expect((await todo())[0].versions.map(({ kind }) => kind)).toEqual(['player-pink', 'email-pink', 'email-sepia']);
+		await visit();
+		expect(await home()).toContain(await player(`${wide(1)} 0.2 0.9`));
+		expect(await home()).not.toContain(first);
+		await change({ x: '0.5', y: '0.35' });
+		expect(await todo()).toEqual([]);
+		expect(await home()).toContain(first);
+		expect(stored.size).toBe(8);
+	});
+
+	it('switches to the square and back with the default point, and finds what is stored', async () => {
+		await band(1, { header: wide(1) });
+		await concert(1);
+		await visit();
+		const ofHeader = await player(`${wide(1)} 0.5 0.35`);
+		await change({ x: '0.1', y: '0.1' });
+		expect((await change({ square: '1' })).status).toBe(204);
+		expect(await point()).toEqual([0.5, 0.35, 1]);
+		expect((await todo())[0].versions[0].from).toBe(`${big(1)} 0.5 0.35`);
+		await visit();
+		expect(await home()).toContain(await player(`${big(1)} 0.5 0.35`));
+		// The same source again keeps the point.
+		await change({ x: '0.3', y: '0.3' });
+		await change({ square: '1' });
+		expect(await point()).toEqual([0.3, 0.3, 1]);
+		await change({ square: '0' });
+		expect(await point()).toEqual([0.5, 0.35, 0]);
+		expect(await todo()).toEqual([]);
+		expect(await home()).toContain(ofHeader);
+	});
+
+	it('refuses a version of the old point during a change', async () => {
+		await band(1, { header: wide(1) });
+		await change({ x: '0.2', y: '0.2' });
+		expect((await put(1, 'player-pink', `${wide(1)} 0.5 0.35`)).status).toBe(409);
+	});
+
+	it('takes a change only from someone who watches the band', async () => {
+		await band(1, { header: wide(1) });
+		expect((await change({ x: '0', y: '1' }, { session: 'two' })).status).toBe(404);
+		expect((await change({ square: '1' }, { session: 'two' })).status).toBe(404);
+		expect((await change({ x: '0', y: '1' }, { session: '' })).status).toBe(401);
+		expect((await change({ x: '0', y: '1' }, { origin: 'https://example.com' })).status).toBe(404);
+		expect(await point()).toEqual([0.5, 0.35, 0]);
+		await watch(1, 'other');
+		expect((await change({ x: '0', y: '1' }, { session: 'two' })).status).toBe(204);
+		expect(await point()).toEqual([0, 1, 0]);
+	});
+
+	it.each([
+		{ x: '-0.1', y: '0.5' },
+		{ x: '0.5', y: '1.01' },
+		{ x: 'NaN', y: '0.5' },
+		{ x: '', y: '0.5' },
+		{ x: '0.5' },
+		{ square: '2' },
+	] as Record<string, string>[])('refuses %o', async (fields) => {
+		await band(1, { header: wide(1) });
+		expect((await change(fields)).status).toBe(400);
+		expect(await point()).toEqual([0.5, 0.35, 0]);
+	});
+
+	it('lists one changed band, also one beyond the short list', async () => {
+		for (let id = 1; id <= 7; id++) await band(id, { header: wide(id) });
+		expect((await (await send('/bands/photos/missing?id=7')).json() as Todo[]).map(({ id }) => id)).toEqual([7]);
+		expect(await (await send('/bands/photos/missing?id=7', { session: 'two' })).json()).toEqual([]);
+	});
+
+	it('gives the open row the photo only with a wide source, and the switch only with both', async () => {
+		await band(1);
+		const bands = async () => (await send('/bands')).text();
+		expect(await bands()).not.toContain('<div class="crop"');
+		await env.DB.prepare("UPDATE artists SET header = ''").run();
+		expect(await bands()).toContain('<div class="crop"');
+		expect(await bands()).not.toContain('class="plain other"');
+		expect((await change({ square: '1' })).status).toBe(404);
+		await env.DB.prepare('UPDATE artists SET header = ?').bind(wide(1)).run();
+		expect(await bands()).toContain('>Use the square photo</button>');
+		await change({ square: '1' });
+		expect(await bands()).toContain('>Use the wide photo</button>');
+		expect(await bands()).toContain('aria-label="Photo of Invented Band 1 on Home.');
+	});
+
+	it('starts a header that replaces the square with the default point', async () => {
+		await band(1, { header: '' });
+		await change({ x: '0.1', y: '0.1' });
+		await run();
+		expect(await column(1, 'header')).toBe(wide(1));
+		expect(await point()).toEqual([0.5, 0.35, 0]);
+	});
+});

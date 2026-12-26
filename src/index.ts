@@ -8,7 +8,7 @@ import { decideConcert, readPages } from './concerts';
 import { importOf, importStep, restartImport, type Import } from './import';
 import { admit, hasWatched, personOf, type Person } from './people';
 import { fetchPhotos, photoStates } from './photos';
-import { failed, fetchHeaders, removePhotos, servePhoto, toMake, upload } from './versions';
+import { failed, fetchHeaders, recrop, removePhotos, servePhoto, toMake, upload } from './versions';
 import { connectPage, page, progressText, waitText } from './page';
 import { bandsPage, choosePage, homeContent, theirsPage, welcomePage } from './screens';
 import { cookie, endSessions, readCookie, sessionUser, startSession } from './session';
@@ -91,6 +91,7 @@ const ACTIONS = new Map<string, (env: Env, userId: string, form: FormData) => Pr
 			return (await setMuted(env, userId, String(form.get('id')), muted === '1')) ? new Response(null, { status: 204 }) : notFound();
 		},
 	],
+	['/concerts/bands/photos/crop', async (env, userId, form) => new Response(null, { status: await recrop(env, userId, form) })],
 	[
 		'/concerts/bands/photos/failed',
 		async (env, userId, form) => {
@@ -186,7 +187,8 @@ export default {
 			if (request.method !== 'GET') return notFound();
 			const userId = await sessionUser(env, request);
 			if (!userId) return Response.json({ goto: '/concerts' }, { status: 401 });
-			return Response.json(await toMake(env, userId), { headers: { 'cache-control': 'no-store' } });
+			const only = url.searchParams.get('id');
+			return Response.json(await toMake(env, userId, only === null ? null : Number(only) || 0), { headers: { 'cache-control': 'no-store' } });
 		}
 
 		// Changes nothing, and no other site can read the answer, so the origin is not asked for.

@@ -286,6 +286,28 @@ main a.filter:not([aria-current]) svg {
 .removable .row {
 	cursor: pointer;
 }
+/* The photo of Home in an open row. A click on it sets what stays in view. */
+.crop {
+	grid-column: 1 / -1;
+	display: flex;
+	flex-wrap: wrap;
+	align-items: end;
+	gap: 8px 16px;
+	padding-top: 12px;
+}
+.crop canvas {
+	width: min(100%, 35rem);
+	aspect-ratio: 1120 / 440;
+	background: var(--selected);
+	cursor: crosshair;
+}
+.crop canvas[hidden] {
+	display: none;
+}
+.crop canvas:focus-visible {
+	outline: 2px solid var(--accent);
+	outline-offset: 2px;
+}
 /* A band's panel opens from no height to its own, which is never measured. */
 .fold {
 	grid-column: 1 / -1;
@@ -694,8 +716,11 @@ export const PLAYER_STYLE = `
 .now[hidden], .countdown[hidden], .closed aside, #play[hidden] {
 	display: none;
 }
-/* The plain tile that stands in for a photo of the band. */
+/* The plain tile that stands in for a photo of the band, and under one that is loading. */
 .now {
+	position: relative;
+	isolation: isolate;
+	overflow: hidden;
 	display: flex;
 	flex-direction: column;
 	justify-content: space-between;
@@ -704,6 +729,34 @@ export const PLAYER_STYLE = `
 	padding: clamp(16px, 3vw, 40px);
 	background: var(--selected);
 	overflow-wrap: anywhere;
+}
+.now > img {
+	position: absolute;
+	z-index: -2;
+	inset: 0;
+	width: 100%;
+	height: 100%;
+	object-fit: cover;
+}
+/* A dark fade behind the text, so that it can be read over any photo. Under the text itself it is even. */
+.pictured > p, .pictured > div {
+	position: relative;
+	align-self: flex-start;
+	max-width: 100%;
+}
+.pictured > p::before, .pictured > div::before {
+	content: "";
+	position: absolute;
+	z-index: -1;
+	inset: -112px -200px -40px -40px;
+	background: rgb(22 21 23 / 0.85);
+	mask: linear-gradient(transparent, #000 112px), linear-gradient(to left, transparent, #000 200px);
+	mask-composite: intersect;
+}
+.pictured > p::before {
+	inset: -40px -200px -64px -40px;
+	mask: linear-gradient(to top, transparent, #000 64px), linear-gradient(to left, transparent, #000 200px);
+	mask-composite: intersect;
 }
 .now p, .now h1 {
 	margin: 0;

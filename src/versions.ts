@@ -5,6 +5,10 @@ import { imageAddress } from './photos';
 
 const DAY = 24 * 60 * 60 * 1000;
 
+/** The focus point of design/photo-treatment.js, which a new source starts with. */
+const FOCUS_X = 0.5;
+const FOCUS_Y = 0.35;
+
 export const HEADERS_PER_RUN = 2;
 /** Far below the 5,000 a month of the service's free plan. */
 export const HEADER_CALLS_A_DAY = 100;
@@ -50,7 +54,12 @@ export async function fetchHeaders(env: Env): Promise<void> {
 			return;
 		}
 		if (header === null) continue;
-		await env.DB.prepare('UPDATE artists SET header = ?, header_after = ? WHERE id = ?')
+		await env.DB.prepare(
+			`UPDATE artists SET header = ?1, header_after = ?2,
+				focus_x = CASE WHEN ?1 <> '' AND use_square = 0 THEN ${FOCUS_X} ELSE focus_x END,
+				focus_y = CASE WHEN ?1 <> '' AND use_square = 0 THEN ${FOCUS_Y} ELSE focus_y END
+			WHERE id = ?3`,
+		)
 			.bind(header, header ? 0 : now + 30 * DAY, id)
 			.run();
 	}
@@ -148,10 +157,10 @@ async function missing(env: Env, userId: string, only: number | null = null) {
 	});
 }
 
-/** The short list that a page works through. A band that failed is left out for a day. */
-export async function toMake(env: Env, userId: string) {
+/** The short list that a page works through, or one band of it. A band that failed is left out for a day. */
+export async function toMake(env: Env, userId: string, only: number | null = null) {
 	const now = Date.now();
-	return (await missing(env, userId))
+	return (await missing(env, userId, only))
 		.filter(({ band, versions }) => band.make_after <= now && versions.length)
 		.slice(0, BANDS_AT_ONCE)
 		.map(({ band, versions }) => ({
@@ -172,7 +181,10 @@ export async function failed(env: Env, userId: string, id: number, header: strin
 	const own = 'id = ?1 AND EXISTS (SELECT 1 FROM watches WHERE user_id = ?2 AND artist_id = ?1)';
 	const now = Date.now();
 	await (header
-		? env.DB.prepare(`UPDATE artists SET header = '', header_after = ?3 WHERE ${own} AND header = ?4`).bind(id, userId, now + 30 * DAY, header)
+		? env.DB.prepare(`UPDATE artists SET header = '', header_after = ?3,
+				focus_x = CASE WHEN use_square = 0 THEN ${FOCUS_X} ELSE focus_x END,
+				focus_y = CASE WHEN use_square = 0 THEN ${FOCUS_Y} ELSE focus_y END
+			WHERE ${own} AND header = ?4`).bind(id, userId, now + 30 * DAY, header)
 		: env.DB.prepare(`UPDATE artists SET make_after = ?3 WHERE ${own}`).bind(id, userId, now + DAY)
 	).run();
 }
@@ -265,6 +277,78 @@ export async function thumbnails(env: Env, ids: number[]): Promise<Map<number, {
 		found.set(artist_id, { ...found.get(artist_id), [VERSIONS[kind].tone]: `/concerts/photos/${name}.jpg` });
 	}
 	return new Map([...found].filter((entry): entry is [number, { pink: string; sepia: string }] => !!entry[1].pink && !!entry[1].sepia));
+}
+
+/**
+ * The player photo of each band that has one: the wanted one, or while that is made, the last finished one.
+ * With it the point across, from 0 to 100, that a narrower player keeps in view.
+ */
+export async function playerPhotos(env: Env, ids: number[]): Promise<Map<number, { address: string; across: number }>> {
+	const { results } = await env.DB.prepare(
+		`SELECT id, photo, square, header, use_square, focus_x, focus_y, photos.name, made_from
+		FROM photos JOIN artists ON id = artist_id
+		WHERE artist_id IN (SELECT value FROM json_each(?)) AND kind = 'player-pink' AND stored = 1 AND gone = 0
+		ORDER BY photos.rowid`,
+	)
+		.bind(JSON.stringify(ids))
+		.all<Source & { name: string; made_from: string }>();
+	const found = new Map<number, { address: string; across: number }>();
+	const current = new Set<number>();
+	for (const row of results) {
+		if (current.has(row.id)) continue;
+		// The source, then the point that it was made with.
+		const across = Math.round(Number(row.made_from.split(' ')[1]) * 100);
+		found.set(row.id, { address: `/concerts/photos/${row.name}.jpg`, across });
+		if (wanted(row).some(({ kind, from }) => kind === 'player-pink' && from === row.made_from)) current.add(row.id);
+	}
+	return found;
+}
+
+export type Crop = { square: string; header: string; use_square: number; focus_x: number; focus_y: number };
+
+/** For each band that has a wide source: its sources, which one is used, and the focus point. */
+export async function crops(env: Env, ids: number[]): Promise<Map<number, Crop>> {
+	const { results } = await env.DB.prepare(
+		`SELECT id, coalesce(square, '') AS square, header, use_square, focus_x, focus_y FROM artists
+		WHERE id IN (SELECT value FROM json_each(?)) AND header IS NOT NULL AND (header <> '' OR square <> '')`,
+	)
+		.bind(JSON.stringify(ids))
+		.all<Crop & { id: number }>();
+	return new Map(results.map((row) => [row.id, row]));
+}
+
+/**
+ * Saves the focus point, or which source is used, for a band that this person watches. It ends a pause
+ * after a failure. Answers with a status.
+ */
+export async function recrop(env: Env, userId: string, form: FormData): Promise<number> {
+	const id = Number(form.get('id'));
+	const own = 'id = ?1 AND EXISTS (SELECT 1 FROM watches WHERE user_id = ?2 AND artist_id = ?1)';
+	const square = form.get('square');
+	if (square !== null) {
+		if (square !== '0' && square !== '1') return 400;
+		// The focus point belongs to the other picture.
+		const { meta } = await env.DB.prepare(
+			`UPDATE artists SET use_square = ?3, make_after = 0,
+				focus_x = CASE WHEN use_square = ?3 THEN focus_x ELSE ${FOCUS_X} END,
+				focus_y = CASE WHEN use_square = ?3 THEN focus_y ELSE ${FOCUS_Y} END
+			WHERE ${own} AND header <> '' AND square <> ''`,
+		)
+			.bind(id, userId, Number(square))
+			.run();
+		return meta.changes ? 204 : 404;
+	}
+	// Rounded, so that tiny differences make no new versions.
+	const [x, y] = ['x', 'y'].map((name) => {
+		const value = String(form.get(name) ?? '').trim();
+		const number = value ? Number(value) : NaN;
+		return number >= 0 && number <= 1 ? Math.round(number * 100) / 100 : null;
+	});
+	if (x === null || y === null) return 400;
+	const { meta } = await env.DB.prepare(`UPDATE artists SET focus_x = ?3, focus_y = ?4, make_after = 0 WHERE ${own}`)
+		.bind(id, userId, x, y)
+		.run();
+	return meta.changes ? 204 : 404;
 }
 
 /**

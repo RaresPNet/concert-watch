@@ -12,7 +12,7 @@ import { photoMayCome } from './photos';
 import { BANDS_SCRIPT, CHOOSE_SCRIPT, MAKE_PHOTOS_SCRIPT, PHOTO_SCRIPT, PLAYER_SCRIPT, PROGRESS_SCRIPT, VOLUME_SCRIPT, WELCOME_SCRIPT } from './scripts';
 import { allSources, approvedPages, identities, MAX_PAGES, reviewOf, type Said, type Source } from './sources';
 import { checkedText, MUTED_TEXT, popupText, type Theirs } from './volume';
-import { thumbnails } from './versions';
+import { crops, playerPhotos, thumbnails, type Crop } from './versions';
 import { publicUrl } from './web';
 
 const ENTITIES: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
@@ -130,7 +130,9 @@ async function player(env: Env, bands: Band[], other: Name | undefined, theirs: 
 			byDay((all.get(band.id) ?? []).filter((one) => one.status === 'confirmed')).map((same) => ({ band, same, date: same[0].date })),
 		)
 		.sort((a, b) => a.date.localeCompare(b.date));
-	if (!queue.length) return `<h1>No new dates yet</h1>\n${await nextCheck(env, bands)}`;
+	const make = `<script>${MAKE_PHOTOS_SCRIPT}</script>\n`;
+	if (!queue.length) return `<h1>No new dates yet</h1>\n${await nextCheck(env, bands)}${make}`;
+	const photos = await playerPhotos(env, queue.map(({ band }) => band.id));
 	const shown = queue.map(({ band, same, date }, index) => {
 		const key = `${band.id}-${date}`;
 		const name = escape(band.name);
@@ -150,9 +152,11 @@ async function player(env: Env, bands: Band[], other: Name | undefined, theirs: 
 			return `<p class="place">${escape(where)}</p>\n<p class="from">${from}</p>`;
 		});
 		const hidden = index ? ' hidden' : '';
+		// The script gives the picture its address when the concert is near in the queue.
+		const picture = photos.get(band.id);
 		return {
-			now: `<section class="now" data-key="${key}" data-play="${escape(webAddress(same[0].sources[0].url))}" data-said="${name}, ${days}, ${escape(cities)}"${hidden}>
-<p class="label">Now playing</p>
+			now: `<section class="now${picture ? ' pictured' : ''}" data-key="${key}" data-play="${escape(webAddress(same[0].sources[0].url))}" data-said="${name}, ${days}, ${escape(cities)}"${hidden}>
+${picture ? `<img data-src="${picture.address}" alt="" decoding="sync" style="object-position:${picture.across}% 50%">\n` : ''}<p class="label">Now playing</p>
 <div><h1>${name}${mark}</h1>
 <p class="when">${days}</p>
 ${places.join('\n')}</div>
@@ -188,8 +192,7 @@ ${shown.map(({ item }) => item).join('\n')}
 </aside>
 </div>
 <script>${PLAYER_SCRIPT}</script>
-<script>${MAKE_PHOTOS_SCRIPT}</script>
-`;
+${make}`;
 }
 
 /** A speaker with a line for each third of the volume, and a cross for a muted band. */
@@ -522,6 +525,21 @@ function savedItem(userId: string, source: Source, review: ReturnType<typeof rev
 	return sourceItem(source, note, actions, fields, checks);
 }
 
+/**
+ * The photo of an open row as Home shows it. The script draws it from the original, so that a click or
+ * the arrow keys can set the point that stays in view.
+ */
+function cropper(name: string, crop: Crop | undefined): string {
+	if (!crop) return '';
+	const { header, square, use_square, focus_x, focus_y } = crop;
+	const other = header && square ? `<button type="button" class="plain other">Use the ${use_square ? 'wide' : 'square'} photo</button>` : '';
+	return `<div class="crop" data-header="${escape(header)}" data-square="${escape(square)}" data-use="${use_square}" data-x="${focus_x}" data-y="${focus_y}">
+<canvas width="1120" height="440" tabindex="0" role="application" aria-label="Photo of ${escape(name)} on Home. Click it, or use the arrow keys, to set what stays in view."></canvas>
+${other}
+</div>
+`;
+}
+
 /** The panel that a band's row opens: what was found, and what the person can decide about it. */
 function panel(
 	userId: string,
@@ -615,6 +633,7 @@ export async function bandsPage(env: Env, userId: string, person: Person, query:
 	const sync = await syncSpotify(env, userId);
 	const bands = await watched(env, userId);
 	const thumbs = await thumbnails(env, bands.map((band) => band.id));
+	const wide = await crops(env, bands.map((band) => band.id));
 	const research = await researchJobs(env);
 	const sources = await allSources(env);
 	const dates = await concerts(env);
@@ -660,7 +679,7 @@ export async function bandsPage(env: Env, userId: string, person: Person, query:
 ${slider('', name, volume, band.muted === 1, counted(id))}
 <button type="button" class="x remove" aria-label="Remove ${escape(name)}" title="Remove">${CROSS}</button>
 <div class="fold" id="detail-${id}"${opened ? '' : ' inert'}><div><div class="detail">
-${panel(userId, band, research, review, show, opened ? message : '', opened && query.has('add'), found, progress, volumes.get(id))}
+${cropper(name, wide.get(id))}${panel(userId, band, research, review, show, opened ? message : '', opened && query.has('add'), found, progress, volumes.get(id))}
 </div></div></div>
 </li>`;
 	});
