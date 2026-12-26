@@ -30,7 +30,7 @@ beforeEach(async () => {
 	send.mockReset().mockResolvedValue({ messageId: 'invented' });
 	const { DB } = env;
 	await DB.batch([
-		...['jobs', 'artists', 'watches', 'sources', 'readings', 'events', 'evidence', 'emails', 'people', 'waiting'].map((table) => DB.prepare(`DELETE FROM ${table}`)),
+		...['jobs', 'artists', 'watches', 'sources', 'readings', 'events', 'evidence', 'emails', 'people', 'waiting', 'photos'].map((table) => DB.prepare(`DELETE FROM ${table}`)),
 		DB.prepare("INSERT INTO people VALUES ('Rareș', 'owner')"),
 		DB.prepare("INSERT INTO artists (id, name) VALUES (1, 'Quiet Circuit'), (2, 'Paper Harbour')"),
 		DB.prepare("INSERT INTO watches (user_id, artist_id, volume, set_by_hand) VALUES ('owner', 1, 50, 0), ('other', 2, 90, 0)"),
@@ -342,6 +342,84 @@ describe('the logo and the photos', () => {
 		await concert(1, '2027-02-05', 'Sibiu');
 		await sendDigest(env);
 		expect(sent()[0].html).toContain(`src="${PHOTO}"`);
+	});
+});
+
+const wideName = (digit: string) => `${digit.repeat(32)}.jpg`;
+const wideAddress = (digit: string) => `https://raresp.net/concerts/photos/${wideName(digit)}`;
+/** A finished version of a band's wide photo. */
+const stored = (digit: string, artist: number, tone: 'pink' | 'sepia') =>
+	env.DB.prepare("INSERT INTO photos (name, artist_id, kind, made_from, stored) VALUES (?, ?, ?, 'invented 0.5 0.35', 1)")
+		.bind(digit.repeat(32), artist, `email-${tone}`)
+		.run();
+
+describe('the wide photos', () => {
+	beforeEach(async () => {
+		await env.DB.prepare('UPDATE artists SET photo = ?1').bind(PHOTO).run();
+		await concert(1, '2027-02-05', 'Sibiu');
+		await concert(2, '2027-03-05', 'Arad', { artist: 2 });
+		await stored('1', 1, 'pink');
+		await stored('2', 1, 'sepia');
+		await stored('4', 2, 'sepia');
+		await stored('3', 2, 'pink');
+	});
+
+	it('is pink for a band that both watch and sepia for a band of one person, with one query for the email', async () => {
+		await addPaula();
+		await bothWatch(1);
+		const prepare = vi.spyOn(env.DB, 'prepare');
+		await run(1);
+		expect(prepare.mock.calls.filter(([sql]) => sql.includes('FROM photos'))).toHaveLength(1);
+		prepare.mockRestore();
+		await env.DB.prepare("UPDATE watches SET muted = 0").run();
+		await run(1);
+		const [his] = to('owner');
+		const [hers] = to('paula');
+		expect(his.html).toContain(`<img src="${wideAddress('1')}" width="200" height="112" alt=""`);
+		expect(his.html).not.toContain(PHOTO);
+		expect(hers.html).toContain(wideAddress('1'));
+		expect(hers.html).toContain(wideAddress('4'));
+		expect(hers.html).not.toContain(wideAddress('3'));
+	});
+
+	it('is sepia when only one watches the band', async () => {
+		await run(1);
+		expect(sent()[0].html).toContain(wideAddress('2'));
+		expect(sent()[0].html).not.toContain(wideAddress('1'));
+	});
+
+	it('keeps the small photo for a band with only the other tone', async () => {
+		await env.DB.prepare("DELETE FROM photos WHERE kind = 'email-sepia'").run();
+		await run(1);
+		expect(sent()[0].html).toContain(`src="${PHOTO}" width="64"`);
+		expect(sent()[0].html).not.toContain('/concerts/photos/');
+	});
+
+	it('sends the email with the small photo when the photos cannot be read', async () => {
+		const prepare = env.DB.prepare.bind(env.DB);
+		const broken = vi.spyOn(env.DB, 'prepare').mockImplementation((sql) => {
+			if (sql.includes('FROM photos')) throw new Error('invented failure');
+			return prepare(sql);
+		});
+		await run(1);
+		broken.mockRestore();
+		expect(sent()[0].html).toContain(`src="${PHOTO}"`);
+		expect(sent()[0].html).not.toContain('/concerts/photos/');
+	});
+
+	it.each(['https://elsewhere.example.com/a.jpg', '/concerts/photos/../bands', `//example.com/concerts/photos/${wideName('1')}`])(
+		'never shows the address %s',
+		(wide) => {
+			const { html } = compose('Rareș', [{ name: 'Quiet Circuit', wide, dates: [day('2027-02-05', 'Sibiu')] }]);
+			expect(html.match(/<img /g)).toHaveLength(1);
+		},
+	);
+
+	it('stays far below the size at which Gmail cuts an email, with 20 bands of 5 dates', () => {
+		const dates = [1, 2, 3, 4, 5].map((n) => day(`2027-02-0${n}`, 'Cluj-Napoca'));
+		const bands = Array.from({ length: 20 }, (_, i) => ({ name: `Invented Band ${i}`, wide: `/concerts/photos/${wideName('1')}`, shared: true, dates }));
+		const size = Buffer.byteLength(compose('Rareș', bands).html);
+		expect(size).toBeLessThan(80_000);
 	});
 });
 

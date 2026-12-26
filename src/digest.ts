@@ -7,6 +7,7 @@ import { fold } from './dates';
 import { MAX_ATTEMPTS } from './jobs';
 import type { Name } from './people';
 import { escape } from './screens';
+import { emailPhotos } from './versions';
 
 const HOUR = 60 * 60 * 1000;
 /** The hour in Romania from which the email goes out. */
@@ -19,6 +20,10 @@ const SHOWN = 5;
 const APP = 'https://raresp.net/concerts/bands';
 /** The only place from which a band's photo is loaded. */
 const PHOTOS = 'https://i.scdn.co/';
+/** A stored wide photo, which the app serves itself. */
+const WIDE = /^\/concerts\/photos\/[0-9a-f]{32}\.jpg$/;
+/** A phone shows the wide photo over its full width. Where this is ignored, it stays 200 pixels wide. */
+const NARROW = '@media (max-width:480px){.wide{max-width:100%!important;margin-right:0!important}}';
 
 const ROMANIA = /\b(romania|bucuresti|bucharest|cluj|timisoara|iasi|constanta|brasov|sibiu|craiova|galati|oradea|ploiesti|arad|pitesti|targu mures|baia mare|suceava|bacau|alba iulia|deva|hunedoara|satu mare|buzau|sighisoara|bontida)\b/;
 
@@ -31,7 +36,7 @@ export function romanianTime(time: number): { day: string; hour: number } {
 
 export type Place = { city: string; venue: string | null; url: string; seen: number };
 export type Day = { date: string; end: string | null; announced: boolean; places: Place[] };
-export type News = { name: string; photo?: string | null; shared?: boolean; dates: Day[] };
+export type News = { name: string; photo?: string | null; wide?: string; shared?: boolean; dates: Day[] };
 /** A band with dates that nobody has confirmed, and how many days they are. */
 export type Check = { id: number; name: string; count: number; shared?: boolean };
 
@@ -77,7 +82,11 @@ export function compose(to: Name, news: News[], check: Check[] = []): { subject:
 	for (const band of news) {
 		const name = `${escape(line(band.name))}${band.shared ? ` <span style="color:#F2A5B6">${HEART}</span>` : ''}`;
 		const both = band.shared ? `<div style="${muted}">You both follow them</div>` : '';
-		if (band.photo?.startsWith(PHOTOS)) {
+		if (band.wide && WIDE.test(band.wide)) {
+			// Two blocks that stand side by side where there is room, without a media query.
+			const photo = `<div class="wide" style="display:inline-block;vertical-align:middle;width:100%;max-width:200px;margin:0 12px 8px 0"><img src="${new URL(band.wide, APP).href}" width="200" height="112" alt="" style="display:block;width:100%;height:auto;background-color:#221E21"></div>`;
+			html.push(`<div style="margin-top:28px">${photo}<div style="display:inline-block;vertical-align:middle;width:100%;max-width:300px"><h2 style="margin:0;font-size:22px">${name}</h2>${both}</div></div>`);
+		} else if (band.photo?.startsWith(PHOTOS)) {
 			html.push(`<table role="presentation" cellpadding="0" cellspacing="0" style="margin-top:28px"><tr><td width="64" style="padding-right:12px"><img src="${escape(band.photo)}" width="64" height="64" alt="" style="display:block;object-fit:cover"></td><td><h2 style="margin:0;font-size:22px">${name}</h2>${both}</td></tr></table>`);
 		} else html.push(`<h2 style="margin:28px 0 0;font-size:22px">${name}</h2>${both}`);
 		text.push('', line(band.name).toUpperCase());
@@ -122,7 +131,7 @@ export function compose(to: Name, news: News[], check: Check[] = []): { subject:
 
 	return {
 		subject,
-		html: `<!doctype html><html><body style="margin:0;background-color:#161517"><div style="background-color:#161517;color:#F1E9DD;font-family:Arial,sans-serif;font-size:15px;line-height:1.5;padding:16px"><div style="max-width:560px;margin:0 auto;overflow-wrap:anywhere"><img src="${new URL(LOGO, APP).href}" width="72" height="48" alt="" style="display:block">
+		html: `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${NARROW}</style></head><body style="margin:0;background-color:#161517"><div style="background-color:#161517;color:#F1E9DD;font-family:Arial,sans-serif;font-size:15px;line-height:1.5;padding:16px"><div style="max-width:560px;margin:0 auto;overflow-wrap:anywhere"><img src="${new URL(LOGO, APP).href}" width="72" height="48" alt="" style="display:block">
 ${html.join('\n')}
 <p style="margin-top:32px;${muted}">${anchor(APP, 'Your bands in the app')}, where a band can be muted.</p></div></div></body></html>`,
 		text: [...text, '', `Your bands in the app, where a band can be muted: ${APP}`].join('\n').trim(),
@@ -223,8 +232,17 @@ async function prepareFor(env: Env, { name: to, user_id: userId, since }: Due, o
 			places: same.map((one) => ({ city: one.city, venue: one.venue, url: one.sources[0].url, seen: one.seen })),
 		}));
 		dates.push(...days.map(({ date }) => `${band.id}:${date}`));
-		return days.length ? [{ name: band.name, photo: band.photo, shared: theirs.has(band.id), dates: days }] : [];
+		return days.length ? [{ id: band.id, name: band.name, photo: band.photo, wide: undefined as string | undefined, shared: theirs.has(band.id), dates: days }] : [];
 	});
+	if (news.length) {
+		try {
+			const wide = await emailPhotos(env, news);
+			for (const band of news) band.wide = wide.get(band.id);
+		} catch (error) {
+			// The email goes out with the small photos.
+			console.log(`Reading the photos failed: ${(error as Error).name}`);
+		}
+	}
 	return news.length || check.length ? { email: compose(to, news, check), dates } : null;
 }
 

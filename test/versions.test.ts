@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import app from '../src/index';
+import { sendDigest } from '../src/digest';
 import { fetchPhotos } from '../src/photos';
 import { hash } from '../src/session';
 import { fetchHeaders, HEADER_CALLS_A_DAY, HEADERS_PER_RUN, jpegSize, MAX_UPLOAD, removePhotos, VERSIONS } from '../src/versions';
@@ -473,6 +474,25 @@ describe('the photo in the player on Home', () => {
 		expect(await point()).toEqual([0.5, 0.35, 0]);
 		expect(await todo()).toEqual([]);
 		expect(await home()).toContain(ofHeader);
+	});
+
+	it('keeps the photo of an old email while someone watches the band', async () => {
+		await band(1, { header: wide(1) });
+		await concert(1);
+		await visit();
+		const mail = vi.fn();
+		Object.assign(env, { EMAIL: { send: mail }, OWNER_EMAIL: 'owner@example.com', DIGEST_FROM_ADDRESS: 'news@example.com' });
+		vi.advanceTimersByTime(DAY / 2);
+		await env.DB.prepare('DELETE FROM emails').run();
+		await sendDigest(env);
+		const address = String(mail.mock.calls[0][0].html).match(/\/concerts(\/photos\/[0-9a-f]{32}\.jpg)/)![1];
+		await change({ x: '0.2', y: '0.9' });
+		await visit();
+		await removePhotos(env);
+		expect((await send(address, { session: '' })).status).toBe(200);
+		await send('/bands/remove', { method: 'POST', headers: { origin: ORIGIN }, body: new URLSearchParams({ id: '1' }) });
+		await removePhotos(env);
+		expect((await send(address, { session: '' })).status).toBe(404);
 	});
 
 	it('refuses a version of the old point during a change', async () => {

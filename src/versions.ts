@@ -279,29 +279,51 @@ export async function thumbnails(env: Env, ids: number[]): Promise<Map<number, {
 	return new Map([...found].filter((entry): entry is [number, { pink: string; sepia: string }] => !!entry[1].pink && !!entry[1].sepia));
 }
 
-/**
- * The player photo of each band that has one: the wanted one, or while that is made, the last finished one.
- * With it the point across, from 0 to 100, that a narrower player keeps in view.
- */
-export async function playerPhotos(env: Env, ids: number[]): Promise<Map<number, { address: string; across: number }>> {
+/** For each band and kind: the wanted version, or while that is made, the last finished one. */
+async function finished(env: Env, ids: number[], kinds: Kind[]) {
 	const { results } = await env.DB.prepare(
-		`SELECT id, photo, square, header, use_square, focus_x, focus_y, photos.name, made_from
+		`SELECT id, photo, square, header, use_square, focus_x, focus_y, kind, photos.name, made_from
 		FROM photos JOIN artists ON id = artist_id
-		WHERE artist_id IN (SELECT value FROM json_each(?)) AND kind = 'player-pink' AND stored = 1 AND gone = 0
+		WHERE artist_id IN (SELECT value FROM json_each(?1)) AND kind IN (SELECT value FROM json_each(?2)) AND stored = 1 AND gone = 0
 		ORDER BY photos.rowid`,
 	)
-		.bind(JSON.stringify(ids))
-		.all<Source & { name: string; made_from: string }>();
-	const found = new Map<number, { address: string; across: number }>();
-	const current = new Set<number>();
+		.bind(JSON.stringify(ids), JSON.stringify(kinds))
+		.all<Source & { kind: Kind; name: string; made_from: string }>();
+	const found = new Map<string, (typeof results)[number]>();
+	const current = new Set<string>();
 	for (const row of results) {
-		if (current.has(row.id)) continue;
-		// The source, then the point that it was made with.
-		const across = Math.round(Number(row.made_from.split(' ')[1]) * 100);
-		found.set(row.id, { address: `/concerts/photos/${row.name}.jpg`, across });
-		if (wanted(row).some(({ kind, from }) => kind === 'player-pink' && from === row.made_from)) current.add(row.id);
+		const key = `${row.id} ${row.kind}`;
+		if (current.has(key)) continue;
+		found.set(key, row);
+		if (wanted(row).some(({ kind, from }) => kind === row.kind && from === row.made_from)) current.add(key);
 	}
 	return found;
+}
+
+/**
+ * The player photo of each band that has one. With it the point across, from 0 to 100, that a narrower
+ * player keeps in view.
+ */
+export async function playerPhotos(env: Env, ids: number[]): Promise<Map<number, { address: string; across: number }>> {
+	const found = await finished(env, ids, ['player-pink']);
+	return new Map(
+		[...found.values()].map(({ id, name, made_from }) => {
+			// The source, then the point that it was made with.
+			const across = Math.round(Number(made_from.split(' ')[1]) * 100);
+			return [id, { address: `/concerts/photos/${name}.jpg`, across }];
+		}),
+	);
+}
+
+/** The email photo of each band that has one in its tone: pink when both watch it, else sepia. */
+export async function emailPhotos(env: Env, bands: { id: number; shared: boolean }[]): Promise<Map<number, string>> {
+	const found = await finished(env, bands.map(({ id }) => id), ['email-pink', 'email-sepia']);
+	return new Map(
+		bands.flatMap(({ id, shared }): [number, string][] => {
+			const row = found.get(`${id} email-${shared ? 'pink' : 'sepia'}`);
+			return row ? [[id, `/concerts/photos/${row.name}.jpg`]] : [];
+		}),
+	);
 }
 
 export type Crop = { square: string; header: string; use_square: number; focus_x: number; focus_y: number };

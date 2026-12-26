@@ -116,7 +116,7 @@ The original brief also includes an Equalizer and a private admin view. Use the 
 
 Send up to one digest per day when there are new dates. Use a narrow, single-column version of the app's charcoal, cream and dusty-pink design. Start with **Hello, Rareș** or **Hello, Paula** and a count of the new dates. An example subject is **3 new concert dates from your bands**.
 
-- Put the highest-priority artist first. Each artist group has a thumbnail, name, shared heart when applicable and a short summary such as **2 dates added**.
+- Put the highest-priority artist first. Each artist group has the wide photo of the band (pink when both people watch it, sepia otherwise; beside the name on a computer, above it on a phone, or a small Spotify photo until one is made), name, shared heart when applicable and a short summary such as **2 dates added**.
 - Give each date its own compact row with date, city, venue, price when known, **Tickets** when available and a visible source link. Show up to five dates per artist with a link to the full list if there are more.
 - Finish with a pink **See all concerts** button that opens the queue, plus **Mute a band** and **Pause alerts** links. Keep show details and actions readable as live text. On phones, move links below the venue when needed.
 
