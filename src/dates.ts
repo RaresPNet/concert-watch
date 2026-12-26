@@ -79,7 +79,7 @@ export const LINE_START = /(?:^|[\n\ue000])\s*(?:(?:mon|tue|wed|thu|fri|sat|sun|
 export const LINE_END = /^[\s.,]*?(?:\n|\ue000|$)/;
 const JOINT = new RegExp(`^${TO}$`);
 /** Longer ranges are whole tours or seasons, not a festival. */
-const MAX_DAYS = 14;
+export const MAX_DAYS = 14;
 
 export const iso = (year: number, month: number, day: number) =>
 	`${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;

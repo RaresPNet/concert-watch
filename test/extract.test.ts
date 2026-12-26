@@ -1,16 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import { dates, fold } from '../src/dates';
-import { extract, hasMonthFirst, textToRead } from '../src/extract';
-import { check, judge as judgeAll, paragraphsOf } from '../src/reading';
+import { extract, hasMonthFirst, namesMore, textToRead } from '../src/extract';
+import { check, fromEvents, judge as judgeAll, paragraphsOf } from '../src/reading';
 
 // Invented bands and pages. The page text is judged on 26 December 2026.
 const NOW = Date.UTC(2026, 11, 26, 12);
-const saved = (html: string) => textToRead(extract(html), '2026-12-26');
+const saved = (html: string) => textToRead(extract(html).text, '2026-12-26');
 /** What the code says of a claim about a page: null is confirmed. */
 function judge(html: string, date: string, city: string, passage: string, { band = 'Quiet Circuit', own = true, venue = '' } = {}) {
 	return check(paragraphsOf(saved(html)), { date, city, passage, venue }, { band, own, now: NOW });
 }
 const doubt = (...claim: Parameters<typeof judge>) => judge(...claim).doubt;
+const event = (fields: object) => `<script type="application/ld+json">${JSON.stringify({ '@type': 'MusicEvent', name: 'Quiet Circuit', location: { name: 'Form Space', address: { addressLocality: 'Cluj-Napoca' } }, ...fields })}</script>`;
 
 describe('a date in the text of a page', () => {
 	const read = (text: string) => dates(fold(text)).map((d) => `${d.year ?? '?'}-${d.month}-${d.day}${d.end ? ` to ${d.end}` : ''}${d.sure ? '' : ' unsure'}`);
@@ -199,7 +200,7 @@ describe('the saved text of a page', () => {
 	])('does not show the month first in %j', (text) => expect(hasMonthFirst([{ text }])).toBe(false));
 
 	it('keeps a date that can be coming when the page has the month first', () => {
-		const read = (html: string) => textToRead(extract(html), '2027-03-01');
+		const read = (html: string) => textToRead(extract(html).text, '2027-03-01');
 		expect(read('<p>04.02.2027 Cluj</p><p>10.05.2027 Sibiu</p><p>11.28.2026 Arad</p>')).toBe('04.02.2027 Cluj\n\n10.05.2027 Sibiu');
 		expect(read('<p>04.02.2027 Cluj</p><p>10.05.2027 Sibiu</p><p>28.11.2026 Arad</p>')).toBe('10.05.2027 Sibiu');
 	});
@@ -299,7 +300,7 @@ describe('a date that Claude read', () => {
 		['03.04 read the wrong way', '<p>03.04.2027 Cluj</p>', '2027-03-04', 'Cluj', '03.04.2027 Cluj'],
 		['the day a news post was written', '<article>26 Dec 2026 <p>We love Cluj!</p></article><p>1 Jan 2020</p>', '2026-12-26', 'Cluj', '26 Dec 2026 We love Cluj!'],
 		['the start of the ticket sale', '<p>Cluj: on sale from 10 Jan 2027</p>', '2027-01-10', 'Cluj', 'Cluj: on sale from 10 Jan 2027'],
-		...['reprezentație anulată', 'anulate', 'se anulează', 'amânată', 'amânate', 'se amână', 'reprogramată', 'se reprogramează', 's-a mutat la Sibiu', 'se mută la Sibiu', 'nu mai are loc', 'nu va mai avea loc', 'suspendat', 'suspendată', 'se suspendă', 'abgesagt', 'annulé', 'called off', 'canceled', 'Cancellation', 'postponed', 'rescheduled', 'has been moved to Sibiu'].map((word) => [
+		...['reprezentație anulată', 'anulate', 'se anulează', 'amânată', 'amânate', 'se amână', 'reprogramată', 'se reprogramează', 's-a mutat la Sibiu', 'se mută la Sibiu', 'nu mai are loc', 'nu va mai avea loc', 'suspendat', 'suspendată', 'se suspendă', 'abgesagt', 'annulliert', 'afgelast', 'cancelado', 'aplazado', 'annullato', 'rinviato', 'odwołany', 'odwolany', 'annulé', 'called off', 'canceled', 'Cancellation', 'postponed', 'rescheduled', 'has been moved to Sibiu'].map((word) => [
 			`a concert with "${word}" beside it`, `<p>5 Feb 2027 Cluj - ${word}</p>`, '2027-02-05', 'Cluj', '5 Feb 2027 Cluj',
 		]),
 		['a dotted date on a page that has the month first', '<p>03.04.2027 Cluj</p><p>02.13.2027 Sibiu</p>', '2027-04-03', 'Cluj', '03.04.2027 Cluj'],
@@ -394,5 +395,224 @@ describe('a date that Claude read', () => {
 		expect(doubt(html, '2027-02-05', 'Sibiu', '5 Feb 2027 Sibiu: Quiet Circuit', { own: false })).toBeNull();
 		// "byron" and "Byro" are different artists.
 		expect(doubt('<p>5 Feb 2027 Cluj: byron</p>', '2027-02-05', 'Cluj', '5 Feb 2027 Cluj: byron', { own: false, band: 'Byro' })).not.toBeNull();
+	});
+});
+
+describe('event data', () => {
+	const only = (fields: object) => extract(event(fields)).events[0];
+
+	it('gives the local date as the page has it, without a time zone shift', () => {
+		expect(only({ startDate: '2027-02-05T00:30:00+02:00' })).toMatchObject({ date: '2027-02-05', city: 'Cluj-Napoca', venue: 'Form Space', doubt: null });
+		expect(only({ startDate: '2027-02-05' })).toMatchObject({ date: '2027-02-05', end: null, doubt: null });
+		for (const time of ['T18:00:00Z', ' 18:00', 'T18:00:00.000+02:00', ' 18:00:00 UTC', ' 06:00 +0000', ' 20:00Z']) expect(only({ startDate: `2027-02-05${time}` }).doubt).toBeNull();
+	});
+
+	it('is doubtful when the time zone hides the local day', () => {
+		expect(only({ startDate: '2027-02-04T22:00:00.000Z' })).toMatchObject({ date: '2027-02-04', doubt: expect.any(String) });
+		for (const time of ['T02:00:00Z', ' 22:00:00 UTC', ' 22:00:00 +0000', 'T22:00-00:00', ' 22:00 GMT', ' 20:00 PM', ' 8 pm', 'T20:00 Mars']) expect(only({ startDate: `2027-02-05${time}` }).doubt, time).not.toBeNull();
+	});
+
+	it('is doubtful when the status is not clear', () => {
+		const status = (eventStatus: unknown, more = {}) => {
+			const { off, doubt } = only({ startDate: '2027-02-05', eventStatus, ...more });
+			return off ? 'off' : doubt ? 'doubt' : 'on';
+		};
+		for (const name of ['EventCancelled', 'https://schema.org/EventCanceled', 'schema:EventPostponed', 'cancelled']) {
+			for (const said of [name, [name], { '@id': name }, ['EventScheduled', name]]) expect(status(said), JSON.stringify(said)).toBe('off');
+		}
+		for (const said of ['EventMovedOnline', 'Tentative', ['EventScheduled', 'EventMovedOnline'], {}, 5, 'EventRescheduled']) expect(status(said), JSON.stringify(said)).toBe('doubt');
+		for (const said of [undefined, null, '', 'https://schema.org/EventScheduled', { '@id': 'EventScheduled' }]) expect(status(said), JSON.stringify(said)).toBe('on');
+		expect(status('EventRescheduled', { previousStartDate: '2026-02-05' })).toBe('on');
+	});
+
+	it('is doubtful when it takes more than two weeks', () => {
+		expect(only({ startDate: '2027-06-10', endDate: '2027-06-24' }).doubt).toBeNull();
+		expect(only({ startDate: '2027-06-10', endDate: '2027-06-25' }).doubt).toContain('two weeks');
+	});
+
+	it('is plain text, and a long value of odd signs costs nothing', () => {
+		expect(only({ startDate: '2027-02-05', name: '<b>Quiet</b> &lt;i&gt;Circuit&lt;/i&gt;', performers: [{ name: 'Soft Relay' }] })).toMatchObject({ name: 'Quiet Circuit', artists: ['Soft Relay'] });
+		const from = performance.now();
+		expect(only({ startDate: '2027-02-05', name: '<'.repeat(200_000) }).name).toHaveLength(200);
+		expect(performance.now() - from).toBeLessThan(50);
+	});
+
+	it('knows a festival from a concert that ends after midnight', () => {
+		expect(only({ startDate: '2027-06-10', endDate: '2027-06-13' }).end).toBe('2027-06-13');
+		expect(only({ startDate: '2027-06-10T21:00', endDate: '2027-06-11T03:00' }).end).toBeNull();
+		expect(only({ startDate: '2027-06-10T21:00', endDate: '2027-06-11T23:00' }).end).toBe('2027-06-11');
+	});
+
+	it('is found in graphs and lists, and one broken block does not hide the next', () => {
+		const inner = { '@type': 'https://schema.org/Event', startDate: '2027-02-05', location: [{ '@type': 'VirtualLocation' }, { address: { addressLocality: 'Sibiu' } }] };
+		const html = `<script type=application/ld+json>{oops</script><SCRIPT type="application/ld+json">${JSON.stringify({ '@graph': [{ '@type': 'MusicGroup', name: 'Quiet Circuit', event: [inner] }] })}</SCRIPT>`;
+		expect(extract(html).events).toMatchObject([{ date: '2027-02-05', city: 'Sibiu', artists: ['Quiet Circuit'] }]);
+	});
+
+	it('leaves out the festival that a concert is part of', () => {
+		const html = event({ startDate: '2027-06-11', superEvent: { '@type': 'Festival', startDate: '2027-06-10', location: { address: { addressLocality: 'Sibiu' } } } });
+		expect(extract(html).events).toHaveLength(1);
+	});
+
+	it.each([
+		['no real date', { startDate: '2027-02-31' }],
+		['another kind of event', { '@type': 'PublicationEvent', startDate: '2027-02-05' }],
+	])('is left out with %s', (_what, fields) => expect(extract(event(fields)).events).toEqual([]));
+});
+
+describe('event data as a claim', () => {
+	type Page = { own?: boolean; text?: string };
+	const read = (fields: object | object[], { own = true, text = '' }: Page = {}) => {
+		const html = [fields].flat().map((one) => event({ name: 'Quiet Circuit', startDate: '2027-02-05', ...one })).join('');
+		const { events, text: all } = extract(html + text);
+		return fromEvents(events, all, { band: 'Quiet Circuit', own, now: NOW, month_first: hasMonthFirst(all) });
+	};
+	const said = (fields: object | object[], page?: Page) => read(fields, page).coming.map((one) => one.doubt ?? 'confirmed');
+	const by = (...names: string[]) => ({ performer: names.map((name) => ({ name })) });
+
+	it('needs the band itself among those who play', () => {
+		expect(said(by('Soft Relay', 'QUIET CIRCUIT'), { own: false })).toEqual(['confirmed']);
+		expect(said({})).toEqual(['confirmed']);
+		for (const name of ['Quiet Circuit', 'A tribute to Quiet Circuit', 'Listening party: Quiet Circuit, new album']) {
+			expect(said({ name }, { own: false })).toEqual(['The page does not say that the band itself plays.']);
+		}
+		for (const own of [true, false]) {
+			expect(said({ name: 'Quiet Circuit Tribute Night', ...by('Soft Relay') }, { own })).toEqual(['The page does not say that the band itself plays.']);
+			expect(said(by('Quiet Circuit Tribute'), { own })).toEqual(['The page does not say that the band itself plays.']);
+		}
+		expect(said({ name: 'An evening', ...by('Soft Relay') })).toEqual(['The page names another artist.']);
+		expect(said({ name: 'An evening', ...by('Soft Relay') }, { own: false })).toEqual([]);
+	});
+
+	it.each(['CANCELLED: Quiet Circuit', 'Quiet Circuit - ANULAT', 'Quiet Circuit (postponed)'])('is not confirmed with the title "%s"', (name) => {
+		for (const own of [true, false]) expect(said({ name, eventStatus: 'https://schema.org/EventScheduled' }, { own })).toEqual(['The page says something else about this date.']);
+	});
+
+	it('follows the rules for every other claim', () => {
+		expect(said({ startDate: '2026-12-27' })).toEqual([expect.stringContaining('so near')]);
+		expect(said({ startDate: '2026-12-24', endDate: '2026-12-26' })).toEqual([expect.stringContaining('so near')]);
+		expect(said({ startDate: '2026-12-24', endDate: '2026-12-25' })).toEqual([]);
+		expect(said({ startDate: '2027-06-10', endDate: '2027-08-10' })).toEqual([expect.stringContaining('two weeks')]);
+		const sibiu = { location: { address: { addressLocality: 'Sibiu' } } };
+		expect(said([{}, sibiu])).toEqual(Array(2).fill('The page names several cities for this date.'));
+		expect(said([{}, { ...sibiu, ...by('Soft Relay') }])[0]).toBe('confirmed');
+	});
+
+	it.each([
+		['another day', '<p>6 February 2027, Cluj-Napoca</p>', 'does not show this date'],
+		['another month of the same day', '<p>5 March 2027, Cluj-Napoca</p>', 'does not show this date'],
+		['2 May and not 5 February', '<p>2 May, Cluj-Napoca</p>', 'does not show this date'],
+		['2 May in numbers', '<p>02.05.2027, Cluj-Napoca</p>', 'does not show this date'],
+		['another year', '<p>5 February 2028, Cluj-Napoca</p>', 'does not show this date'],
+		['another city', '<p>5 February 2027, Sibiu</p>', 'does not name this city'],
+		['a city that sounds like days of the week', '<ul><li>5 February 2027, Satu Mare</li><li>9 February 2027, Cluj-Napoca</li></ul>', 'does not name this city'],
+		['another city below the date', '<p>5 February 2027</p><p>Sibiu</p>', 'does not name this city'],
+		['other cities in a flat list', '<p>5 February 2027</p><p>Sibiu</p><p>8 February 2027</p><p>Arad</p>', 'does not name this city'],
+		['a festival around it', '<p>3 - 6 Feb 2027 Cluj</p>', 'another last day'],
+		['a longer concert', '<p>5 - 7 Feb Cluj</p>', 'another last day'],
+		['day and month the other way round', '<p>02/05/2027 Cluj</p>', 'more than one way'],
+		['a cancelled concert', '<ul><li>5 February 2027 <p>Cluj</p><p>CANCELLED</p></li><li>8 February 2027 <p>Sibiu</p></li></ul>', 'something else'],
+	])('is not confirmed when the text has %s', (_what, text, why) => {
+		expect(said({}, { text })).toEqual([expect.stringContaining(why)]);
+	});
+
+	it.each([
+		['the same', '<p>5 February 2027, Cluj-Napoca</p><p>8 February 2027, Sibiu</p>'],
+		['another spelling of the city', '<p>Fri 5 Feb, Cluj</p>'],
+		['the city below the date', '<p>Friday 5 February 2027, 20:00</p><p>Cluj</p>'],
+		['the city below the date in a flat list', '<p>Friday 5 February 2027, 20:00</p><p>Cluj</p><p>8 February 2027</p><p>Arad</p>'],
+		['a date that can also be read as this one', '<p>05/02/2027 Cluj</p>'],
+		['a month that the app does not know', '<p>5 février 2027 Cluj</p>'],
+		['only days until now', '<p>Posted on 26 Dec 2026</p><p>1 Dec 2026 Sibiu</p>'],
+		['the cancelled concert of another band', '<ul><li>5 Feb 2027 <p>Quiet Circuit</p><p>Cluj</p></li><li>5 Feb 2027 <p>Soft Relay</p><p>Cluj</p><p>cancelled</p></li></ul>'],
+	])('is confirmed when the text has %s', (_what, text) => {
+		expect(said({}, { text })).toEqual(['confirmed']);
+	});
+
+	it('has the same last day as the text', () => {
+		const fields = { endDate: '2027-02-12' };
+		expect(said(fields, { text: '<p>5 Feb 2027 Cluj</p>' })).toEqual([expect.stringContaining('another last day')]);
+		for (const text of ['<p>5 - 12 Feb 2027 Cluj</p>', '<p>5 - 12 Feb Cluj</p>', '']) expect(said(fields, { text }), text).toEqual(['confirmed']);
+	});
+
+	it('leaves each day in doubt that it does not confirm, whatever the city', () => {
+		const days = (fields: object | object[], own = true) => read(fields, { own }).doubts.map(({ from, to }) => (from === to ? from : `${from} to ${to}`));
+		const off = { eventStatus: 'EventCancelled' };
+		const noCity = { location: { name: 'Hall', address: 'Somewhere 5' } };
+		for (const fields of [off, { ...off, performer: 'Organization' }, { ...off, ...noCity }]) {
+			expect(days(fields)).toEqual(['2027-02-05']);
+			expect(days(fields, false)).toEqual(['2027-02-05']);
+		}
+		expect(days({ ...off, name: 'Soft Relay' }, false)).toEqual([]);
+		expect(days({ name: 'CANCELLED: Quiet Circuit' })).toContain('2027-02-05');
+		expect(days({ ...off, endDate: '2027-04-05' })).toEqual(['2027-02-05 to 2027-04-05']);
+		expect(days({ startDate: '2027-03-05', eventStatus: 'EventRescheduled', previousStartDate: '2027-02-05T20:00' })).toEqual(['2027-02-05']);
+		expect(days({ eventStatus: 'EventRescheduled', previousStartDate: '2027-02-05T18:00' })).toEqual([]);
+		// Doubts of any other kind, but of a whole tour only the first day.
+		expect(days(by('Quiet Circuit Trio'))).toEqual(['2027-02-05']);
+		expect(days({ ...by('Quiet Circuit Trio'), endDate: '2027-02-07' })).toEqual(['2027-02-05 to 2027-02-07']);
+		expect(days({ endDate: '2027-04-05' })).toEqual(['2027-02-05']);
+		expect(days({})).toEqual([]);
+		expect(days(noCity)).toEqual([]);
+		expect(read(noCity, { text: '<p>5 Feb 2027 Cluj</p>' }).doubts).toEqual([]);
+	});
+
+	it('is unconfirmed without a city, whatever the text has', () => {
+		const noCity = { location: { name: 'Hall', address: 'Somewhere 5' } };
+		const why = 'The page names no city beside this date.';
+		expect(read(noCity).coming).toMatchObject([{ date: '2027-02-05', city: '', venue: 'Hall', doubt: why }]);
+		expect(said([{}, noCity])).toEqual(['confirmed', why]);
+		expect(said(noCity, { text: '<p>8 Feb 2027 Cluj</p>' })).toEqual([expect.stringContaining('does not show this date')]);
+		expect(said(noCity, { text: '<p>5 Feb 2027 Cluj</p>' })).toEqual([why]);
+		// A cancelled one hides no concert of the text.
+		expect(read({ ...noCity, eventStatus: 'EventCancelled' }, { text: '<p>5 Feb 2027 Cluj</p>' }).rest).toHaveLength(1);
+	});
+
+	it('is not confirmed by a date with dots when the page has the month first', () => {
+		const why = 'The date can be read in more than one way.';
+		const text = (day: string, proof = '11.28.2026') => ({ text: `<ul><li>${day} Cluj</li><li>${proof} Arad</li></ul>` });
+		for (const day of ['05.02.2027', '02.05.2027', '05/02/2027', '05.02']) expect(said({}, text(day)), day).toEqual([why]);
+		expect(said({}, text('05.02.2027', '28.11.2026'))).toEqual(['confirmed']);
+		expect(said({}, text('5 Feb 2027'))).toEqual(['confirmed']);
+		expect(said({ startDate: '2027-02-15' }, text('15.02.2027'))).toEqual(['confirmed']);
+		// 1 December, or 12 January: the text can have a coming date that the data lacks.
+		expect(said({}, text('01.12.2027'))).toEqual([expect.stringContaining('does not show this date')]);
+		const july = { band: 'Quiet Circuit', own: true, now: Date.UTC(2027, 6, 1), month_first: true };
+		const { events, text: all } = extract(`${event({ startDate: '2027-08-06' })}<p>08.05.2027 Cluj</p>`);
+		expect(fromEvents(events, all, july).coming[0].doubt).toContain('does not show this date');
+		expect(fromEvents(events, all, { ...july, month_first: false }).coming[0].doubt).toBeNull();
+	});
+
+	it('gives a true reason', () => {
+		expect(said({ performer: 'Organization', name: 'Live at Form Space' })).toEqual(['The page does not say that the band itself plays.']);
+		expect(said({ ...by('Organization', 'Soft Relay'), name: 'Live' })).toEqual(['The page names another artist.']);
+		const nights = [{}, { startDate: '2027-02-06' }];
+		expect(said(nights, { text: '<p>5 & 6 februarie, Cluj</p>' })).toEqual([expect.stringContaining('another last day'), 'The page gives several days there.']);
+		for (const day of ['5 & 7 martie', '1 & 2 februarie', '8 - 9 februarie']) expect(said(nights[1], { text: `<p>${day}, Cluj</p>` }), day).toEqual([expect.stringContaining('does not show this date')]);
+	});
+
+	it('is not confirmed when other data calls a concert on that day cancelled', () => {
+		const sibiu = { location: { address: { addressLocality: 'Sibiu' } } };
+		expect(said([{}, { ...sibiu, eventStatus: 'EventCancelled' }])).toEqual([expect.stringContaining('cancelled or moved')]);
+		expect(said([{}, { name: 'CANCELLED: Quiet Circuit' }])[0]).toContain('cancelled or moved');
+		expect(said([{ endDate: '2027-02-07' }, { startDate: '2027-02-07', eventStatus: 'EventCancelled' }])).toEqual([expect.stringContaining('cancelled or moved')]);
+		expect(said([{}, { startDate: '2027-02-06', eventStatus: 'EventCancelled' }])).toEqual(['confirmed']);
+	});
+
+	it('hides from Claude only what it says is cancelled', () => {
+		const text = '<p>5 Feb 2027 Cluj</p><p>5 Feb 2027 Sibiu</p><p>5 mars 2027 Cluj</p><p>5 - 7 Feb 2027 Cluj</p>';
+		const rest = (fields: object, own = true) => read({ eventStatus: 'EventCancelled', ...fields }, { own, text }).rest.map((one) => one.text);
+		expect(rest({})).toEqual(['5 Feb 2027 Sibiu', '5 mars 2027 Cluj', '5 - 7 Feb 2027 Cluj']);
+		expect(rest(by('Soft Relay'))).toHaveLength(4);
+		expect(rest({}, false)).toHaveLength(4);
+	});
+
+	it('leaves to Claude what the text has besides', () => {
+		const more = (text: string, day = '2026-12-26', monthFirst = false) => namesMore(extract(text).text, ['2027-02-05'], day, monthFirst);
+		for (const text of ['<ul><li>5 Feb 2027 Cluj</li><li>1 Dec 2026 Sibiu</li></ul><h2>Tour 2027</h2>', '<p>5 Feb Cluj</p>']) expect(more(text), text).toBe(false);
+		for (const text of ['<p>8 Feb 2027 Sibiu</p>', '<p>5 février 2027 Cluj</p>', '<div><h3>February 2027</h3></div><p>8 – Sibiu</p>', '<p>2027年2月8日</p>']) expect(more(text), text).toBe(true);
+		// 2 April, or 4 February.
+		expect(more('<p>04.02.2027 Sibiu</p>', '2027-03-01')).toBe(false);
+		expect(more('<p>04.02.2027 Sibiu</p>', '2027-03-01', true)).toBe(true);
 	});
 });

@@ -1,7 +1,27 @@
-// What a page says about concerts: its text in paragraphs. Each date is in a paragraph with only what the
-// page's structure ties to it, so that a city can never slip to the next concert.
+// What a page says about concerts: its event data, and its text in paragraphs. Each date is in a paragraph
+// with only what the page's structure ties to it, so that a city can never slip to the next concert.
 
-import { APART, dates, fold, iso, isMonth, LINE_END, LINE_START, type Found } from './dates';
+import { APART, dates, fold, isDay, isMonth, iso, LINE_END, LINE_START, MAX_DAYS, type Found } from './dates';
+
+/** One concert in a page's event data (JSON-LD), of any artist. */
+export type EventData = {
+	date: string;
+	end: string | null;
+	/** The day that it was moved from. */
+	previous: string | null;
+	/** Empty when the data names none. */
+	city: string;
+	venue: string | null;
+	/** The title of the event. */
+	name: string;
+	/** Who plays, as far as the page says. */
+	artists: string[];
+	/** Cancelled, or postponed without a new date. */
+	off: boolean;
+	/** Why the date is uncertain. */
+	doubt: string | null;
+	passage: string;
+};
 
 /** The paragraphs of a page, with their dates. */
 export type Paragraph = { text: string; dates: Found[] };
@@ -60,9 +80,10 @@ type Piece = { text: string; gap: number; line: boolean; rank?: number; depth?: 
 /** Whether a character can be part of a tag's name. Numbers, because a page can have a hundred thousand tags. */
 const isNamed = (code: number) => (code > 96 && code < 123) || (code > 47 && code < 58) || (code > 64 && code < 91) || code === 45;
 
-/** Splits a page into its pieces of text. `broken` is when tags do not match. */
-function scan(html: string): { pieces: Piece[]; broken: boolean } {
+/** Splits a page into its pieces of text and its event data. `broken` is when tags do not match. */
+function scan(html: string): { pieces: Piece[]; data: string[]; broken: boolean } {
 	const pieces: Piece[] = [];
+	const data: string[] = [];
 	const open: Tag[] = [];
 	let broken = false;
 	let lower: string | undefined;
@@ -105,6 +126,7 @@ function scan(html: string): { pieces: Piece[]; broken: boolean } {
 			at = next + 1;
 			continue;
 		}
+		const attributes = end;
 		for (; end < html.length; end++) {
 			const sign = html.charCodeAt(end);
 			if (sign === 62) break;
@@ -134,6 +156,7 @@ function scan(html: string): { pieces: Piece[]; broken: boolean } {
 			let stop = html.indexOf(`</${name}`, at);
 			if (stop < 0) stop = (lower ??= html.toLowerCase()).indexOf(`</${name}`, at);
 			if (stop < 0) stop = html.length;
+			if (name === 'script' && /application\/ld\+json/i.test(html.slice(attributes, end))) data.push(html.slice(at, stop));
 			at = html.indexOf('>', stop) + 1 || html.length;
 		} else if (!tag.empty) {
 			if (tag.ends) {
@@ -145,7 +168,7 @@ function scan(html: string): { pieces: Piece[]; broken: boolean } {
 			open.push(tag);
 		}
 	}
-	return { pieces, broken: broken || open.some((left) => !left.optional) };
+	return { pieces, data, broken: broken || open.some((left) => !left.optional) };
 }
 
 /** The most pieces of text beside a date, and beside the only date of a page. */
@@ -351,9 +374,17 @@ function paragraphs(pieces: Piece[], broken: boolean): Paragraph[] {
 
 const same = (a: Found, b: Found) => a.month === b.month && a.day === b.day && (a.year === b.year || !a.year || !b.year);
 
-export function extract(html: string): Paragraph[] {
-	const { pieces, broken } = scan(html);
-	return paragraphs(pieces, broken);
+export function extract(html: string): { events: EventData[]; text: Paragraph[] } {
+	const { pieces, data, broken } = scan(html);
+	const events: EventData[] = [];
+	for (const block of data) {
+		try {
+			walk(JSON.parse(block), null, events);
+		} catch {
+			// Not JSON, or nested without end. The text of the page is still there.
+		}
+	}
+	return { events, text: paragraphs(pieces, broken) };
 }
 
 /** A day that cannot be a month, after a number that can: 02.13.2027, 02.13-14.2027, 02.13-03.05.2027 and 02.13.27. */
@@ -434,4 +465,83 @@ export function textToRead(all: Paragraph[], today: string, monthFirst = hasMont
 		text += (text && '\n\n') + one.text;
 	}
 	return text;
+}
+
+/** Whether a date on a page is this day, as far as the page says. */
+export const isOn = ({ year, month, day }: Found, date: string) => iso(year ?? Number(date.slice(0, 4)), month, day) === date;
+
+/** Whether the text can hold a coming date that is not among these days. */
+export const namesMore = (all: Paragraph[], days: string[], today: string, monthFirst: boolean) =>
+	all.some((one) => {
+		const coming = one.dates.filter((date) => !over(date, today, monthFirst));
+		if (coming.length) return coming.some((date) => !days.some((day) => isOn(date, day)));
+		// A year alone, as in "Tour 2027", is no date.
+		return worth(one, today, monthFirst).date && (/\d/.test(one.text.replace(YEARS, '')) || fold(one.text).split('\n').some(hasMonth));
+	});
+
+const EVENTS = new Set(['Event', 'MusicEvent', 'Festival', 'TheaterEvent', 'SocialEvent']);
+const ARTISTS = new Set(['MusicGroup', 'Person', 'PerformingGroup', 'Organization']);
+type Data = Record<string, unknown>;
+const plain = (value: unknown) => (typeof value === 'string' ? decode(value.slice(0, 1000)).replace(/(?:<[^<>]*>|\s)+/g, ' ').trim().slice(0, 200) : '');
+const list = (value: unknown): Data[] => [value].flat().filter((one): one is Data => typeof one === 'object' && one !== null);
+
+/** Looks for events at any depth. `artist` is whose page or list this part is. */
+function walk(node: unknown, artist: string | null, events: EventData[]): void {
+	if (Array.isArray(node)) return node.forEach((one) => walk(one, artist, events));
+	if (typeof node !== 'object' || node === null) return;
+	const data = node as Data;
+	const types = [data['@type']].flat().map((type) => String(type).replace(/^.*[/:]/, ''));
+	if (types.some((type) => EVENTS.has(type))) events.push(...eventOf(data, artist));
+	const inside = types.some((type) => ARTISTS.has(type)) ? plain(data.name) : artist;
+	// The festival that a concert is part of is not a concert of its own.
+	for (const [key, value] of Object.entries(data)) if (key !== 'superEvent') walk(value, inside, events);
+}
+
+/** The time after a day. Whatever follows it is not understood. */
+const TIME = /^[T ](\d\d):?\d\d(?::?\d\d(?:[.,]\d+)?)?(?: ?(?:(Z|UTC|GMT|[+-]00(?::?00)?)|[+-]\d\d(?::?\d\d)?))?$/i;
+
+/** What the event data says about whether the concert takes place. */
+function statusOf(data: Data): { off: boolean; clear: boolean } {
+	const all = [data.eventStatus].flat().filter((one) => one !== undefined && one !== null && one !== '');
+	const names = all.map((one) => plain(typeof one === 'string' ? one : ((one as Data)['@id'] ?? (one as Data).name)).replace(/^.*[/:]/, ''));
+	return {
+		off: names.some((name) => /^(event)?(cancell?ed|postponed)$/i.test(name)),
+		// One that was moved says from when, or the date can be the old one.
+		clear: names.every((name) => /^eventscheduled$/i.test(name) || (/^eventrescheduled$/i.test(name) && plain(data.previousStartDate) !== '')),
+	};
+}
+
+function eventOf(data: Data, artist: string | null): EventData[] {
+	const start = plain(data.startDate);
+	const date = start.slice(0, 10);
+	const places = list(data.location);
+	const place = places.find((one) => list(one.address).length) ?? places[0];
+	const city = plain(list(place?.address)[0]?.addressLocality);
+	if (!/^20\d\d-\d\d-\d\d$/.test(date) || !isDay(date)) return [];
+	const [time, hour, utc] = TIME.exec(start.slice(10)) ?? [];
+	const [, last, until] = /^(20\d\d-\d\d-\d\d)(?:[T ](\d\d))?/.exec(plain(data.endDate)) ?? [];
+	const days = last && isDay(last) ? (Date.parse(last) - Date.parse(date)) / 86_400_000 : 0;
+	const overnight = days === 1 && until !== undefined && Number(until) < 12;
+	const venue = plain(place?.name) || null;
+	const name = plain(data.name);
+	const { off, clear } = statusOf(data);
+	let doubt: string | null = null;
+	if (!clear) doubt = 'The page does not say clearly that this concert takes place.';
+	else if (start.length > 10 && !time) doubt = 'The app could not read the time that the page gives, so the day can be another one.';
+	else if (utc && (Number(hour) < 6 || Number(hour) > 20)) doubt = 'The page gives the time in another time zone, so the day can be the one before or after.';
+	else if (days > MAX_DAYS) doubt = 'The page gives more than two weeks for it, so it is not one concert.';
+	return [
+		{
+			date,
+			end: days > 0 && !overnight ? last : null,
+			previous: plain(data.previousStartDate).slice(0, 10) || null,
+			city,
+			venue,
+			name,
+			artists: [...[data.performer, data.performers].flat().map((one) => plain(typeof one === 'string' ? one : list(one)[0]?.name)), artist ?? ''].filter(Boolean),
+			off,
+			doubt,
+			passage: [name, start, venue, city].filter(Boolean).join(', '),
+		},
+	];
 }

@@ -1,15 +1,17 @@
 // The concerts of the bands: opening approved pages one after another, and what the pages say together.
 
-import { extract, hasMonthFirst, textToRead } from './extract';
 import { fold } from './dates';
+import { extract, hasMonthFirst, namesMore, textToRead, type Paragraph } from './extract';
 import { MAX_ATTEMPTS } from './jobs';
-import { dayOf, type Input } from './reading';
+import { dayOf, fromEvents, save, type Input } from './reading';
 import { approvedPages, type ApprovedPage } from './sources';
 import { openPage } from './web';
 
 /** Longer pages are cut. Mostly they are long because of their scripts, which cost little to skip. */
 const MAX_BYTES = 2_000_000;
 const HOUR = 60 * 60 * 1000;
+/** A page with scripts and less text than this, in characters, shows its content only in a browser. */
+const MIN_TEXT = 200;
 
 /** A page of the band itself. Any other page can list concerts of other bands too. */
 const isOwn = ({ kind }: ApprovedPage) => kind === 'official_site' || kind === 'tour_page';
@@ -46,32 +48,60 @@ async function readPage(env: Env, page: ApprovedPage, now: number): Promise<D1Pr
 	if (opened !== 'opened') return [env.DB.prepare("UPDATE readings SET state = 'unopened' WHERE source_id = ?").bind(page.source_id)];
 
 	const today = dayOf(now);
-	const all = extract(html);
-	const month_first = hasMonthFirst(all);
-	const text = textToRead(all, today, month_first);
-	const input: Input = {
-		source_id: page.source_id,
-		artist_id: page.artist_id,
-		artist: page.name,
-		page: page.url,
-		own_page: isOwn(page),
-		today,
-		read_at: now,
-		month_first,
-		text,
-	};
-	return [
-		...(text ? [env.DB.prepare("INSERT INTO jobs (type, input) VALUES ('read_page', ?)").bind(JSON.stringify(input))] : []),
+	const { events, text: paragraphs } = extract(html);
+	const own = isOwn(page);
+	const month_first = hasMonthFirst(paragraphs);
+	const { coming, doubts, rest } = fromEvents(events, paragraphs, { band: page.name, own, now, month_first });
+	const text = textToRead(rest, today, month_first);
+	// Event data can hold only some of the concerts, or be uncertain. Then Claude reads the text too.
+	const claude = text !== '' && (!coming.length || coming.some((one) => one.doubt) || namesMore(rest, coming.map((one) => one.date), today, month_first));
+	// Beside a page that shows nothing, data about the past alone says nothing about the coming dates.
+	const silent = isBlind(html, paragraphs) && events.every((one) => (one.end ?? one.date) < today);
+	const known = events.length > 0 && !silent;
+	const state = claude ? 'claude' : known ? 'code' : 'empty';
+
+	const statements = known ? save(env, { ...page, read_at: now }, coming, !claude) : [];
+	if (state === 'empty' && !silent) statements.push(...doubtAll(env, page.source_id, now));
+	if (claude) {
+		const input: Input = {
+			source_id: page.source_id,
+			artist_id: page.artist_id,
+			artist: page.name,
+			page: page.url,
+			own_page: own,
+			today,
+			read_at: now,
+			month_first,
+			text,
+			...(doubts.length && { doubts }),
+		};
+		statements.push(env.DB.prepare("INSERT INTO jobs (type, input) VALUES ('read_page', ?)").bind(JSON.stringify(input)));
+	}
+	statements.push(
 		env.DB.prepare(
-			`UPDATE readings SET state = ?2, tries = 0, again_at = NULL, opened_at = ?3, text = ?4,
-				job_id = ${text ? 'last_insert_rowid()' : 'NULL'} WHERE source_id = ?1`,
-		).bind(page.source_id, text ? 'claude' : 'empty', now, text),
-	];
+			`UPDATE readings SET state = ?2, tries = 0, again_at = NULL, opened_at = ?3, events = ?4, text = ?5,
+				job_id = ${claude ? 'last_insert_rowid()' : 'NULL'} WHERE source_id = ?1`,
+		).bind(page.source_id, state, now, events.length ? JSON.stringify(events) : null, text),
+	);
+	return statements;
 }
+
+/** Whether a page seems to load what it shows with a script. Then it says nothing about the dates that it had. */
+const isBlind = (html: string, text: Paragraph[]) =>
+	/<script(?![^>]*ld\+json)/i.test(html) && text.reduce((sum, one) => sum + one.text.length, 0) < MIN_TEXT;
+
+/** A page that had dates and now has none: they are not hidden, because nobody would notice, but no longer sure. */
+const doubtAll = (env: Env, source: number, now: number) => [
+	env.DB.prepare(
+		`UPDATE evidence SET read_at = ?2, doubt = 'The page gave this date before, and gives no dates any more.'
+		WHERE source_id = ?1 AND read_at >= (SELECT coalesce(read_at, 0) FROM readings WHERE source_id = ?1)`,
+	).bind(source, now),
+	env.DB.prepare('UPDATE readings SET read_at = ?2 WHERE source_id = ?1').bind(source, now),
+];
 
 /** How far the reading of one page has come. */
 export type Progress = {
-	state: 'trying' | 'unopened' | 'empty' | 'claude';
+	state: 'trying' | 'unopened' | 'empty' | 'code' | 'claude';
 	again_at: number | null;
 	opened_at: number | null;
 	read_at: number | null;
@@ -100,7 +130,10 @@ export type Concert = {
 	/** Empty when no page names it. */
 	city: string;
 	venue: string | null;
-	/** Why code did not confirm it. Null is confirmed. */
+	status: 'confirmed' | 'unconfirmed' | 'dismissed';
+	/** A person decided this, not code. */
+	decided: boolean;
+	/** Why code did not confirm it. */
 	doubt: string | null;
 	passage: string;
 	/** The approved pages that confirm the date, or, when none does, those that list it. Never none. */
@@ -109,24 +142,25 @@ export type Concert = {
 	listed: number[];
 };
 
-type Row = Omit<Concert, 'end' | 'sources' | 'listed'> & Concert['sources'][number] & { end_date: string | null };
+type Row = Omit<Concert, 'end' | 'status' | 'decided' | 'sources' | 'listed'> & Concert['sources'][number] & { end_date: string | null; decided: number | null };
 
 /** The coming concerts of each band, by date. Only what an approved page lists in its newest reading. */
 export async function concerts(env: Env): Promise<Map<number, Concert[]>> {
 	const { results } = await env.DB.prepare(
-		`SELECT events.id, events.artist_id, date, source_id, url, evidence.read_at, city, venue, end_date, passage, doubt
+		`SELECT events.id, events.artist_id, date, decided, source_id, url, evidence.read_at, city, venue, end_date, passage, doubt
 		FROM events JOIN evidence ON event_id = events.id JOIN readings USING (source_id) JOIN sources ON sources.id = source_id
-		WHERE sources.approved = 1 AND evidence.read_at = readings.read_at AND coalesce(end_date, date) >= ?
+		WHERE sources.approved = 1 AND evidence.read_at >= coalesce(readings.read_at, 0) AND coalesce(end_date, date) >= ?
 		ORDER BY date, events.id, doubt IS NOT NULL, source_id`,
 	)
 		.bind(dayOf(Date.now()))
 		.all<Row>();
 	const byId = new Map<number, Concert>();
-	for (const { end_date, source_id, url, read_at, ...row } of results) {
+	for (const { decided, end_date, source_id, url, read_at, ...row } of results) {
 		// The first page is one that confirms the date, if any does, and says where the concert is.
 		const known = byId.get(row.id);
 		if (!known) {
-			byId.set(row.id, { ...row, end: end_date, sources: [{ source_id, url, read_at }], listed: [source_id] });
+			const status = decided === 0 ? 'dismissed' : decided === 1 || row.doubt === null ? 'confirmed' : 'unconfirmed';
+			byId.set(row.id, { ...row, end: end_date, status, decided: decided === 0 || (decided === 1 && row.doubt !== null), sources: [{ source_id, url, read_at }], listed: [source_id] });
 			continue;
 		}
 		known.listed.push(source_id);
@@ -134,16 +168,37 @@ export async function concerts(env: Env): Promise<Map<number, Concert[]>> {
 	}
 	const bands = Map.groupBy(byId.values(), (concert) => concert.artist_id);
 	for (const [id, all] of bands) {
-		// One page may name the city that another leaves out.
+		// One page may name the city that another leaves out. What a person decided stays as it is.
 		const known = (one: Concert) => all.find((other) => other.city && one.venue && other.venue && other.date === one.date && fold(other.venue) === fold(one.venue));
 		bands.set(
 			id,
 			all.filter((one) => {
-				const same = one.city ? undefined : known(one);
+				const same = one.city || one.decided ? undefined : known(one);
 				same?.listed.push(...one.listed);
 				return !same;
 			}),
 		);
 	}
 	return bands;
+}
+
+/** What a person can say about a date. "Put back" leaves it to code again. */
+const DECISIONS = new Map([['confirm-date', 1], ['dismiss-date', 0], ['put-back', null]]);
+
+/** Saves what a person says about a date, or that a page is to be read again. False when nothing changed. */
+export async function decideConcert(env: Env, userId: string, form: FormData): Promise<boolean> {
+	const watched = 'artist_id IN (SELECT artist_id FROM watches WHERE user_id = ?2)';
+	const action = String(form.get('do'));
+	let statement: D1PreparedStatement;
+	if (action === 'read-again') {
+		statement = env.DB.prepare(
+			`UPDATE readings SET tries = 0, again_at = ?3 WHERE source_id = (SELECT id FROM sources WHERE id = ?1 AND ${watched})
+				AND NOT EXISTS (SELECT 1 FROM jobs WHERE jobs.id = job_id AND finished_at IS NULL AND (attempts < ${MAX_ATTEMPTS} OR expires_at > ?3))`,
+		).bind(Number(form.get('source')), userId, Date.now());
+	} else {
+		const decided = DECISIONS.get(action);
+		if (decided === undefined) return false;
+		statement = env.DB.prepare(`UPDATE events SET decided = ?3 WHERE id = ?1 AND ${watched}`).bind(Number(form.get('event')), userId, decided);
+	}
+	return (await statement.run()).meta.changes > 0;
 }
