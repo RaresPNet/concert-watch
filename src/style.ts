@@ -117,6 +117,10 @@ input[type=search], input[type=url], #add input {
 	padding: 12px 0;
 	cursor: pointer;
 }
+/* An open row has its panel below, so the row's height alone would leave the photo no space. */
+.removable .who {
+	padding-block: 6px;
+}
 .who:has(input) {
 	gap: 16px;
 }

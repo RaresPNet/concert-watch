@@ -136,8 +136,8 @@ all.addEventListener('click', () => {
 	count();
 });
 list.addEventListener('change', count);
-// Enter on a box or a slider must not send the form.
-list.addEventListener('keydown', (event) => event.key === 'Enter' && event.preventDefault());
+// Enter on a box or a slider must not send the form. On a link it opens the link.
+list.addEventListener('keydown', (event) => event.key === 'Enter' && !event.target.matches('a') && event.preventDefault());
 
 function tick(row) {
 	row.querySelector('input[type=checkbox]').checked = true;
