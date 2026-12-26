@@ -11,6 +11,15 @@ Settings in `wrangler.jsonc` and database migrations are recorded by git and are
 | 2026-12-25 | Dropped all v1 tables from the database `concert-watch`. v2 reuses the empty database. | `wrangler d1` |
 | 2026-12-25 | Removed the v1 Worker's daily schedule. The v1 Worker stays online until the first v2 deploy replaces it. | `wrangler triggers deploy` |
 
+## Headless browser
+
+The binding `BROWSER` in `wrangler.jsonc` lets the Worker open a page in Browser Run, Cloudflare's headless browser (once called Browser Rendering). It is used for pages whose text has no coming date, because their list can come from a script. Read in the documentation on 2026-12-26:
+
+- **Cost:** none on the free plan. It has [10 minutes of browser time a day](https://developers.cloudflare.com/browser-run/limits/) and [no price for more](https://developers.cloudflare.com/browser-run/pricing/): after that, Cloudflare answers with status 429 until the next day in UTC. On the paid plan, more than 10 hours a month would cost money.
+- **The app's own limits:** 6 minutes a day in all, 20 seconds for one call and 3 calls a day for one page. They are in `src/browser.ts`. Each call is a row in the table `browser_calls`, written before the call starts. The 10 minutes are for the whole account, so other projects can use them up too.
+- **What it may load:** only addresses that a normal fetch may open, checked by a pattern on each address. The documentation does not say whether Browser Run refuses a public name that leads to a private address.
+- **Setup:** [no API token is needed for the binding](https://developers.cloudflare.com/browser-run/quick-actions/), and the documentation names no switch in the dashboard.
+
 ## What v2 reuses
 
 - the Worker, database, image storage and email binding named in `wrangler.jsonc`

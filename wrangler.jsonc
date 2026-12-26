@@ -37,6 +37,10 @@
 			"bucket_name": "concert-watch-images",
 		},
 	],
+	// Opens the pages that load their dates with a script. See src/browser.ts for the app's own limits.
+	"browser": {
+		"binding": "BROWSER",
+	},
 	"send_email": [
 		{
 			"name": "EMAIL",

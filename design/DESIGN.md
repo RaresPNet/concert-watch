@@ -70,7 +70,7 @@ After approval, the first check records dates that are already announced. They a
 
 Each approved source is checked on the schedule set by the artist's volume (section 4). An artist watched by both people is checked once, at the louder of the two volumes.
 
-1. Ask the site whether the page changed, when it supports that. If so, or if it cannot say, fetch the page. Use a headless browser only for sources marked as needing one.
+1. Ask the site whether the page changed, when it supports that. If so, or if it cannot say, fetch the page. Use a headless browser only when the text of the page has no coming date.
 2. Extract the relevant content: structured event data if present, otherwise the readable text of the tour section.
 3. Compare it with the last version. If nothing changed, stop.
 4. If structured data changed, code reads the dates.
@@ -199,7 +199,7 @@ Phase 2 adds a rough total cost per date and a "Plan this trip" button. The emai
 | Images, saved page text | R2 |
 | Sign-in | Cloudflare Access |
 | Email sending | Cloudflare, to the two verified addresses only |
-| Pages needing JavaScript | Cloudflare headless browser |
+| Pages needing JavaScript | Cloudflare Browser Run, the headless browser |
 | Research, reading, email copy | Claude scheduled task, on the existing subscription |
 
 **No Anthropic API key in phase 1.** Nothing in the app can create a Claude API bill.
@@ -237,7 +237,7 @@ Cloudflare Access would block these, so they need their own rules:
 |---|---|---|
 | 50 outgoing calls per run | 100 artists do not fit in one run | Check a few artists per hourly run |
 | 10 ms processing per request | Parsing large pages may fail | Measure in milestone 1 |
-| 10 min of headless browser a day | About 60 pages at 10 s each | Use only where needed |
+| 10 min of headless browser a day | About 60 pages at 10 s each | Use only where needed, and stop at 6 min |
 
 If milestone 1 shows that parsing does not fit, move to the $5 plan instead of designing around it.
 

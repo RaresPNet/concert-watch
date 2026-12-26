@@ -1,7 +1,8 @@
 // The concerts of the bands: opening approved pages one after another, and what the pages say together.
 
+import { render, type NoAnswer } from './browser';
 import { fold } from './dates';
-import { extract, hasMonthFirst, namesMore, textToRead, yearDoubts, type Paragraph } from './extract';
+import { extract, hasMonthFirst, namesMore, showsDay, textToRead, yearDoubts, type Paragraph } from './extract';
 import { MAX_ATTEMPTS } from './jobs';
 import { dayOf, fromEvents, save, type Input } from './reading';
 import { approvedPages, type ApprovedPage } from './sources';
@@ -10,7 +11,7 @@ import { openPage } from './web';
 /** Longer pages are cut. Mostly they are long because of their scripts, which cost little to skip. */
 const MAX_BYTES = 2_000_000;
 const HOUR = 60 * 60 * 1000;
-/** A page with scripts and less text than this, in characters, shows its content only in a browser. */
+/** A page with scripts and less text than this, in characters, may not have loaded all of it. */
 const MIN_TEXT = 200;
 
 /** A page of the band itself. Any other page can list concerts of other bands too. */
@@ -18,7 +19,8 @@ const isOwn = ({ kind }: ApprovedPage) => kind === 'official_site' || kind === '
 
 /**
  * Reads the next approved page that has not been read. One each minute, because one long page can take
- * all the computing time of a run. A page that fails is tried again after an hour and after a day.
+ * all the computing time of a run. A page that fails is tried again after an hour and after a day. A page
+ * whose text has no coming date is only marked by its run, and the next run opens it in the browser.
  */
 export async function readPages(env: Env): Promise<void> {
 	const pages = await approvedPages(env);
@@ -31,38 +33,55 @@ export async function readPages(env: Env): Promise<void> {
 	const page = pages.find((one) => !done.has(one.source_id));
 	if (!page) return;
 	// Noted first: a run that is stopped half way counts as a try, and two runs never open the same page.
-	const { meta } = await env.DB.prepare(
+	const claimed = await env.DB.prepare(
 		`INSERT INTO readings (source_id, state, again_at) VALUES (?1, 'trying', ?2)
 		ON CONFLICT (source_id) DO UPDATE SET state = 'trying', tries = tries + 1,
-			again_at = CASE tries WHEN 0 THEN ?2 WHEN 1 THEN ?3 END WHERE again_at <= ?4`,
+			again_at = CASE tries WHEN 0 THEN ?2 WHEN 1 THEN ?3 END, browser = CASE browser WHEN 1 THEN 2 ELSE 0 END WHERE again_at <= ?4
+		RETURNING browser, again_at`,
 	)
 		.bind(page.source_id, now + HOUR, now + 24 * HOUR, now)
-		.run();
-	if (meta.changes) await env.DB.batch(await readPage(env, page, now));
+		.first<{ browser: number; again_at: number | null }>();
+	if (claimed) await env.DB.batch(await readPage(env, page, now, claimed.browser === 2, claimed.again_at === null));
 }
 
 /** Opens one page, and says what to save. */
-async function readPage(env: Env, page: ApprovedPage, now: number): Promise<D1PreparedStatement[]> {
+async function readPage(env: Env, page: ApprovedPage, now: number, browser: boolean, last: boolean): Promise<D1PreparedStatement[]> {
+	// The try is already noted. The next one begins with the text again, because it can have dates by then.
+	const failed = (state: 'unopened' | 'missing' | NoAnswer) => [env.DB.prepare('UPDATE readings SET state = ?2 WHERE source_id = ?1').bind(page.source_id, state)];
+	/** Not a failure, so it does not count as a try. */
+	const later = (state: 'browser' | NoAnswer, at: number) => [
+		env.DB.prepare('UPDATE readings SET state = ?2, browser = ?3, again_at = ?4, tries = max(tries - 1, 0) WHERE source_id = ?1').bind(page.source_id, state, Number(state === 'browser'), at),
+	];
 	let html = '';
-	const opened = await openPage(page.url, (text) => (html = text), MAX_BYTES);
-	if (opened !== 'opened') return [env.DB.prepare("UPDATE readings SET state = 'unopened' WHERE source_id = ?").bind(page.source_id)];
+	let answered = true;
+	if (browser) {
+		const answer = await render(env, page.source_id, page.url, now);
+		if (answer === 'unrendered') return failed(answer);
+		if (typeof answer === 'string') return later(answer, nextDay(now));
+		({ html, answered } = answer);
+	} else if ((await openPage(page.url, (text) => (html = text), MAX_BYTES)) !== 'opened') return failed('unopened');
 
 	const today = dayOf(now);
 	const { events, text: paragraphs } = extract(html, today);
 	const own = isOwn(page);
 	const month_first = hasMonthFirst(paragraphs);
+	if (!events.some((one) => (one.end ?? one.date) >= today) && !showsDay(paragraphs, today, month_first)) {
+		if (!browser) return later('browser', now);
+		if (!answered) return failed('unrendered');
+		// A list that did not load looks like one that is empty. So the dates stay until the last try.
+		if (!last && (await hasDates(env, page.source_id, today))) return failed('missing');
+		const state = mayLack(html, paragraphs, today) ? 'bare' : 'empty';
+		return [
+			...doubtAll(env, page.source_id, now),
+			env.DB.prepare('UPDATE readings SET state = ?2, tries = 0, again_at = NULL, opened_at = ?3, events = NULL, text = NULL, job_id = NULL WHERE source_id = ?1').bind(page.source_id, state, now),
+		];
+	}
 	const { coming, doubts: ofEvents, rest } = fromEvents(events, paragraphs, { band: page.name, own, now, month_first });
 	const doubts = [...ofEvents, ...yearDoubts(paragraphs)];
 	const text = textToRead(rest, today, month_first);
 	// Event data can hold only some of the concerts, or be uncertain. Then Claude reads the text too.
 	const claude = text !== '' && (!coming.length || coming.some((one) => one.doubt) || namesMore(rest, coming.map((one) => one.date), today, month_first));
-	// Beside a page that shows nothing, data about the past alone says nothing about the coming dates.
-	const silent = isBlind(html, paragraphs) && events.every((one) => (one.end ?? one.date) < today);
-	const known = events.length > 0 && !silent;
-	const state = claude ? 'claude' : known ? 'code' : 'empty';
-
-	const statements = known ? save(env, { ...page, read_at: now }, coming, !claude) : [];
-	if (state === 'empty' && !silent) statements.push(...doubtAll(env, page.source_id, now));
+	const statements = events.length ? save(env, { ...page, read_at: now }, coming, !claude) : [];
 	if (claude) {
 		const input: Input = {
 			source_id: page.source_id,
@@ -82,14 +101,26 @@ async function readPage(env: Env, page: ApprovedPage, now: number): Promise<D1Pr
 		env.DB.prepare(
 			`UPDATE readings SET state = ?2, tries = 0, again_at = NULL, opened_at = ?3, events = ?4, text = ?5,
 				job_id = ${claude ? 'last_insert_rowid()' : 'NULL'} WHERE source_id = ?1`,
-		).bind(page.source_id, state, now, events.length ? JSON.stringify(events) : null, text),
+		).bind(page.source_id, claude ? 'claude' : 'code', now, events.length ? JSON.stringify(events) : null, text),
 	);
 	return statements;
 }
 
-/** Whether a page seems to load what it shows with a script. Then it says nothing about the dates that it had. */
-const isBlind = (html: string, text: Paragraph[]) =>
-	/<script(?![^>]*ld\+json)/i.test(html) && text.reduce((sum, one) => sum + one.text.length, 0) < MIN_TEXT;
+/** A little after the start of the next day in UTC, when Cloudflare counts the browser time afresh. */
+const nextDay = (now: number) => Date.parse(dayOf(now)) + 24 * HOUR + HOUR / 12;
+
+/** Whether a page without dates may have a list that did not load: it shows next to nothing, or a heading like "Live dates 2027". */
+const mayLack = (html: string, text: Paragraph[], today: string) =>
+	/<script(?![^>]*ld\+json)/i.test(html) && (text.reduce((sum, one) => sum + one.text.length, 0) < MIN_TEXT || textToRead(text, today) !== '');
+
+/** Whether the newest complete reading of a page gave a coming date. */
+const hasDates = async (env: Env, source: number, today: string) =>
+	(await env.DB.prepare(
+		`SELECT 1 FROM evidence JOIN events ON events.id = event_id WHERE source_id = ?1 AND coalesce(end_date, date) >= ?2
+			AND evidence.read_at >= (SELECT coalesce(read_at, 0) FROM readings WHERE source_id = ?1) LIMIT 1`,
+	)
+		.bind(source, today)
+		.first()) !== null;
 
 /** A page that had dates and now has none: they are not hidden, because nobody would notice, but no longer sure. */
 const doubtAll = (env: Env, source: number, now: number) => [
@@ -102,7 +133,9 @@ const doubtAll = (env: Env, source: number, now: number) => [
 
 /** How far the reading of one page has come. */
 export type Progress = {
-	state: 'trying' | 'unopened' | 'empty' | 'code' | 'claude';
+	state: 'trying' | 'unopened' | 'browser' | 'missing' | NoAnswer | 'empty' | 'bare' | 'code' | 'claude';
+	/** 1 when the browser opens it next, 2 when it did so last, and else 0. */
+	browser: number;
 	again_at: number | null;
 	opened_at: number | null;
 	read_at: number | null;
@@ -112,7 +145,7 @@ export type Progress = {
 
 export async function progressOfPages(env: Env): Promise<Map<number, Progress>> {
 	const { results } = await env.DB.prepare(
-		`SELECT source_id, state, again_at, opened_at, read_at, CASE WHEN job_id IS NULL THEN NULL WHEN finished_at IS NOT NULL THEN 'done'
+		`SELECT source_id, state, browser, again_at, opened_at, read_at, CASE WHEN job_id IS NULL THEN NULL WHEN finished_at IS NOT NULL THEN 'done'
 			WHEN attempts >= ${MAX_ATTEMPTS} AND expires_at <= ? THEN 'failed' ELSE 'waiting' END AS job
 		FROM readings LEFT JOIN jobs ON jobs.id = job_id`,
 	)

@@ -6,9 +6,21 @@ const TIMEOUT_MS = 10_000;
 const MAX_BYTES = 1_000_000;
 
 // Endings of names that lead to a local or private network, or nowhere.
-const INTERNAL = /\.(arpa|corp|example|home|internal|intranet|invalid|lan|local|localdomain|localhost|onion|private|test)$/;
+const INTERNAL = '\\.(arpa|corp|example|home|internal|intranet|invalid|lan|local|localdomain|localhost|onion|private|test)';
 // The app itself. Any workers.dev address may be its connector.
-const OWN = /(^|\.)(raresp\.net|workers\.dev)$/;
+const OWN = '(raresp\\.net|workers\\.dev)';
+const REFUSED = new RegExp(`(${INTERNAL}|(^|\\.)${OWN})$`);
+// An ending of letters. This leaves out IP addresses in every spelling, and single words.
+const ENDING = '\\.([a-z]{2,}|xn--[a-z0-9-]+)';
+const PUBLIC = new RegExp(`${ENDING}$`);
+
+/**
+ * The same rules as one pattern, for a browser that asks nothing else about what a page loads. It is tested
+ * against whole addresses as a browser writes them, and allows at most what `publicUrl` allows.
+ */
+export const PUBLIC_PATTERN = `^https?://(?![^/?#]*${INTERNAL}\\.?([/?#]|$))(?!([^/?#]*\\.)?${OWN}\\.?([/?#]|$))[a-z0-9_-]+(\\.[a-z0-9_-]+)*${ENDING}\\.?([/?#]|$)`;
+
+export const USER_AGENT = 'concert-watch';
 
 /**
  * The address as it is stored and fetched, or null when it is not that of a public web page. A stored
@@ -21,8 +33,7 @@ export function publicUrl(text: string): string | null {
 	const web = url.protocol === 'https:' || url.protocol === 'http:';
 	// A port that is the usual one is left out by the parser.
 	if (!web || url.username || url.password || url.port) return null;
-	// A name with an ending of letters. This leaves out IP addresses in every spelling, and single words.
-	if (!/\.([a-z]{2,}|xn--[a-z0-9-]+)$/.test(host) || INTERNAL.test(host) || OWN.test(host)) return null;
+	if (!PUBLIC.test(host) || REFUSED.test(host)) return null;
 	url.hash = '';
 	return url.href;
 }
@@ -44,7 +55,7 @@ export async function openPage(
 			const response = await fetch(next, {
 				redirect: 'manual',
 				signal,
-				headers: { accept: 'text/html', 'user-agent': 'concert-watch' },
+				headers: { accept: 'text/html', 'user-agent': USER_AGENT },
 			});
 			const location = response.status >= 300 && response.status < 400 && response.headers.get('location');
 			if (location) {
