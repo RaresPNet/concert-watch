@@ -34,8 +34,8 @@ const MONTH =
 const DAY = '(\\d{1,2})(?:\\s?(?:st|nd|rd|th)\\b)?';
 // Not over the end of a line: a dash can be an empty cell between two rows.
 const TO = ' *(?:-|\\bto\\b|\\buntil\\b|\\bpana (?:la|pe)\\b) *';
-/** 2027 or '27. */
-const YEAR = "(?:[\\s.,'/-]{0,4}(20\\d\\d|(?<=')\\d\\d)(?!\\d))?";
+/** 2027 or '27. Not 1930, which can be the time. */
+const YEAR = "(?:[\\s.,'/-]{0,4}(20\\d\\d|19[6-9]\\d|(?<=')\\d\\d)(?!\\d))?";
 // "Mar" is also Tuesday in Romanian. Then a whole date follows, with a month of its own.
 // In "Mar 9" above "Apr 2027" it is the month.
 const TUESDAY = `mar(?![ .,]{0,3}\\d+[ .,]*\\n)[\\s.,]{0,3}\\d{1,2}(?:[\\s.]{0,3}${MONTH.replace('(', '(?:')}[\\s.,]{0,3}(?:20|')\\d\\d|([./-])\\d{1,2}\\9\\d\\d)`;
@@ -62,6 +62,13 @@ const DATE = new RegExp(
 	].join('|'),
 	'g',
 );
+/** "7.30pm" is a time. With a space, "5.02 am Markt" is a date, but 7.30 has no month. So has "ora 7.30", and "The Doors" are a band. */
+const CLOCK = /^[ap]\.?m(?![a-z])/;
+const CLOCK_APART = /^ [ap]\.?m(?![a-z])/;
+const CLOCK_WORD = /(?<![a-z])(?:ora|orele|(?<!the )doors(?: open)?(?: at)?|h)[ .:]{0,2}$/;
+/** "Str. 1 Decembrie 1918" is an address. */
+const STREET = /(?<![a-z])(?:bd|b-dul|blvd|bulevardul|str|strada|piata|calea|aleea|sos|soseaua)[ .]{0,2}$/;
+const OLD_DAY = /^\d{1,2} [a-z]+ 19\d\d(?!\d)/;
 /** What may stand before a date that is spread over lines. */
 const LINE_START = /(?:^|\n)\s*(?:(?:mon|tue|wed|thu|fri|sat|sun|lun|mar|mie|joi|vin|sam|dum)[a-z]*[.,]?\s*)?$/;
 const JOINT = new RegExp(`^${TO}$`);
@@ -85,6 +92,14 @@ export function dates(text: string): Found[] {
 	for (const match of text.matchAll(DATE)) {
 		const [whole, y1, , m1, d1, from2, d2, m2, y2, , m3, d3, to3, y3, from4, a4, sign4, b4, y4, d5, word5, ...y5] = match;
 		if (word5 && !isMonth(word5) && !y5[0]) continue;
+		const at = match.index;
+		const to = at + whole.length;
+		const before = text.slice(Math.max(0, at - 20), at);
+		if (OLD_DAY.test(text.slice(at, at + 20)) && STREET.test(before)) continue;
+		if (sign4 === '.' && !y4 && Number(a4) < 25 && b4.length === 2) {
+			const after = text.slice(to, to + 5);
+			if (CLOCK.test(after) || (Number(b4) > 12 && (CLOCK_APART.test(after) || CLOCK_WORD.test(before)))) continue;
+		}
 		const written = y1 ?? y2 ?? y3 ?? y5.find(Boolean);
 		// '27 is 2027, and '99 is over.
 		let year = written ? Number(written) + (written.length === 4 ? 0 : Number(written) < 70 ? 2000 : 1900) : null;
@@ -105,10 +120,8 @@ export function dates(text: string): Found[] {
 		}
 		if (d5) [day, month] = [Number(d5), 0];
 		else if (!possible(day, month)) continue;
-		const at = match.index;
-		const to = at + whole.length;
 		// On several lines, those lines hold nothing else. Or a hall's number and the next month look like a date.
-		const alone = !whole.includes('\n') || (LINE_START.test(text.slice(Math.max(0, at - 20), at)) && /^[\s.,]*?(?:\n|$)/.test(text.slice(to, to + 5)));
+		const alone = !whole.includes('\n') || (LINE_START.test(before) && /^[\s.,]*?(?:\n|$)/.test(text.slice(to, to + 5)));
 		const range = last ? iso(year ?? 0, month, last) : null;
 		found.push({ year, month, day, end: range, sure: clear && alone && year !== null && isDay(iso(year, month, day)), at, to });
 	}
