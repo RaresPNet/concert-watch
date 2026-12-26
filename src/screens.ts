@@ -5,7 +5,7 @@ import { PAGE_CALLS } from './browser';
 import { byDay, concerts, dueAt, progressOfPages, type Concert, type Progress } from './concerts';
 import { importOf, type Import } from './import';
 import { researchJobs, type Research } from './jobs';
-import type { Unopened } from './research';
+import { withoutName, type Unopened } from './research';
 import { header, page, progressText, shell } from './page';
 import { BANDS_SCRIPT, CHOOSE_SCRIPT, PHOTO_SCRIPT, PLAYER_SCRIPT, PROGRESS_SCRIPT, VOLUME_SCRIPT } from './scripts';
 import { allSources, approvedPages, identities, MAX_PAGES, reviewOf, type Said, type Source } from './sources';
@@ -443,7 +443,7 @@ function panel(
 	const found = review.latest;
 	const fields = { id: band.id, job: research?.job ?? 0, newest: review.newest, show };
 	const about = [
-		found && `<p>${escape(found.summary)}</p>`,
+		found && `<p>${escape(withoutName(found.summary, band.name))}</p>`,
 		research?.state === 'failed' && '<p>The research did not finish.</p>',
 		result &&
 			result.outcome !== 'found' &&

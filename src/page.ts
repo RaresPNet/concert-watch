@@ -47,6 +47,14 @@ export const progressText = (state: Import) =>
 		? `Reading your saved songs: ${state.saved_read} of ${state.saved_total}`
 		: 'Reading your artists from Spotify';
 
+/** What the page says about a wait of a minute or more, so that it does not look stuck. */
+export function waitText(seconds: number): string | undefined {
+	if (seconds < 60) return;
+	const minutes = Math.ceil(seconds / 60);
+	const time = minutes < 90 ? `${minutes} ${minutes === 1 ? 'minute' : 'minutes'}` : `${Math.round(minutes / 60)} hours`;
+	return `Spotify asks us to wait about ${time}. You can leave this page and come back.`;
+}
+
 export function shell(title: string, body: string): string {
 	return `<!doctype html>
 <html lang="en">

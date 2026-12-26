@@ -83,6 +83,8 @@ export type Research = {
 	/** The part of the input that says what was wrong, as text. */
 	rejected: string | null;
 	state: 'waiting' | 'done' | 'failed';
+	/** Whether anyone watches the band. */
+	watched: number;
 	result: research.Result | null;
 	/** Newest first, as is `wrong`. */
 	finds: Find[];
@@ -92,7 +94,8 @@ export type Research = {
 /** The latest research job of each band, by the band. */
 export async function researchJobs(env: Env): Promise<Map<number, Research>> {
 	const { results } = await env.DB.prepare(
-		`SELECT input ->> 'artist_id' AS id, input ->> 'name' AS name, id AS job, input, input ->> 'rejected' AS rejected, result,
+		`SELECT input ->> 'artist_id' AS id, input ->> 'name' AS name, id AS job, input,
+			EXISTS (SELECT 1 FROM watches WHERE artist_id = input ->> 'artist_id') AS watched, input ->> 'rejected' AS rejected, result,
 			CASE WHEN finished_at IS NOT NULL THEN 'done'
 				WHEN attempts >= ${MAX_ATTEMPTS} AND expires_at <= ? THEN 'failed'
 				ELSE 'waiting' END AS state

@@ -70,7 +70,7 @@ function identity({ finds, wrong }: Research, sources: Source[]): Find[] {
 
 /** Every researched band, to compare one with the others. */
 export const identities = (research: Map<number, Research>, sources: Map<number, Source[]>): Researched[] =>
-	[...research.values()].map((one) => ({ id: one.id, name: one.name, searches: identity(one, sources.get(one.id) ?? []) }));
+	[...research.values()].map((one) => ({ id: one.id, name: one.name, watched: !!one.watched, searches: identity(one, sources.get(one.id) ?? []) }));
 
 /**
  * Where the review of one band stands. The screen and "Approve all" both ask this, so they cannot
