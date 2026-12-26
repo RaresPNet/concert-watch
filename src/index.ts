@@ -5,7 +5,7 @@ import { sendDigest } from './digest';
 import { queueResearch, startClaude } from './jobs';
 import { connector } from './mcp';
 import { decideConcert, readPages } from './concerts';
-import { importStep, restartImport, type Import } from './import';
+import { importOf, importStep, restartImport, type Import } from './import';
 import { fetchPhotos } from './photos';
 import { connectPage, page, progressText } from './page';
 import { bandsPage, choosePage, homeContent } from './screens';
@@ -33,6 +33,15 @@ const ACTIONS = new Map<string, (env: Env, userId: string, form: FormData) => Pr
 		},
 	],
 	['/concerts/choose/add', add],
+	[
+		'/concerts/sync',
+		async (env, userId) => {
+			// A reading that is under way carries on.
+			const state = await importOf(env, userId);
+			if (!state || state.phase === 'done') await restartImport(env, userId);
+			return redirect('/concerts/choose');
+		},
+	],
 	[
 		'/concerts/bands/volume',
 		async (env, userId, form) => {
@@ -83,7 +92,7 @@ const ACTIONS = new Map<string, (env: Env, userId: string, form: FormData) => Pr
 ]);
 
 // Plain forms, so the browser shows whatever comes back.
-const FORMS = new Set(['/concerts/choose', '/concerts/bands/sources', '/concerts/bands/dates', '/concerts/bands/approve-all']);
+const FORMS = new Set(['/concerts/choose', '/concerts/sync', '/concerts/bands/sources', '/concerts/bands/dates', '/concerts/bands/approve-all']);
 
 /** The Bands page again, with the filter that the form was on. */
 function backToBands(form: FormData, query: Record<string, string>, anchor = ''): Response {
@@ -184,7 +193,9 @@ async function callback(env: Env, request: Request, url: URL): Promise<Response>
 		return redirect(`/concerts?problem=${error.status === 403 ? 'refused' : 'failed'}`);
 	}
 	await restartImport(env, userId);
-	return redirect('/concerts', await startSession(env, url, userId), cookie(url, 'spotify_state', '', 0));
+	// With bands, Home shows them, so the reading is shown where bands are chosen.
+	const next = (await watched(env, userId)).length ? '/concerts/choose' : '/concerts';
+	return redirect(next, await startSession(env, url, userId), cookie(url, 'spotify_state', '', 0));
 }
 
 /** Reads the next part of the library and tells the page what to do now. */
@@ -202,8 +213,13 @@ async function step(env: Env, userId: string): Promise<Response> {
 		);
 	}
 	if (state.phase !== 'done') return Response.json({ text: progressText(state) });
-	// The first time, choosing bands comes next.
-	return Response.json({ goto: (await watched(env, userId)).length ? '/concerts' : '/concerts/choose' });
+	// The first time, all suggestions are offered. After that, only what is new.
+	const again = await env.DB.prepare(
+		'SELECT 1 FROM offered WHERE user_id = ?1 UNION ALL SELECT 1 FROM watches WHERE user_id = ?1 LIMIT 1',
+	)
+		.bind(userId)
+		.first();
+	return Response.json({ goto: again ? '/concerts/choose?new' : '/concerts/choose' });
 }
 
 async function add(env: Env, userId: string, form: FormData): Promise<Response> {
