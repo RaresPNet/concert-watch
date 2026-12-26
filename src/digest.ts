@@ -1,6 +1,7 @@
-// The daily email about new concerts: when it is due, what is in it, and that it is sent once.
+// The daily email about new concerts and dates to check: when it is due, what is in it, and that it is sent once.
 
 import { watched } from './bands';
+import { LOGO } from './brand';
 import { byDay, concerts } from './concerts';
 import { fold } from './dates';
 import { MAX_ATTEMPTS } from './jobs';
@@ -15,6 +16,8 @@ const MAX_TRIES = 5;
 /** More dates of one band are only counted. */
 const SHOWN = 5;
 const APP = 'https://raresp.net/concerts/bands';
+/** The only place from which a band's photo is loaded. */
+const PHOTOS = 'https://i.scdn.co/';
 
 const ROMANIA = /\b(romania|bucuresti|bucharest|cluj|timisoara|iasi|constanta|brasov|sibiu|craiova|galati|oradea|ploiesti|arad|pitesti|targu mures|baia mare|suceava|bacau|alba iulia|deva|hunedoara|satu mare|buzau|sighisoara|bontida)\b/;
 
@@ -27,7 +30,9 @@ export function romanianTime(time: number): { day: string; hour: number } {
 
 export type Place = { city: string; venue: string | null; url: string; seen: number };
 export type Day = { date: string; end: string | null; announced: boolean; places: Place[] };
-export type News = { name: string; dates: Day[] };
+export type News = { name: string; photo?: string | null; dates: Day[] };
+/** A band with dates that nobody has confirmed, and how many days they are. */
+export type Check = { id: number; name: string; count: number };
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -44,15 +49,21 @@ function siteOf(url: string): string {
 	return link.hostname;
 }
 
-/** The subject, the HTML and the plain text. `news` has the loudest band first. */
-export function compose(news: News[]): { subject: string; html: string; text: string } {
+const counted = (count: number) => `${count} ${count === 1 ? 'date' : 'dates'}`;
+const andOthers = (others: number) => (others ? ` and ${others} more ${others === 1 ? 'band' : 'bands'}` : '');
+
+/** The subject, the HTML and the plain text. `news` and `check` have the loudest band first. */
+export function compose(news: News[], check: Check[] = []): { subject: string; html: string; text: string } {
 	// Only what was not announced before the app looked counts as news.
 	const fresh = news.map(({ name, dates }) => ({ name, count: dates.filter((day) => !day.announced).length })).find(({ count }) => count > 0);
-	const others = news.length - 1;
 	const subject = line(
 		fresh
-			? `${fresh.name} announced ${fresh.count} ${fresh.count === 1 ? 'date' : 'dates'}`
-			: `Coming concerts of ${news[0].name}${others ? ` and ${others} more ${others === 1 ? 'band' : 'bands'}` : ''}`,
+			? `${fresh.name} announced ${counted(fresh.count)}`
+			: news.length
+				? `Coming concerts of ${news[0].name}${andOthers(news.length - 1)}`
+				: check.length === 1
+					? `Dates to check: ${check[0].name}`
+					: `Dates to check for ${check[0].name}${andOthers(check.length - 1)}`,
 	);
 	const html: string[] = [];
 	const text: string[] = [];
@@ -60,7 +71,10 @@ export function compose(news: News[]): { subject: string; html: string; text: st
 	const anchor = (url: string, words: string) => `<a href="${escape(url)}" style="color:#F2A5B6">${escape(words)}</a>`;
 
 	for (const band of news) {
-		html.push(`<h2 style="margin:28px 0 0;font-size:22px">${escape(line(band.name))}</h2>`);
+		const name = escape(line(band.name));
+		if (band.photo?.startsWith(PHOTOS)) {
+			html.push(`<table role="presentation" cellpadding="0" cellspacing="0" style="margin-top:28px"><tr><td width="64" style="padding-right:12px"><img src="${escape(band.photo)}" width="64" height="64" alt="" style="display:block;object-fit:cover"></td><td><h2 style="margin:0;font-size:22px">${name}</h2></td></tr></table>`);
+		} else html.push(`<h2 style="margin:28px 0 0;font-size:22px">${name}</h2>`);
 		text.push('', line(band.name).toUpperCase());
 		// Also of the dates that are only counted: all of them count as sent.
 		for (const { places } of band.dates) {
@@ -88,15 +102,31 @@ export function compose(news: News[]): { subject: string; html: string; text: st
 		}
 	}
 
+	// Nobody has confirmed these dates: only the band and the number, never a date or a place.
+	if (check.length) {
+		html.push('<h2 style="margin:32px 0 8px;font-size:18px">Dates to check</h2>');
+		text.push('', 'DATES TO CHECK');
+		for (const { id, name, count } of check) {
+			const words = `${line(name)}: ${counted(count)}`;
+			const url = `${APP}?open=${id}#band-${id}`;
+			html.push(`<p style="margin:6px 0">${anchor(url, words)}</p>`);
+			text.push(words, url);
+		}
+	}
+
 	return {
 		subject,
-		html: `<!doctype html><html><body style="margin:0;background-color:#161517"><div style="background-color:#161517;color:#F1E9DD;font-family:Arial,sans-serif;font-size:15px;line-height:1.5;padding:16px"><div style="max-width:560px;margin:0 auto;overflow-wrap:anywhere">${html.join('\n')}
+		html: `<!doctype html><html><body style="margin:0;background-color:#161517"><div style="background-color:#161517;color:#F1E9DD;font-family:Arial,sans-serif;font-size:15px;line-height:1.5;padding:16px"><div style="max-width:560px;margin:0 auto;overflow-wrap:anywhere"><img src="${new URL(LOGO, APP).href}" width="72" height="48" alt="" style="display:block">
+${html.join('\n')}
 <p style="margin-top:32px;${muted}">${anchor(APP, 'Your bands in the app')}, where a band can be muted.</p></div></div></body></html>`,
 		text: [...text, '', `Your bands in the app, where a band can be muted: ${APP}`].join('\n').trim(),
 	};
 }
 
-/** What was already sent to the person `?1`. */
+/**
+ * What was already sent to the person `?1`: `artist:date` for a date that was emailed as a concert,
+ * `check:artist:date` for one that was only counted as a date to check.
+ */
 const SENT = "SELECT value FROM emails, json_each(emails.dates) WHERE user_id = ?1 AND state = 'sent'";
 
 /** Sends today's email to the owner, when it is due. Run every minute, so it stops as early as it can. */
@@ -116,12 +146,13 @@ export async function sendDigest(env: Env): Promise<void> {
 	if (owner.state !== null && (owner.state !== 'failed' || owner.tries >= MAX_TRIES || now < owner.at + HOUR)) return;
 	const userId = owner.user_id;
 
-	// A cheap look first: is there a confirmed date, still listed, that was not sent?
+	// A cheap look first: is there a date, still listed, that was neither sent nor, if it is unconfirmed, counted?
 	const some = await env.DB.prepare(
 		`SELECT 1 FROM watches JOIN events USING (artist_id) JOIN evidence ON event_id = events.id JOIN readings USING (source_id)
 			JOIN sources ON sources.id = source_id
 		WHERE user_id = ?1 AND muted = 0 AND approved = 1 AND coalesce(end_date, date) >= ?2 AND evidence.read_at >= coalesce(readings.read_at, 0)
-			AND coalesce(decided, doubt IS NULL) AND events.artist_id || ':' || date NOT IN (${SENT}) LIMIT 1`,
+			AND decided IS NOT 0 AND events.artist_id || ':' || date NOT IN (${SENT})
+			AND (coalesce(decided, doubt IS NULL) OR 'check:' || events.artist_id || ':' || date NOT IN (${SENT})) LIMIT 1`,
 	)
 		.bind(userId, new Date(now).toISOString().slice(0, 10))
 		.first();
@@ -132,9 +163,15 @@ export async function sendDigest(env: Env): Promise<void> {
 	const announced = new Set((await env.DB.prepare('SELECT id FROM events WHERE announced = 1').all<{ id: number }>()).results.map(({ id }) => id));
 	const all = await concerts(env);
 	const dates: string[] = [];
+	const check: Check[] = [];
 	const news = (await watched(env, userId)).flatMap((band) => {
 		if (band.muted) return [];
-		const fresh = (all.get(band.id) ?? []).filter((one) => one.status === 'confirmed' && !sent.has(`${band.id}:${one.date}`));
+		// A day that was emailed as a concert is not brought up again.
+		const unsent = (all.get(band.id) ?? []).filter((one) => !sent.has(`${band.id}:${one.date}`));
+		const open = byDay(unsent.filter((one) => one.status === 'unconfirmed' && !sent.has(`check:${band.id}:${one.date}`)));
+		dates.push(...open.map(([{ date }]) => `check:${band.id}:${date}`));
+		if (open.length) check.push({ id: band.id, name: band.name, count: open.length });
+		const fresh = unsent.filter((one) => one.status === 'confirmed');
 		const days = byDay(fresh).map((same): Day => ({
 			date: same[0].date,
 			end: same[0].end,
@@ -142,10 +179,10 @@ export async function sendDigest(env: Env): Promise<void> {
 			places: same.map((one) => ({ city: one.city, venue: one.venue, url: one.sources[0].url, seen: one.seen })),
 		}));
 		dates.push(...days.map(({ date }) => `${band.id}:${date}`));
-		return days.length ? [{ name: band.name, dates: days }] : [];
+		return days.length ? [{ name: band.name, photo: band.photo, dates: days }] : [];
 	});
-	if (!news.length) return;
-	const email = compose(news);
+	if (!news.length && !check.length) return;
+	const email = compose(news, check);
 
 	// Noted before it is sent, in one statement, so that two runs never both send it.
 	const claimed = await env.DB.prepare(

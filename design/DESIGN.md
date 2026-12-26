@@ -109,6 +109,8 @@ Each person gets at most one email a day, and none when there is nothing new. Tr
 5. **Long tours:** up to 5 dates, then a link to all of them in the app. Order: Romania first, then lowest known ticket price, then earliest date.
 6. **Footer:** links to the app, to mute an artist, and to pause emails.
 
+**Dates to check** end the email: for each band the number of new unconfirmed days and a link to its row in the app, with no date, place or source. Each is counted in one email only, and an email holds only this part when there is nothing confirmed to send.
+
 **Every concert date shows its source**, for example "Listed on artist-site.com, seen 25 Dec", linked to that page. It uses the evidence already stored when the date was confirmed, so no extra research is needed.
 
 The template is fixed HTML with a plain-text version. Code fills in all dates, venues, prices, images and links. Claude writes only the subject, intro and one line per artist, using only the facts it was given. Each has a length limit and a plain fallback, so the email still goes out if Claude is unavailable.
