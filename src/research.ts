@@ -67,8 +67,8 @@ type SentPage = Extract<Sent, { outcome: 'found' }>['pages'][number];
 export type Unopened = NonNullable<SentPage['could_not_open']> & { links_to_artist?: boolean };
 type Page = Omit<SentPage, 'could_not_open'> & { could_not_open?: Unopened };
 export type Found = Omit<Extract<Sent, { outcome: 'found' }>, 'pages'> & { pages: Page[] };
-/** A page as one search gave it, with the MusicBrainz ID of that search. */
-export type Known = Page & { mbid?: string; earlier: boolean };
+/** What the newest search that gave a page says of it. `job` is the first search that gave it. */
+export type Known = Page & { job: number; earlier: boolean };
 /** A result as it is stored. */
 export type Result = Found | Exclude<Sent, { outcome: 'found' }>;
 
@@ -144,14 +144,15 @@ const samePage = (url: string) => sameAddress(url) + new URL(url).search;
 const plain = (name: string) => name.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim();
 
 /** A band and what its searches found, newest first. The newest says who the band is. */
-export type Researched = { id: number; name: string; finds: Found[] };
+export type Researched = { id: number; name: string; finds: (Found & { job: number })[] };
 
 /**
  * Why a found result needs a person to look at it closely. Empty means that it looks right.
- * `earlier` are the pages of searches before it that are still suggested beside its own.
+ * `pages` are those that nobody has decided on. `earlier` are the searches before it with a page that
+ * is watched or still suggested: nothing may join those pages without a warning if it is of another artist.
  * `others` are the other bands, watched or researched: two of them must not end up as one artist.
  */
-export function doubts(band: { id: number; name: string }, result: Found, earlier: Known[], others: Researched[]): string[] {
+export function doubts(band: { id: number; name: string }, result: Found, pages: Page[], earlier: Found[], others: Researched[]): string[] {
 	const home = official(result);
 	const mbid = result.mbid?.toLowerCase();
 	const witnesses = result.identity_sources.filter((source) => !home || site(source.url) !== site(home));
@@ -159,11 +160,11 @@ export function doubts(band: { id: number; name: string }, result: Found, earlie
 		result.similar_names && 'Other artists have a similar name.',
 		result.sources_disagree && 'The sources disagree.',
 		!home && 'No official site was found.',
-		[...result.pages, ...earlier].some((page) => page.could_not_open) && 'Claude could not open a suggested page.',
-		earlier.some((page) => page.mbid?.toLowerCase() !== mbid) &&
-			'An earlier search did not give the same MusicBrainz ID, so its pages may be of another artist.',
+		pages.some((page) => page.could_not_open) && 'Claude could not open a suggested page.',
+		earlier.some((search) => search.mbid?.toLowerCase() !== mbid) &&
+			'An earlier search did not give the same MusicBrainz ID, so the pages may be of different artists.',
 		home &&
-			earlier.some((page) => page.kind === 'official_site' && sameAddress(page.url) !== sameAddress(home)) &&
+			earlier.map(official).some((url) => url && sameAddress(url) !== sameAddress(home)) &&
 			'An earlier search gave another official site.',
 		!result.mbid && 'No MusicBrainz ID was found.',
 		new Set(witnesses.map((source) => site(source.url))).size < 2 &&

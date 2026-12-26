@@ -16,6 +16,8 @@ export type Source = {
 	approved: number;
 	waiting: number;
 	reachable: number | null;
+	/** The newest search with pages that the person saw when approving it. */
+	seen: number;
 };
 
 /** The most pages a band can have, approved and waiting together. */
@@ -60,12 +62,15 @@ export async function allSources(env: Env): Promise<Map<number, Source[]>> {
  */
 export function reviewOf(band: Band, research: Research | undefined, others: Research[], sources: Source[]) {
 	const finds = research?.finds ?? [];
-	const latest = finds.at(0);
+	const removed = sources.filter((source) => !counts(source));
+	// The newest search says who the band is, unless a person removed every page it gave.
+	const gone = new Set(removed.map((source) => source.url));
+	const latest = finds.find((result) => pagesOf(result).some((page) => !gone.has(page.url))) ?? finds.at(0);
 	// The newest search that gave a page says what is known about it.
 	const known = new Map<string, Known>();
 	for (const result of finds) {
 		for (const page of pagesOf(result)) {
-			if (!known.has(page.url)) known.set(page.url, { ...page, mbid: result.mbid, earlier: result !== latest });
+			known.set(page.url, { ...(known.get(page.url) ?? { ...page, earlier: result !== latest }), job: result.job });
 		}
 	}
 	const decided = new Set(sources.map((source) => source.url));
@@ -78,15 +83,24 @@ export function reviewOf(band: Band, research: Research | undefined, others: Res
 	// What one press adds: never a page that Claude could not open, unless a person pasted it.
 	const openable = suggestions.filter((page) => !page.could_not_open);
 	const approvable = [...openable, ...pasted];
-	const earlier = suggestions.filter((page) => page.earlier);
-	const reasons = latest ? doubts(band, latest, earlier, others) : [];
-	if (latest && !reasons.length && !approvable.length) reasons.push('No page is left to approve.');
+	const beside = new Set([...approved, ...suggestions.filter((page) => page.earlier)].map((page) => page.url));
+	const earlier = finds.slice(finds.indexOf(latest!) + 1).filter((result) => pagesOf(result).some((page) => beside.has(page.url)));
+	// Of a watched band, only undecided suggestions can be doubtful.
+	const reasons = latest && (!approved.length || suggestions.length) ? doubts(band, latest, suggestions, earlier, others) : [];
+	if (latest && !reasons.length && !approvable.length && !approved.length) reasons.push('No page is left to approve.');
+	// What a person left undecided when approving another page is not new.
+	const seen = Math.max(0, ...sources.map((source) => source.seen));
+	const fresh = suggestions.some((page) => page.job > seen);
 	const count = sources.filter(counts).length;
 	const over = count + openable.length > MAX_PAGES;
 	const status = approved.length
-		? pasted.length
-			? 'Link to approve'
-			: 'No dates yet'
+		? !pasted.length && !fresh
+			? 'No dates yet'
+			: reasons.length
+				? 'Needs a look'
+				: fresh
+					? 'New page to approve'
+					: 'Link to approve'
 		: searching
 			? 'Researching'
 			: latest && !reasons.length && !over
@@ -94,12 +108,15 @@ export function reviewOf(band: Band, research: Research | undefined, others: Res
 				: 'Needs a look';
 	return {
 		status,
-		/** It waits for a person: nothing of it is watched yet, or a pasted link is not approved. */
-		waiting: !approved.length || pasted.length > 0,
+		/** It waits for a person: nothing of it is watched yet, or a pasted link or a new page is not approved. */
+		waiting: !approved.length || pasted.length > 0 || fresh,
+		/** The search that says who the band is, and the newest one with pages. */
+		latest,
+		newest: finds.at(0)?.job ?? 0,
 		searching,
 		approved,
 		pasted,
-		removed: sources.filter((source) => !counts(source)),
+		removed,
 		suggestions,
 		/** What "Approve" approves. */
 		approvable,
@@ -120,16 +137,17 @@ const LATEST = `(SELECT max(id) FROM jobs WHERE type = 'research' AND input ->> 
 /**
  * Writes a decision on pages that the list of one research job showed. Nothing is written if it is
  * not the latest. A page that was decided before stays as it is, and a waiting one can be approved.
- * Approving writes all the pages or, when they do not fit, none.
+ * Approving writes all the pages or, when they do not fit, none. `seen` is the newest search with
+ * pages that the person saw then.
  */
-function decide(env: Env, id: number, job: number, pages: object[], approved: 0 | 1, onlyFirst = false): D1PreparedStatement {
+function decide(env: Env, id: number, job: number, pages: object[], approved: 0 | 1, seen = 0, onlyFirst = false): D1PreparedStatement {
 	const fits = approved ? `AND ${room('?3')}` : '';
 	const first = onlyFirst ? 'AND NOT EXISTS (SELECT 1 FROM sources WHERE artist_id = ?1 AND approved = 1)' : '';
 	return env.DB.prepare(
-		`INSERT INTO sources (artist_id, url, kind, approved)
-		SELECT ?1, value ->> 'url', value ->> 'kind', ${approved} FROM json_each(?3) WHERE ${LATEST} ${fits} ${first}
-		ON CONFLICT (artist_id, url) DO UPDATE SET approved = 1, waiting = 0 WHERE excluded.approved = 1 AND waiting = 1`,
-	).bind(id, job, JSON.stringify(pages));
+		`INSERT INTO sources (artist_id, url, kind, approved, seen)
+		SELECT ?1, value ->> 'url', value ->> 'kind', ${approved}, ?4 FROM json_each(?3) WHERE ${LATEST} ${fits} ${first}
+		ON CONFLICT (artist_id, url) DO UPDATE SET approved = 1, waiting = 0, seen = ?4 WHERE excluded.approved = 1 AND waiting = 1`,
+	).bind(id, job, JSON.stringify(pages), seen);
 }
 
 async function hasRoom(env: Env, id: number, pages: { url: string }[]): Promise<boolean> {
@@ -157,7 +175,7 @@ export async function approveAll(env: Env, userId: string, form: FormData): Prom
 		if (!job || !seen.has(`${band.id}:${job}`)) return [];
 		const review = reviewOf(band, research.get(band.id), others, sources.get(band.id) ?? []);
 		if (review.status !== 'Looks right') return [];
-		return [decide(env, band.id, job, shown(form, band.id, review.approvable), 1, true)];
+		return [decide(env, band.id, job, shown(form, band.id, review.approvable), 1, review.newest, true)];
 	});
 	if (!statements.length) return 0;
 	return (await env.DB.batch(statements)).filter((done) => done.meta.changes).length;
@@ -185,6 +203,7 @@ export async function changeSources(env: Env, userId: string, form: FormData): P
 
 	const research = (await researchJobs(env)).get(id);
 	const job = Number(form.get('job'));
+	const seen = Number(form.get('newest')) || 0;
 	const sources = (await allSources(env)).get(id) ?? [];
 	const { suggestions, approvable } = reviewOf(band, research, [], sources);
 	/** Why an approval wrote nothing. */
@@ -196,17 +215,17 @@ export async function changeSources(env: Env, userId: string, form: FormData): P
 		const known = sources.some((source) => source.url === url);
 		const statement = known
 			? env.DB.prepare(
-					`UPDATE sources SET approved = ?2, waiting = 0
+					`UPDATE sources SET approved = ?2, waiting = 0, seen = CASE ?2 WHEN 1 THEN ?4 ELSE seen END
 					WHERE artist_id = ?1 AND url = ?3 ->> '$[0].url' AND (?2 = 0 OR ${room('?3')})`,
-				).bind(id, approved, JSON.stringify([{ url }]))
-			: decide(env, id, job, suggestions.filter((page) => page.url === url), approved);
+				).bind(id, approved, JSON.stringify([{ url }]), seen)
+			: decide(env, id, job, suggestions.filter((page) => page.url === url), approved, seen);
 		const { meta } = await statement.run();
 		if (meta.changes) return approved ? 'approved' : 'removed';
 		return approved ? refusal([{ url }]) : 'changed';
 	}
 	if (action === 'approve') {
 		const pages = shown(form, id, approvable);
-		const { meta } = await decide(env, id, job, pages, 1).run();
+		const { meta } = await decide(env, id, job, pages, 1, seen).run();
 		return meta.changes ? 'approved' : refusal(pages);
 	}
 	if (research && research.state !== 'waiting') {

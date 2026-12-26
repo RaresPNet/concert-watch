@@ -92,7 +92,7 @@ export async function researchJobs(env: Env): Promise<Map<number, Research>> {
 		// "Not this band" adds to what is rejected. "Search again" copies the input as it is.
 		const turnedDown = row.rejected !== null && row.rejected !== last?.rejected;
 		const finds = turnedDown ? [] : (last?.finds ?? []);
-		jobs.set(row.id, { ...row, result, finds: result?.outcome === 'found' ? [result, ...finds] : finds });
+		jobs.set(row.id, { ...row, result, finds: result?.outcome === 'found' ? [{ ...result, job: row.job }, ...finds] : finds });
 	}
 	return jobs;
 }

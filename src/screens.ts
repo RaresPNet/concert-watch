@@ -208,8 +208,8 @@ function panel(
 	added: boolean,
 ): string {
 	const result = research?.result;
-	const found = research?.finds.at(0);
-	const fields = { id: band.id, job: research?.job ?? 0, show };
+	const found = review.latest;
+	const fields = { id: band.id, job: research?.job ?? 0, newest: review.newest, show };
 	const about = [
 		found && `<p>${escape(found.summary)}</p>`,
 		research?.state === 'failed' && '<p>The research did not finish.</p>',
@@ -218,7 +218,7 @@ function panel(
 			`<p>${result.outcome !== 'nothing_found' ? 'The research could not be completed.' : found ? 'The latest search found no sources.' : 'No sources were found.'}</p>\n<p class="muted">${escape(result.note)}</p>`,
 		...review.unusable.map((url) => `<p>Not a public web page, so it cannot be used: ${escape(url)}</p>`),
 		review.searching && '<p>Claude is looking for the sources. Reload this page in a few minutes.</p>',
-		!review.approved.length && review.reasons.length &&
+		review.reasons.length &&
 			`<ul class="doubts">${review.reasons.map((reason) => `<li>${escape(reason)}</li>`).join('')}</ul>`,
 		band.spotify_id && `<p>${link(`https://open.spotify.com/artist/${encodeURIComponent(band.spotify_id)}`, 'The artist on Spotify')}</p>`,
 		found?.mbid && `<p>${link(`https://musicbrainz.org/artist/${encodeURIComponent(found.mbid)}`, 'The artist on MusicBrainz')}</p>`,
@@ -239,10 +239,15 @@ function panel(
 		return sourceItem(source, note + unopenedNote(review.known.get(source.url)?.could_not_open), ['approve-page'], fields);
 	});
 	const leftOut = review.approvable.length > 0 && review.suggestions.some((page) => page.could_not_open);
-	const limits = [
-		review.full && `This band has ${MAX_PAGES} pages, the most it can have. Remove one to add another.`,
-		review.over && `"Approve" would make more than ${MAX_PAGES} pages. Remove some first.`,
-	];
+	// Not beside the message of a refused button, which says the same.
+	const limit =
+		message === SAID.full
+			? ''
+			: review.full
+				? `This band has ${MAX_PAGES} pages, the most it can have. Remove one to add another.`
+				: review.over
+					? `"Approve" would make more than ${MAX_PAGES} pages. Remove some first.`
+					: '';
 	const decide = [
 		review.approvable.length ? shownPages(band.id, review.approvable) + button('approve', 'Approve', 'button') : '',
 		review.searching ? '' : button('search-again', 'Search again', 'plain'),
@@ -260,7 +265,7 @@ ${about.filter(Boolean).join('\n')}
 </div>
 <div>
 ${added ? '' : status}${sourceList('Watched pages', watching)}${sourceList('Suggested sources', suggested)}${sourceList('Removed', removed)}${added ? status : ''}${form(fields, `${address}${button('add', '+ Add source', 'plain')}`)}
-${limits.map((note) => (note ? `<p class="muted">${note}</p>\n` : '')).join('')}${leftOut ? '<p class="muted">"Approve" leaves out pages that Claude could not open. Open such a page yourself, then approve it on its own.</p>\n' : ''}${decide ? form(fields, decide) : ''}
+${limit ? `<p class="muted">${limit}</p>\n` : ''}${leftOut ? '<p class="muted">"Approve" leaves out pages that Claude could not open. Open such a page yourself, then approve it on its own.</p>\n' : ''}${decide ? form(fields, decide) : ''}
 ${explained}</div>`;
 }
 

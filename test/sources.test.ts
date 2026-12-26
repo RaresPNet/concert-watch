@@ -862,6 +862,14 @@ describe('the limit of pages for a band', { timeout: 30_000 }, () => {
 		expect(await row('Quiet Circuit')).toContain('would make more than 10 pages');
 		expect(await said(press('Quiet Circuit', 'approve'))).toBe('full');
 		expect(await approved()).toEqual([]);
+		// One line about the limit is enough, also after a refusal and with 10 pages.
+		const lines = async (query: string) => (await show(query)).match(/at most 10 pages|has 10 pages|more than 10 pages/g);
+		expect(await lines('')).toEqual(['more than 10 pages']);
+		const id = (await formOf('Quiet Circuit', 'approve')).find(([name]) => name === 'id')![1];
+		expect(await lines(`?said=full&open=${id}`)).toEqual(['at most 10 pages']);
+		await add('Quiet Circuit', link(10));
+		expect(await lines('')).toEqual(['has 10 pages']);
+		await press('Quiet Circuit', 'remove-page', link(10));
 		await press('Quiet Circuit', 'remove-page', link(1));
 		expect(await said(press('Quiet Circuit', 'approve'))).toBe('approved');
 		expect(await approved()).toHaveLength(10);
@@ -1165,6 +1173,130 @@ describe('"Search again"', { timeout: 30_000 }, () => {
 		});
 	});
 
+	describe('of a band that is watched already', () => {
+		const NEW = 'https://other.example.com/list';
+		const extra = { kind: 'promoter_or_venue', url: NEW, reason: 'Lists a show.' };
+		const wrong = { ...found('other', '33333333-2222-4333-8444-555555555555'), summary: 'Another artist.' };
+		const again = async (result: object) => {
+			await press('Quiet Circuit', 'search-again');
+			await answer(result);
+		};
+		const doubted = async () =>
+			[...((await row('Quiet Circuit')).match(/<ul class="doubts">[\s\S]*?<\/ul>/)?.[0] ?? '').matchAll(/<li>([^<]*)/g)].map((item) => item[1]);
+		const DIFFERENT = [
+			'An earlier search did not give the same MusicBrainz ID, so the pages may be of different artists.',
+			'An earlier search gave another official site.',
+		];
+		const isLeft = async () => expect(await doubted()).toEqual(['Claude could not open a suggested page.']);
+		const isDone = async () => {
+			expect(await row('Quiet Circuit')).toContain('No dates yet');
+			expect(await doubted()).toEqual([]);
+			expect(await show()).not.toContain('To review');
+		};
+
+		it('warns when the new pages may be of another artist, until they are decided', async () => {
+			await answer();
+			await press('Quiet Circuit', 'approve');
+			await again({ ...wrong, similar_names: true, sources_disagree: true });
+			const shown = await row('Quiet Circuit');
+			expect(shown).toContain('Needs a look');
+			expect(shown).toContain('Another artist.');
+			expect(await doubted()).toEqual(['Other artists have a similar name.', 'The sources disagree.', ...DIFFERENT]);
+			const review = await show('?show=review');
+			expect(review).toContain('To review <span id="waiting">1</span>');
+			expect(review).not.toContain('action="/concerts/bands/approve-all"');
+			expect(await approved()).toEqual([site, tour]);
+
+			for (const page of wrong.pages) await press('Quiet Circuit', 'remove-page', page.url);
+			await isDone();
+			// The band is again who it was.
+			expect(await row('Quiet Circuit')).toContain('Invented synth trio.');
+			expect(await row('Quiet Circuit')).not.toContain('Another artist.');
+			// Also for the next search.
+			await again({ ...found(), pages: [extra, ...found().pages] });
+			expect(await doubted()).toEqual([]);
+			expect(await row('Quiet Circuit')).toContain('New page to approve');
+		});
+
+		it('compares with the search of a watched page, also when its official site is not watched', async () => {
+			await answer();
+			await press('Quiet Circuit', 'remove-page', site);
+			await press('Quiet Circuit', 'approve');
+			await again({ ...wrong, mbid: found().mbid });
+			expect(await doubted()).toEqual([DIFFERENT[1]]);
+			await again({ ...found(), mbid: wrong.mbid, pages: [found().pages[0], found().pages[1], extra] });
+			expect(await doubted()).toContain(DIFFERENT[0]);
+		});
+
+		it('says that there is a new page when nothing speaks against it', async () => {
+			await answer();
+			await press('Quiet Circuit', 'approve');
+			await again({ ...found(), pages: [...found().pages, extra] });
+			expect(await row('Quiet Circuit')).toContain('New page to approve');
+			expect(await doubted()).toEqual([]);
+			expect(await show('?show=review')).toContain('To review <span id="waiting">1</span>');
+			expect(await show('?show=review')).not.toContain('action="/concerts/bands/approve-all"');
+			// Pasting a link decides nothing about the new page.
+			await add('Quiet Circuit', link(1));
+			await press('Quiet Circuit', 'remove-page', link(1));
+			expect(await row('Quiet Circuit')).toContain('New page to approve');
+			await press('Quiet Circuit', 'approve');
+			expect(await approved()).toEqual([site, tour, NEW]);
+			await isDone();
+		});
+
+		it('has no doubt about a page that Claude could not open once a person approved it', async () => {
+			const unopened = { ...found().pages[0], could_not_open: { found_on: 'A database' } };
+			await answer({ ...found(), pages: [unopened, found().pages[1]] });
+			await press('Quiet Circuit', 'approve');
+			await isLeft();
+			await press('Quiet Circuit', 'approve-page', site);
+			await again({ ...found(), pages: [unopened, extra] });
+			expect(await row('Quiet Circuit')).toContain('New page to approve');
+			expect(await doubted()).toEqual([]);
+		});
+
+		it.each([
+			['the same pages', { ...found(), similar_names: true }],
+			['no pages', { outcome: 'nothing_found', note: 'Nothing else.' }],
+		])('is not under "To review" when the search gave %s', async (_what, result) => {
+			await answer();
+			await press('Quiet Circuit', 'approve');
+			await again(result);
+			await isDone();
+		});
+
+		it.each(['approve-page', 'approve'])('does not come back for pages that were left when "%s" was pressed', async (button) => {
+			await answer({ ...found(), similar_names: true });
+			// Found by the second search, and seen before anything was approved.
+			await again({ ...found(), similar_names: true, pages: [...found().pages, { ...extra, kind: 'tour_page', could_not_open: { found_on: 'A database' } }] });
+			if (button === 'approve') await add('Quiet Circuit', site);
+			await press('Quiet Circuit', button, button === 'approve' ? undefined : site);
+			const quiet = async () => {
+				expect(await row('Quiet Circuit')).toContain('No dates yet');
+				expect(await show()).not.toContain('To review');
+				// "Approve" would still act on them, so their doubts stay.
+				expect(await doubted()).toContain('Other artists have a similar name.');
+			};
+			await quiet();
+			await press('Quiet Circuit', 'remove-page', site);
+			await press('Quiet Circuit', 'approve-page', site);
+			await quiet();
+			await again({ ...found(), similar_names: true });
+			await quiet();
+		});
+
+		it('shows what the search found after a page was approved while it ran', async () => {
+			await answer();
+			await press('Quiet Circuit', 'search-again');
+			const old = await formOf('Quiet Circuit', 'approve');
+			await answer({ ...found(), pages: [...found().pages, extra] });
+			await post('sources', old);
+			expect(await approved()).toEqual([site, tour]);
+			expect(await row('Quiet Circuit')).toContain('New page to approve');
+		});
+	});
+
 	it('brings back nothing that "Not this band" turned down', async () => {
 		await answer();
 		await press('Quiet Circuit', 'not-this-band');
@@ -1186,7 +1318,7 @@ describe('"Search again"', { timeout: 30_000 }, () => {
 });
 
 describe('links that were approved before pasted links had to wait', () => {
-	it('stay approved and watched', async () => {
+	it('stay approved and watched, and only pages of a later search are new', async () => {
 		const old = await testDatabase('0006');
 		try {
 			await old.DB.batch([
@@ -1196,7 +1328,15 @@ describe('links that were approved before pasted links had to wait', () => {
 					(1, 'https://venue.example.com/list', 'added', 'listener', 1, 0), (1, 'https://quietcircuit.example.com/', 'official_site', NULL, 1, NULL)`,
 				),
 			]);
+			// Band 2 was corrected with "Not this band", then searched again. Band 1 has no search.
+			const jobs = ['{"artist_id":2}', '{"artist_id":2,"rejected":{}}', '{"artist_id":2,"rejected":{}}', '{"artist_id":3}'];
+			await old.DB.batch([
+				...jobs.map((input) => old.DB.prepare("INSERT INTO jobs (type, input) VALUES ('research', ?)").bind(input)),
+				old.DB.prepare("INSERT INTO sources (artist_id, url, kind, approved) VALUES (2, 'https://softrelay.example.com/', 'other', 1)"),
+			]);
 			await old.migrate();
+			const { results } = await old.DB.prepare('SELECT seen FROM sources ORDER BY id').all();
+			expect(results.map((source) => source.seen)).toEqual([0, 0, 2]);
 			expect((await approvedPages({ DB: old.DB } as Env)).map((page) => page.url)).toEqual([
 				'https://venue.example.com/list',
 				site,
