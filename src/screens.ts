@@ -179,6 +179,36 @@ function photo(spotifyId: string | null, name: string, address: string | null): 
 	return `<a class="photo" href="${href}" target="_blank" rel="noopener noreferrer" aria-label="${escape(name)} on Spotify"${data}></a>`;
 }
 
+const EXPLAINED = {
+	Artist: 'Click a row to see the band\'s pages.',
+	Why: 'Why it is suggested: your saved songs and most played artists.',
+	'Next concert': 'The next date found. Before that, how far the search is.',
+	Volume: 'How often the band is checked, from every 90 days to every day. The speaker mutes it.',
+	'Starting volume': 'Worked out from your listening. You can change it later.',
+};
+
+/** The headers of the columns. Each shows its explanation on hover, focus and touch. */
+function columns(kind: string, ...headers: [name: keyof typeof EXPLAINED, explanation?: string][]): string {
+	const cells = headers.map(([name, explanation = EXPLAINED[name]], index) => {
+		const id = `explain-${index}`;
+		return `<span><button type="button" aria-describedby="${id}">${name}</button><span class="explain" role="tooltip" id="${id}">${explanation}</span></span>`;
+	});
+	return `<div class="columns${kind}">${cells.join('')}</div>`;
+}
+
+/** A thick X, drawn as heavy as the bold headings. */
+const CROSS = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3l10 10M13 3 3 13"/></svg>';
+
+/** The one question that the page asks before it stops watching a band. The script fills in the name. */
+const ASK = `<dialog id="ask" aria-labelledby="ask-title" aria-describedby="ask-text">
+<form method="dialog">
+<h2 id="ask-title"></h2>
+<p id="ask-text">Checks and emails for it stop. If you add it again, its pages are still here, but its volume starts over.</p>
+<button class="button" value="stop">Stop watching</button>
+<button class="plain" value="keep">Keep</button>
+</form>
+</dialog>`;
+
 /** A row of the choose screen. With no artist it is the empty row that "Add band" fills in. */
 function chooseRow(artist?: Suggestion): string {
 	const id = artist?.spotify_id ?? '';
@@ -225,7 +255,7 @@ ${since}<div class="tools">
 </div>
 <p id="added" role="status"></p>
 <form id="choose" method="post" action="/concerts/choose">
-<div class="columns" aria-hidden="true"><span>Artist</span><span>Why</span><span>Starting volume</span></div>
+${columns('', ['Artist', 'Tick the bands you want to watch.'], ['Why'], ['Starting volume'])}
 <ul class="bands">
 ${artists.map(chooseRow).join('\n')}
 </ul>
@@ -315,8 +345,8 @@ function sourceItem(source: { url: string; kind: Source['kind'] }, note: string,
 		if (action === 'check-now') {
 			return `<button class="link" name="do" value="check-now" formaction="/concerts/bands/dates" aria-label="Check ${escape(source.url)} now">Check now</button>`;
 		}
-		const verb = action === 'approve-page' ? 'Approve' : 'Remove';
-		return button(action, verb, 'link', `${verb} ${source.url}`);
+		if (action === 'approve-page') return button(action, 'Approve', 'link', `Approve ${source.url}`);
+		return `<button class="x" name="do" value="${action}" aria-label="Remove ${escape(source.url)}" title="Remove">${CROSS}</button>`;
 	});
 	return `<li><span>${link(source.url, name)} <span class="muted">${note}</span>${checks && ` <span class="muted checks">${checks}</span>`}</span>${form({ ...fields, url: source.url }, buttons.join(''))}</li>`;
 }
@@ -552,10 +582,10 @@ export async function bandsPage(env: Env, userId: string, query: URLSearchParams
 <span class="who"><button type="button" class="open" aria-expanded="${opened}" aria-controls="detail-${id}" aria-label="Sources of ${escape(name)}">›</button>${photo(band.spotify_id, name, band.photo)}<span class="name">${escape(name)}</span></span>
 <span class="why${status === review.status || !next ? '' : ' next'}">${status}</span>
 ${slider('', name, volume, band.muted === 1)}
-<button type="button" class="link remove" aria-label="Remove ${escape(name)}">Remove</button>
-<div class="detail" id="detail-${id}"${opened ? '' : ' hidden'}>
+<button type="button" class="x remove" aria-label="Remove ${escape(name)}" title="Remove">${CROSS}</button>
+<div class="fold" id="detail-${id}"${opened ? '' : ' inert'}><div><div class="detail">
 ${panel(userId, band, research, review, show, opened ? message : '', opened && query.has('add'), found, progress, volumes.get(id))}
-</div>
+</div></div></div>
 </li>`;
 	});
 	const right = waiting.filter(({ review }) => review.status === 'Looks right');
@@ -573,10 +603,11 @@ ${waiting.length ? `${filter('/concerts/bands?show=review', !!show, `To review <
 ${sync}
 </div>
 <p id="saved" role="status">${above}</p>
-${approveAll}<div class="columns removable" aria-hidden="true"><span>Artist</span><span>Next concert</span><span>Volume</span></div>
+${approveAll}${columns(' removable', ['Artist'], ['Next concert'], ['Volume'])}
 <ul class="bands removable">
 ${rows.join('\n')}
 </ul>
+${ASK}
 ${volumeScript()}
 <script>${PHOTO_SCRIPT}</script>
 <script>${BANDS_SCRIPT}</script>

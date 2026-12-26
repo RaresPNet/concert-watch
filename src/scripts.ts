@@ -232,33 +232,32 @@ list.addEventListener('change', (event) => {
 	const name = row.querySelector('.name').textContent;
 	send('/concerts/bands/volume', { id: row.dataset.id, volume: event.target.value }, () => 'Saved the volume of ' + name + '.');
 });
-list.addEventListener('click', (event) => {
-	const speaker = event.target.closest('button.speaker');
-	if (speaker) {
-		const row = speaker.closest('.row');
-		const volume = speaker.closest('.volume');
-		const input = volume.querySelector('input');
-		const muted = speaker.getAttribute('aria-pressed') !== 'true';
-		speaker.setAttribute('aria-pressed', muted);
-		volume.toggleAttribute('data-muted', muted);
-		input.disabled = muted;
-		show(input);
-		const name = row.querySelector('.name').textContent;
-		send('/concerts/bands/mute', { id: row.dataset.id, muted: muted ? 1 : 0 }, () => (muted ? 'Muted ' : 'Unmuted ') + name + '.');
-		return;
-	}
-	if (event.target.matches('.open')) {
-		const open = event.target.getAttribute('aria-expanded') !== 'true';
-		event.target.setAttribute('aria-expanded', open);
-		document.getElementById(event.target.getAttribute('aria-controls')).hidden = !open;
-		return;
-	}
-	if (!event.target.matches('.remove')) return;
-	const row = event.target.closest('.row');
+// Opens or closes a band's panel. A closed one is inert, so nothing in it can be reached, not even while it closes.
+function toggle(button) {
+	const open = button.getAttribute('aria-expanded') !== 'true';
+	button.setAttribute('aria-expanded', open);
+	document.getElementById(button.getAttribute('aria-controls')).inert = !open;
+}
+// What has clicks of its own. A press that began there, such as a slider dragged and let go, is not the row's.
+const OWN = 'a, button, input, label, form, .volume, .fold';
+let pressed;
+list.addEventListener('pointerdown', (event) => (pressed = event.target));
+const ask = document.getElementById('ask');
+let asked;
+ask.addEventListener('click', (event) => event.target === ask && ask.close());
+ask.addEventListener('close', () => {
+	asked.querySelector('.remove').focus();
+	if (ask.returnValue === 'stop') remove(asked);
+});
+function remove(row) {
 	const name = row.querySelector('.name').textContent;
-	if (!confirm('Stop watching ' + name + '?')) return;
 	send('/concerts/bands/remove', { id: row.dataset.id }, () => {
+		// The focus moves on to the next row that shows, unless it has left this one meanwhile.
+		const focused = row.contains(document.activeElement);
+		const rows = [...list.children].filter((other) => other === row || !other.hidden);
+		const next = rows[rows.indexOf(row) + 1] || rows[rows.indexOf(row) - 1];
 		row.remove();
+		if (focused) (next ? next.querySelector('.open') : document.querySelector('a[href="/concerts/choose"]')).focus();
 		const total = document.getElementById('total');
 		total.textContent = total.textContent - 1;
 		const waiting = document.getElementById('waiting');
@@ -274,6 +273,36 @@ list.addEventListener('click', (event) => {
 		}
 		return 'Removed ' + name + '.';
 	});
+}
+list.addEventListener('click', (event) => {
+	const speaker = event.target.closest('button.speaker');
+	if (speaker) {
+		const row = speaker.closest('.row');
+		const volume = speaker.closest('.volume');
+		const input = volume.querySelector('input');
+		const muted = speaker.getAttribute('aria-pressed') !== 'true';
+		speaker.setAttribute('aria-pressed', muted);
+		volume.toggleAttribute('data-muted', muted);
+		input.disabled = muted;
+		show(input);
+		const name = row.querySelector('.name').textContent;
+		send('/concerts/bands/mute', { id: row.dataset.id, muted: muted ? 1 : 0 }, () => (muted ? 'Muted ' : 'Unmuted ') + name + '.');
+		return;
+	}
+	const row = event.target.closest('.row');
+	if (event.target.closest('.remove')) {
+		asked = row;
+		document.getElementById('ask-title').textContent = 'Stop watching ' + row.querySelector('.name').textContent + '?';
+		// Escape leaves the value as it was, so it is emptied first.
+		ask.returnValue = '';
+		ask.showModal();
+		// Not "Stop watching", so that Enter does not remove a band by accident.
+		return ask.querySelector('[value=keep]').focus();
+	}
+	if (event.target.matches('.open')) return toggle(event.target);
+	// Anywhere else on the row, unless text was selected.
+	if (!row || event.target.closest(OWN) || pressed?.closest(OWN) || String(getSelection())) return;
+	toggle(row.querySelector('.open'));
 });
 `;
 
