@@ -122,7 +122,7 @@ describe('opening pages', () => {
 	it('says so when a page shows no dates, and asks Claude nothing', async () => {
 		pages[TOUR] = '<h1>Tour</h1><div id="widget"></div><script>load("5 Feb 2027 Cluj")</script><footer>© 2026</footer>';
 		await tick();
-		expect(await row()).toContain('Opened on 26 Dec. Its text has no coming dates. It may load them with a script.');
+		expect(await row()).toContain('Opened on 26 Dec. The app found no coming dates in its text. It may load them with a script.');
 		expect(await nextJob(env)).toBeNull();
 	});
 });
@@ -184,6 +184,15 @@ describe('a page that Claude reads', () => {
 		expect(await row()).toContain(`<span class="from"><a href="${TOUR}"`);
 		expect(await row()).toContain('<span class="why next">5 Feb 2027 · Cluj-Napoca</span>');
 		expect(await row()).toContain('Read on 26 Dec: 3 dates.');
+	});
+
+	it('confirms no concert of a tour that has one range for all its cities', async () => {
+		const tour = 'turneu național 5-12 februarie 2027: Cluj, Sibiu, Brașov';
+		pages[TOUR] = `<p>${tour}</p>`;
+		await tick();
+		await answer(claim('2027-02-05', 'Cluj', tour), claim('2027-02-05', 'Sibiu', tour), claim('2027-02-05', 'Brașov', tour));
+		expect(await listed('Concert dates')).toEqual([]);
+		expect(await listed('Unconfirmed')).toHaveLength(3);
 	});
 
 	it('is saved together with its concerts, or not at all', async () => {

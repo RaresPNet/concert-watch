@@ -14,7 +14,7 @@ List every concert of this artist from today on, also those of festivals and as 
 
 For each concert give:
 - date: the day of the concert as YYYY-MM-DD. For a festival or a run of days, the first day that the text gives. If the text gives no year, give the year that fits best.
-- city: the city, spelled as in the text. Leave the concert out if the text names no city for it.
+- city: the city, spelled as in the text. If the text gives several cities for one date, list the concert once for each city, with the same passage. Leave the concert out if the text names no city for it.
 - venue: the venue, spelled as in the text. Leave it out if the text names none. Never guess.
 - passage: the exact passage of the text that gives this concert, copied letter by letter, with its line breaks, in one piece and without leaving anything out. It must hold the date with its year and the city, and also the name of the artist if that is beside them. Do not take in parts of another concert. An empty line in the text separates things, so a passage without one is best.
 
@@ -70,11 +70,16 @@ export const dayOf = (now: number) => new Date(now).toISOString().slice(0, 10);
 
 /** Words that make the date beside them something else than a concert that takes place. */
 const NOT_ON =
-	/\b(cancell?ed|postponed|rescheduled|moved|anulat|amanat|reprogramat|posted|published|postat|publicat|pre-?sale|on sale (?:from|on|starts?)|(?:in|la) vanzare (?:din|de la))\b/;
+	/\b(?:cancel\w*|annul\w*|called off|abgesagt|verschoben|postpon\w*|reschedul\w*|moved|anul(?:at|ea|ar)\w*|aman(?:a|(?:at|ar)\w*)|reprogram\w*|mut(?:a|at\w*)|nu mai are loc|posted|published|postat\w*|publicat\w*|pre-?sale|on sale (?:from|on|starts?)|vanzare (?:din|de la|pe))\b/;
+// 02.13.2027 has the month first, and then so can every other date with dots on the page.
+const MONTH_FIRST = /(?<![\d.])\d{1,2}\.(?:1[3-9]|2\d|3[01])\.20\d\d/;
 
 /** The paragraphs of a saved text, ready to look for passages. */
-export const paragraphsOf = (text: string) =>
-	text.split('\n\n').map((paragraph) => ({ folded: fold(paragraph), squeezed: squeeze(paragraph) }));
+export function paragraphsOf(text: string) {
+	const monthFirst = MONTH_FIRST.test(text);
+	return text.split('\n\n').map((paragraph) => ({ folded: fold(paragraph), squeezed: squeeze(paragraph), monthFirst }));
+}
+type Paragraphs = ReturnType<typeof paragraphsOf>;
 
 type Claim = { date: string; city: string; venue?: string; passage: string };
 
@@ -82,7 +87,7 @@ type Claim = { date: string; city: string; venue?: string; passage: string };
  * Judges a concert that Claude read, against the saved text. The passage must stand in one paragraph,
  * where the page ties nothing to any other date, and must itself hold the date and the city.
  */
-export function check(text: ReturnType<typeof paragraphsOf>, claim: Claim, page: { band: string; own: boolean; now: number }): Pick<Reading, 'doubt' | 'end' | 'venue'> {
+export function check(text: Paragraphs, claim: Claim, page: { band: string; own: boolean; now: number }): Pick<Reading, 'doubt' | 'end' | 'venue'> {
 	const passage = squeeze(claim.passage);
 	const places = text.filter((paragraph) => holds(paragraph.squeezed, passage));
 	const venue = claim.venue && places.length && places.every((place) => has(place.folded, claim.venue!)) ? claim.venue : null;
@@ -91,15 +96,16 @@ export function check(text: ReturnType<typeof paragraphsOf>, claim: Claim, page:
 
 	let end: string | null = null;
 	let rest = passage;
-	for (const { folded } of places) {
+	for (const { folded, monthFirst } of places) {
 		const found = dates(folded);
 		const [year, month, day] = claim.date.split('-').map(Number);
 		if (!found.length || found.some((date) => date.month !== month || date.day !== day || (date.year ?? year) !== year)) {
-			return no(found.length > 1 ? 'The page gives several dates there.' : 'The page gives another date there.');
+			if (found.length > 1) return no('The page gives several dates there.');
+			return no(found[0]?.month ? 'The page gives another date there.' : 'The app could not read a date there.');
 		}
-		const whole = found.filter((date) => date.sure && iso(date.year!, date.month, date.day) === claim.date);
+		const whole = found.filter((date) => date.sure && !(monthFirst && /^[\d\s-]+\./.test(folded.slice(date.at))) && iso(date.year!, date.month, date.day) === claim.date);
 		const inside = whole.filter((date) => holds(passage, squeeze(folded.slice(date.at, date.to))));
-		if (!inside.length) return no(found[0].year ? 'The date can be read in more than one way.' : 'The page gives no year there.');
+		if (!inside.length) return no(found[0].year ? 'The date can be read in more than one way.' : 'The page gives no full year there.');
 		if (found.some((date) => date.end !== found[0].end)) return no('The page gives several dates there.');
 		end = found[0].end;
 		for (const date of inside) rest = rest.replace(squeeze(folded.slice(date.at, date.to)), ' | ');
@@ -108,7 +114,7 @@ export function check(text: ReturnType<typeof paragraphsOf>, claim: Claim, page:
 	}
 	if (!has(rest, claim.city)) return no('The page does not name this city beside the date.');
 	// The day a text was written is never later than today.
-	if (claim.date <= latestToday(page.now)) return no('The date is today, so it can be the day the page was written.');
+	if (claim.date <= latestToday(page.now)) return no('The date is so near that it can be the day the page was written.');
 	return { doubt: null, end, venue };
 }
 
@@ -156,10 +162,31 @@ export function save(env: Env, page: { source_id: number; artist_id: number; rea
 	];
 }
 
+/**
+ * Judges a whole answer. Code cannot know which word is a city, but the answer names some. When it gives
+ * two cities for one paragraph, or a paragraph also names the city of another concert, there is a doubt.
+ */
+export function judge(text: Paragraphs, concerts: Claim[], page: { band: string; own: boolean; now: number }): Reading[] {
+	const cities = [...new Map(concerts.map(({ city }) => [cityKey(city), words(city)]))].filter(([, city]) => city.trim());
+	const passages = concerts.map(({ passage }) => squeeze(passage));
+	const places = text.map((paragraph) => {
+		const spaced = words(paragraph.folded);
+		const claims = new Set(passages.flatMap((passage, index) => (holds(paragraph.squeezed, passage) ? [index] : [])));
+		return { paragraph, claims, claimed: new Set([...claims].map((index) => cityKey(concerts[index].city))), named: cities.filter(([, city]) => spaced.includes(city)) };
+	});
+	return concerts.map((one, index) => {
+		const own = words(one.city);
+		const mine = places.filter(({ claims }) => claims.has(index));
+		// "Frankfurt am Main" also names the "Frankfurt" of another concert.
+		const several = mine.some(({ claimed, named }) => claimed.size > 1 || named.some(([key, city]) => key !== cityKey(one.city) && !own.includes(city)));
+		const said = check(mine.map(({ paragraph }) => paragraph), one, page);
+		return { ...one, ...said, doubt: said.doubt ?? (several ? 'The page names several cities beside this date.' : null) };
+	});
+}
+
 /** Saves what Claude read, each date judged by code. */
 export function saveResult(env: Env, input: Input, { concerts }: Result): D1PreparedStatement[] {
 	const page = { band: input.artist, own: input.own_page, now: input.read_at };
-	const text = paragraphsOf(input.text);
-	const coming = concerts.map((one) => ({ ...one, ...check(text, one, page) })).filter((one) => (one.end ?? one.date) >= input.today);
+	const coming = judge(paragraphsOf(input.text), concerts, page).filter((one) => (one.end ?? one.date) >= input.today);
 	return save(env, input, coming);
 }

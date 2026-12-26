@@ -1,5 +1,6 @@
 // Dates as pages write them, in English and Romanian. Whatever is not certain is found all the same and
-// marked as not sure: a date that is overlooked could make two concerts look like one.
+// marked as not sure: a date that is overlooked could make two concerts look like one. So are dates in
+// other languages, without saying which month it is.
 
 /** Text without accents, capitals and fancy signs, so that two spellings of the same thing are equal. */
 export const fold = (text: string) =>
@@ -8,13 +9,14 @@ export const fold = (text: string) =>
 				.normalize('NFD')
 				.replace(/[\u0300-\u036f\u00ad\u200b-\u200d\ufeff]/g, '')
 				.replace(/[\u2010-\u2015\u2212]/g, '-')
-				.replace(/[\u2018\u2019]/g, "'")
+				.replace(/[\u2018\u2019\u02bc\u00b4]/g, "'")
 		: text
 	).toLowerCase();
 
 export type Found = {
 	/** Null when the page gives none. */
 	year: number | null;
+	/** 0 when it is in a language that the app does not know. */
 	month: number;
 	day: number;
 	/** The last day of a range, as YYYY-MM-DD. */
@@ -30,14 +32,33 @@ const MONTHS: Record<string, number> = { jan: 1, ian: 1, feb: 2, mar: 3, apr: 4,
 const MONTH =
 	'(jan(?:uary)?|ian(?:uarie)?|feb(?:ruary|ruarie)?|mar(?:ch|tie|t)?|apr(?:il|ilie)?|may|mai|june?|iun(?:ie)?|july?|iul(?:ie)?|aug(?:ust)?|sept?(?:ember|embrie)?|oct(?:ober|ombrie)?|nov(?:ember)?|noiembrie|dec(?:ember|embrie)?)(?![a-z])';
 const DAY = '(\\d{1,2})(?:\\s?(?:st|nd|rd|th)\\b)?';
-const TO = '\\s*(?:-|\\bto\\b|\\buntil\\b|\\bpana (?:la|pe)\\b)\\s*';
-const YEAR = "(?:[\\s.,'/-]{0,4}(20\\d\\d)(?!\\d))?";
+// Not over the end of a line: a dash can be an empty cell between two rows.
+const TO = ' *(?:-|\\bto\\b|\\buntil\\b|\\bpana (?:la|pe)\\b) *';
+/** 2027 or '27. */
+const YEAR = "(?:[\\s.,'/-]{0,4}(20\\d\\d|(?<=')\\d\\d)(?!\\d))?";
+// "Mar" is also Tuesday in Romanian. Then a whole date follows, with a month of its own.
+// In "Mar 9" above "Apr 2027" it is the month.
+const TUESDAY = `mar(?![ .,]{0,3}\\d+[ .,]*\\n)[\\s.,]{0,3}\\d{1,2}(?:[\\s.]{0,3}${MONTH.replace('(', '(?:')}[\\s.,]{0,3}(?:20|')\\d\\d|([./-])\\d{1,2}\\9\\d\\d)`;
+/** Names of months in many languages. A list and not a pattern, because a long pattern takes milliseconds to prepare. */
+const MONTH_NAMES = new Set(
+	(
+		'jan january ian ianuarie januar januari janner janvier janv enero ene gennaio janeiro stycznia ledna feb february februarie februar februari fevrier fev fevr febrero febbraio fevereiro lutego unora ' +
+		'mar march martie mart marz maerz mrz mars marzo marco maart mrt marca brezna apr april aprilie avril avr abril abr aprile kwietnia dubna may mai mayo maggio maio mei maja kvetna ' +
+		'jun june iun iunie juni juin junio giugno giu junho czerwca cervna jul july iul iulie juli juillet juil julio luglio lug julho lipca cervence aug august augustus aout agosto sierpnia srpna ' +
+		'sep sept september septembrie septembre septiembre settembre setembro wrzesnia zari oct october octombrie oktober okt octobre octubre ottobre ott outubro pazdziernika rijna ' +
+		'nov november noiembrie novembre noviembre novembro listopad listopadu dec december decembrie dezember dez decembre diciembre dicembre dic dezembro grudnia prosince'
+	).split(' '),
+);
+export const isMonth = (word = '') => MONTH_NAMES.has(word);
+const FULL_YEAR = '(20\\d\\d)(?!\\d)';
 const DATE = new RegExp(
 	[
 		'(?<![\\d:])(20\\d\\d)([-/.])(\\d\\d?)\\2(\\d\\d?)(?!\\d)',
 		`(?<![\\d:])(?:${DAY}${TO})?${DAY}(?: of)?[\\s.,/-]{0,4}${MONTH}${YEAR}`,
-		`(?<![a-z])${MONTH}[\\s.,-]{0,3}(?!\\d+:)${DAY}(?!\\d)(?:${TO}(?!\\d+[:.])${DAY}(?!\\d))?${YEAR}`,
-		'(?<![\\d:])(?:(\\d{1,2})\\s*-\\s*)?(\\d{1,2})([./-])(\\d{1,2})(?:\\15(20\\d\\d|\\d\\d))?(?!\\d)',
+		`(?<![a-z])(?!${TUESDAY})${MONTH}[\\s.,-]{0,3}(?!\\d+:)${DAY}(?!\\d)(?:${TO}(?!\\d+[:.])${DAY}(?!\\d))?${YEAR}`,
+		'(?<![\\d:])(?:(\\d{1,2})\\s*-\\s*)?(\\d{1,2})([./-])(\\d{1,2})(?:\\16(20\\d\\d|\\d\\d))?(?!\\d)',
+		// Not understood, only noticed: "5 fevrier", "5 de febrero de 2027", "5. 2. 2027", and any other word before a year.
+		`(?<![\\d:])(\\d{1,2})(?:[\\s.]{0,3}(?:de |d')?([a-z]{3,12})(?![a-z])(?:[\\s.,'/-]{0,4}(?:del? )?${FULL_YEAR})?| ?[./] ?\\d{1,2} ?[./] ?${FULL_YEAR}|[ .]{1,2}[^\\s\\d.,:;|/()-]{1,12}[ .,'-]{1,3}${FULL_YEAR})`,
 	].join('|'),
 	'g',
 );
@@ -62,8 +83,11 @@ const possible = (day: number, month: number) => month >= 1 && month <= 12 && da
 export function dates(text: string): Found[] {
 	const found: Found[] = [];
 	for (const match of text.matchAll(DATE)) {
-		const [whole, y1, , m1, d1, from2, d2, m2, y2, m3, d3, to3, y3, from4, a4, sign4, b4, y4] = match;
-		let year: number | null = Number(y1 ?? y2 ?? y3 ?? 0) || null;
+		const [whole, y1, , m1, d1, from2, d2, m2, y2, , m3, d3, to3, y3, from4, a4, sign4, b4, y4, d5, word5, ...y5] = match;
+		if (word5 && !isMonth(word5) && !y5[0]) continue;
+		const written = y1 ?? y2 ?? y3 ?? y5.find(Boolean);
+		// '27 is 2027, and '99 is over.
+		let year = written ? Number(written) + (written.length === 4 ? 0 : Number(written) < 70 ? 2000 : 1900) : null;
 		let month = Number(m1) || MONTHS[(m2 ?? m3)?.slice(0, 3)];
 		let day = Number(d1 ?? from2 ?? d2 ?? d3);
 		const last = Number((from2 && d2) ?? to3 ?? (from4 && a4) ?? 0);
@@ -73,13 +97,14 @@ export function dates(text: string): Found[] {
 			if (sign4 === '-' && !y4) continue;
 			const [a, b] = [Number(a4), Number(b4)];
 			year = y4?.length === 4 ? Number(y4) : null;
-			// With dots the day always comes first. With other signs that depends on the country.
-			const swapped = sign4 !== '.' && !possible(a, b);
-			clear = sign4 === '.' || swapped || a === b || !possible(b, a);
+			// With dots the day comes first. With other signs that depends on the country.
+			const swapped = !possible(a, b);
+			clear = sign4 === '.' ? !swapped : swapped || a === b || !possible(b, a);
 			[day, month] = swapped ? [b, a] : [a, b];
 			if (from4) day = Number(from4);
 		}
-		if (!possible(day, month)) continue;
+		if (d5) [day, month] = [Number(d5), 0];
+		else if (!possible(day, month)) continue;
 		const at = match.index;
 		const to = at + whole.length;
 		// On several lines, those lines hold nothing else. Or a hall's number and the next month look like a date.

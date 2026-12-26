@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { dates } from '../src/dates';
+import { dates, fold } from '../src/dates';
 import { extract, textToRead } from '../src/extract';
-import { check, paragraphsOf } from '../src/reading';
+import { check, judge as judgeAll, paragraphsOf } from '../src/reading';
 
 // Invented bands and pages. The page text is judged on 26 December 2026.
 const NOW = Date.UTC(2026, 11, 26, 12);
@@ -14,7 +14,7 @@ const doubt = (...claim: Parameters<typeof judge>) => judge(...claim).doubt;
 const event = (fields: object) => `<script type="application/ld+json">${JSON.stringify({ '@type': 'MusicEvent', name: 'Quiet Circuit', location: { name: 'Form Space', address: { addressLocality: 'Cluj-Napoca' } }, ...fields })}</script>`;
 
 describe('a date in the text of a page', () => {
-	const read = (text: string) => dates(text.toLowerCase()).map((d) => `${d.year ?? '?'}-${d.month}-${d.day}${d.end ? ` to ${d.end}` : ''}${d.sure ? '' : ' unsure'}`);
+	const read = (text: string) => dates(fold(text)).map((d) => `${d.year ?? '?'}-${d.month}-${d.day}${d.end ? ` to ${d.end}` : ''}${d.sure ? '' : ' unsure'}`);
 
 	it.each([
 		['5 februarie 2027', '2027-2-5'],
@@ -28,6 +28,20 @@ describe('a date in the text of a page', () => {
 		['15 mai 2027', '2027-5-15'],
 		['10-13 iunie 2027', '2027-6-10 to 2027-06-13'],
 		['June 10 - 13, 2027', '2027-6-10 to 2027-06-13'],
+		["vineri, 5 februarie '27, ora 19:30", '2027-2-5'],
+		['Feb 5 ’27', '2027-2-5'],
+		["10-13 iunie '27", '2027-6-10 to 2027-06-13'],
+		["5 feb '99", '1999-2-5'],
+		// "Mar" is Tuesday when a whole date follows, and a month otherwise.
+		['Mar 9 februarie 2027 - Cluj', '2027-2-9'],
+		["Mar. 9 feb '27", '2027-2-9'],
+		['Mar, 16 februarie 2027', '2027-2-16'],
+		['Mar. 23.02.2027 Iasi', '2027-2-23'],
+		['Mar\n09\nfeb\n2027', '2027-2-9'],
+		['9 Mar 2027', '2027-3-9'],
+		['Mar 9, 2027', '2027-3-9'],
+		['Mar 9\nApr 2027', '?-3-9 unsure'],
+		['Mar 9 - Mar 12, 2027', '2027-3-9 to 2027-03-12'],
 		['28 June - 2 July 2027', '2027-6-28 to 2027-07-02'],
 		['28 dec - 2 ian 2027', '2026-12-28 to 2027-01-02'],
 		['10.06 - 13.06.2027', '2027-6-10 to 2027-06-13'],
@@ -37,6 +51,15 @@ describe('a date in the text of a page', () => {
 		['03/04/2027', '2027-4-3 unsure'],
 		['05.02.27', '?-2-5 unsure'],
 		['31 februarie 2027', '2027-2-31 unsure'],
+		['02.13.2027', '2027-2-13 unsure'],
+		// Noticed, but not understood.
+		['5 février 2027', '2027-0-5 unsure'],
+		['5 de febrero de 2027', '2027-0-5 unsure'],
+		['5. März 2027', '2027-0-5 unsure'],
+		['8 lutego 2027', '2027-0-8 unsure'],
+		['5. Juni', '?-0-5 unsure'],
+		['5. 2. 2027', '2027-0-5 unsure'],
+		['5 helmikuuta 2027', '2027-0-5 unsure'],
 		// A whole tour, not a festival.
 		['5 Feb 2027 - 30 Apr 2027', '2027-2-5 to 2027-04-30 unsure'],
 		// The number and the month are of different things.
@@ -44,7 +67,12 @@ describe('a date in the text of a page', () => {
 		['5 Feb\n2027 seats', '2027-2-5 unsure'],
 	])('%j is %s', (text, said) => expect(read(text)).toEqual([said]));
 
-	it.each(['doors 19:30', '20.30', '2027', 'may 2027', 'call 0264 123 456', 'ages 10-12', '45.13.2027'])('is not in %j', (text) =>
+	it('is one of two when an empty cell or a line stands between them', () => {
+		expect(read('5 Feb 2027\n-\n8 Feb 2027')).toEqual(['2027-2-5', '2027-2-8']);
+		expect(read('Mar 5\nApr 10, 2027')).toEqual(['?-3-5 unsure', '2027-4-10']);
+	});
+
+	it.each(['doors 19:30', '20.30', '2027', 'may 2027', 'call 0264 123 456', 'ages 10-12', '45.13.2027', '80 lei', '5 seats left'])('is not in %j', (text) =>
 		expect(read(text)).toEqual([]));
 });
 
@@ -59,6 +87,31 @@ describe('the saved text of a page', () => {
 	it('leaves out concerts that are over, and is empty without any date', () => {
 		expect(saved('<p>5 Feb 2020 Sibiu</p><p>5 Feb 2027 Cluj</p>')).toBe('5 Feb 2027 Cluj');
 		expect(saved('<p>5 Feb 2020 Sibiu</p><p>© 2027 Quiet Circuit</p>')).toBe('');
+	});
+
+	it.each([
+		['days under a month, after the day of the post', '<main><p>Postat pe 20 decembrie 2026</p><h3>Februarie 2027</h3><p>5 – Cluj</p><p>8 – Sibiu</p></main>', '5 – Cluj'],
+		['days under a month without a year', '<main><p>Last updated 20 Dec 2026</p><h3>FEBRUARY</h3><p>5 – Cluj</p></main>', '5 – Cluj'],
+		['days under a heading with a month', '<main><p>Last updated 20 Dec 2026</p><h3>Shows in February</h3><p>Cluj</p></main>', 'Shows in February'],
+		['days without a month', '<main><p>Last updated 20 Dec 2026</p><p>5 – Cluj</p></main>', '5 – Cluj'],
+		['a list that is far from the day of the post', `<main><p>Last updated 20 Dec 2026</p>${'<p>News</p>'.repeat(9)}<h3>Winter 2027</h3><p>Cluj</p></main>`, 'Winter 2027'],
+		['a list in German', '<ul><li>12. September 2026 Berlin</li><li>5. März 2027 Köln</li><li>7. Oktober 2027 Wien</li></ul>', '5. März 2027 Köln\n\n7. Oktober 2027 Wien'],
+		['French', '<p>5 février 2027 Paris</p>', '5 février 2027 Paris'],
+		['Spanish', '<p>5 de febrero de 2027 Madrid</p>', '5 de febrero de 2027 Madrid'],
+		['Polish', '<p>8 lutego 2027 Kraków</p>', '8 lutego 2027 Kraków'],
+		['Italian', '<p>9 gennaio 2027 Roma</p>', '9 gennaio 2027 Roma'],
+		['a list whose heading is apart', '<section><h3>February tour</h3></section><div><p>5 – Cluj</p><p>8 – Sibiu</p></div>', '8 – Sibiu'],
+		['the month before the day in the middle of a line', '<p>Teatro Grande, Febbraio 9, Roma</p>', 'Febbraio 9'],
+		['the month before the day', '<p>Febbraio 9, Roma</p>', 'Febbraio 9, Roma'],
+		['another alphabet', '<p>2027年2月5日 東京</p>', '2027年2月5日 東京'],
+	])('keeps what can be a coming date: %s', (_what, html, kept) => expect(saved(html)).toContain(kept));
+
+	it('is empty when a story only mentions a month', () => {
+		expect(saved('<p>We spent a long winter in the studio, from December to February</p>')).toBe('');
+	});
+
+	it('leaves out what is over in any language', () => {
+		expect(saved('<ul><li>5. März 2019 Köln</li><li>03/04/2019 Wien</li><li>5 février 2027 Paris</li></ul>')).toBe('5 février 2027 Paris');
 	});
 
 	it('keeps the part about concerts of a very long page', () => {
@@ -129,10 +182,44 @@ describe('a date that Claude read', () => {
 		['03.04 read the wrong way', '<p>03.04.2027 Cluj</p>', '2027-03-04', 'Cluj', '03.04.2027 Cluj'],
 		['the day a news post was written', '<article>26 Dec 2026 <p>We love Cluj!</p></article><p>1 Jan 2020</p>', '2026-12-26', 'Cluj', '26 Dec 2026 We love Cluj!'],
 		['the start of the ticket sale', '<p>Cluj: on sale from 10 Jan 2027</p>', '2027-01-10', 'Cluj', 'Cluj: on sale from 10 Jan 2027'],
+		...['reprezentație anulată', 'anulate', 'se anulează', 'amânată', 'amânate', 'se amână', 'reprogramată', 'se reprogramează', 's-a mutat la Sibiu', 'se mută la Sibiu', 'nu mai are loc', 'abgesagt', 'annulé', 'called off', 'canceled', 'Cancellation', 'postponed', 'rescheduled', 'has been moved to Sibiu'].map((word) => [
+			`a concert with "${word}" beside it`, `<p>5 Feb 2027 Cluj - ${word}</p>`, '2027-02-05', 'Cluj', '5 Feb 2027 Cluj',
+		]),
+		['a dotted date on a page that has the month first', '<p>03.04.2027 Cluj</p><p>02.13.2027 Sibiu</p>', '2027-04-03', 'Cluj', '03.04.2027 Cluj'],
+		['the city after a date in another language', '<div><p>30. April 2027</p><p>Berlin</p><p>5. Juni 2027</p><p>Köln</p></div>', '2027-04-30', 'Köln', '30. April 2027 Berlin 5. Juni 2027 Köln'],
+		['the days of two rows as one festival', '<table><tr><td>5 Feb 2027<td>-<tr><td>8 Feb 2027<td>Cluj</table>', '2027-02-05', 'Cluj', '5 Feb 2027 - 8 Feb 2027 Cluj'],
 		['a cancelled concert', '<p>5 Feb 2027 Cluj <b>CANCELLED</b></p>', '2027-02-05', 'Cluj', '5 Feb 2027 Cluj'],
 		['a concert that is cancelled elsewhere on the page', '<p>5 Feb 2027 Cluj</p><p>5 Feb 2027 Cluj - anulat</p>', '2027-02-05', 'Cluj', '5 Feb 2027 Cluj'],
 	])('is not confirmed: %s', (_what, html, date, city, passage) => {
 		expect(doubt(html, date, city, passage)).toEqual(expect.any(String));
+	});
+
+	it('says why in words that are true', () => {
+		expect(doubt('<p>5. März 2027 Berlin</p>', '2027-03-05', 'Berlin', '5. März 2027 Berlin')).toBe('The app could not read a date there.');
+		expect(doubt('<p>5 Feb 2027 Berlin</p>', '2027-03-05', 'Berlin', '5 Feb 2027 Berlin')).toBe('The page gives another date there.');
+		for (const day of [26, 27]) {
+			expect(doubt(`<p>${day} Dec 2026 Cluj</p>`, `2026-12-${day}`, 'Cluj', `${day} Dec 2026 Cluj`)).toBe('The date is so near that it can be the day the page was written.');
+		}
+		expect(doubt('<p>28 Dec 2026 Cluj</p>', '2026-12-28', 'Cluj', '28 Dec 2026 Cluj')).toBeNull();
+	});
+
+	it('is not confirmed when the answer has two cities for its place on the page', () => {
+		const answer = (html: string, ...claims: [date: string, city: string, passage: string][]) =>
+			judgeAll(paragraphsOf(saved(html)), claims.map(([date, city, passage]) => ({ date, city, passage })), { band: 'Quiet Circuit', own: true, now: NOW }).map((one) => one.doubt === null);
+		const two = '5 Feb 2027 – Cluj / Sibiu';
+		expect(answer(`<p>${two}</p>`, ['2027-02-05', 'Cluj', two], ['2027-02-05', 'Sibiu', two])).toEqual([false, false]);
+		// Passages that each hold one city, and a city that is not there.
+		expect(answer(`<p>${two}</p>`, ['2027-02-05', 'Cluj', '5 Feb 2027 – Cluj'], ['2027-02-05', 'Sibiu', two])).toEqual([false, false]);
+		expect(answer('<p>5 Feb 2027 Cluj</p>', ['2027-02-05', 'Cluj', '5 Feb 2027 Cluj'], ['2027-02-05', 'Cugir', '5 Feb 2027 Cluj'])).toEqual([false, false]);
+		// The other city is known from another concert.
+		const office = '<p>5 Feb 2027 Cluj, office in Sibiu</p><p>8 Feb 2027 Sibiu</p>';
+		expect(answer(office, ['2027-02-05', 'Cluj', '5 Feb 2027 Cluj'], ['2027-02-08', 'Sibiu', '8 Feb 2027 Sibiu'])).toEqual([false, true]);
+		// Only at that place, and not at another place with the same city.
+		expect(answer(`<p>${two}</p><p>9 Feb 2027 Cluj</p>`, ['2027-02-05', 'Cluj', two], ['2027-02-05', 'Sibiu', two], ['2027-02-09', 'Cluj', '9 Feb 2027 Cluj'])).toEqual([false, false, true]);
+		expect(answer('<p>5 Feb 2027 Cluj, RO</p><p>9 Feb 2027 Cluj</p>', ['2027-02-05', 'Cluj, RO', '5 Feb 2027 Cluj, RO'], ['2027-02-09', 'Cluj', '9 Feb 2027 Cluj'])).toEqual([true, true]);
+		expect(answer('<p>5 Feb 2027 Frankfurt am Main</p><p>9 Feb 2027 Frankfurt</p>', ['2027-02-05', 'Frankfurt am Main', '5 Feb 2027 Frankfurt am Main'], ['2027-02-09', 'Frankfurt', '9 Feb 2027 Frankfurt'])).toEqual([true, true]);
+		// One city, spelled in two ways.
+		expect(answer('<p>5 Feb 2027 Cluj-Napoca</p>', ['2027-02-05', 'Cluj', '5 Feb 2027 Cluj'], ['2027-02-05', 'Cluj-Napoca', '5 Feb 2027 Cluj-Napoca'])).toEqual([true, true]);
 	});
 
 	it('must be beside the name of the band on a page that is not the band\'s own', () => {
