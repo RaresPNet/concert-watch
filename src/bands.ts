@@ -84,6 +84,9 @@ export async function watch(env: Env, userId: string, form: FormData): Promise<v
 			FROM json_each(?2) JOIN artists ON artists.spotify_id = value ->> 'id'
 			WHERE true ON CONFLICT DO NOTHING`,
 		).bind(userId, json),
+		env.DB.prepare(
+			'INSERT INTO has_watched SELECT ?1 WHERE EXISTS (SELECT 1 FROM watches WHERE user_id = ?1) ON CONFLICT DO NOTHING',
+		).bind(userId),
 		queueResearch(env),
 	]);
 }

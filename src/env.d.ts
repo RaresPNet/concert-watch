@@ -10,6 +10,8 @@ interface Env {
 	/** Where the daily email goes, and the address it comes from. */
 	OWNER_EMAIL: string;
 	DIGEST_FROM_ADDRESS: string;
+	/** What Paula reads on her first visit. Private. Without it, her page has no message. */
+	WELCOME_MESSAGE?: string;
 }
 
 // Imported files arrive as their bytes: see `rules` in wrangler.jsonc.

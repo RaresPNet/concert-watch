@@ -6,10 +6,10 @@ import { byDay, concerts, dueAt, progressOfPages, type Concert, type Progress } 
 import { importOf, type Import } from './import';
 import { researchJobs, type Research } from './jobs';
 import { withoutName, type Unopened } from './research';
-import { header, page, progressText, shell } from './page';
+import { header, page, PROBLEMS, progressText, shell } from './page';
 import type { Name } from './people';
 import { photoMayCome } from './photos';
-import { BANDS_SCRIPT, CHOOSE_SCRIPT, PHOTO_SCRIPT, PLAYER_SCRIPT, PROGRESS_SCRIPT, VOLUME_SCRIPT } from './scripts';
+import { BANDS_SCRIPT, CHOOSE_SCRIPT, PHOTO_SCRIPT, PLAYER_SCRIPT, PROGRESS_SCRIPT, VOLUME_SCRIPT, WELCOME_SCRIPT } from './scripts';
 import { allSources, approvedPages, identities, MAX_PAGES, reviewOf, type Said, type Source } from './sources';
 import { checkedText, MUTED_TEXT } from './volume';
 import { publicUrl } from './web';
@@ -22,6 +22,43 @@ const progress = (state: Import) => `<p id="progress" role="status">${progressTe
 `;
 
 const CONNECTED = '<p class="status">Spotify connected</p>\n';
+
+/** What the preview shows while the secret is not stored. Paula never sees it. */
+const NO_MESSAGE = `<p class="message placeholder">No message yet. Write it in welcome-message.txt, then run (in Git Bash or Command Prompt):
+<code>npx wrangler secret put WELCOME_MESSAGE &lt; welcome-message.txt</code></p>`;
+
+/**
+ * Paula's first visit: the greeting, the message, and the reading of her library, then "Continue".
+ * With `preview`, it is what Rareș sees of it: nothing on it reads Spotify or moves on.
+ */
+export function welcomePage(env: Env, state: Import | null, preview = false): string {
+	const done = !state || state.phase === 'done';
+	const text = env.WELCOME_MESSAGE?.replace(/\r\n?/g, '\n').trim();
+	const message = text ? `<p class="message">${escape(text)}</p>` : preview ? NO_MESSAGE : '';
+	const share = state?.phase === 'saved' && state.saved_total ? ` max="${state.saved_total}" value="${state.saved_read}"` : '';
+	const loading = done
+		? ''
+		: `<progress id="bar" aria-label="Reading from Spotify"${share}></progress>
+<p class="status" id="progress" role="status">${progressText(state)}</p>
+`;
+	const lost = ['expired', 'refused'].map((problem) => `<span id="${problem}" hidden>${PROBLEMS.get(problem)}</span>`).join('');
+	const script =
+		done || preview
+			? ''
+			: `${lost}
+<p id="login" hidden><a class="button" href="/concerts/spotify/login">Login with Spotify</a></p>
+<script>${WELCOME_SCRIPT}</script>
+`;
+	const other = done ? '<a href="/concerts/paula">See it loading</a>' : '<a href="/concerts/paula?done">See it finished</a>';
+	return shell(
+		'Welcome',
+		`<main class="welcome">
+${header('Paula', '')}
+${message}
+${loading}<p id="continue"${done ? '' : ' hidden'}><a class="button" href="/concerts/choose">Continue</a></p>
+${script}${preview ? `<p class="status">Preview of what Paula sees. ${other}</p>\n` : ''}</main>`,
+	);
+}
 
 export async function homeContent(env: Env, userId: string): Promise<string> {
 	const state = await importOf(env, userId);
@@ -545,7 +582,7 @@ async function syncSpotify(env: Env, userId: string): Promise<string> {
 		: '<form method="post" action="/concerts/sync"><button class="plain">Sync Spotify</button></form>';
 }
 
-export async function bandsPage(env: Env, userId: string, person: Name, query: URLSearchParams): Promise<string> {
+export async function bandsPage(env: Env, userId: string, person: Name, query: URLSearchParams, invite = false): Promise<string> {
 	const sync = await syncSpotify(env, userId);
 	const bands = await watched(env, userId);
 	const research = await researchJobs(env);
@@ -617,5 +654,5 @@ ${volumeScript()}
 <p><a class="button" href="/concerts/choose">Choose bands to watch</a></p>
 ${sync}
 `;
-	return page('Bands', person, `<h1>Bands</h1>\n${list}`);
+	return page('Bands', person, `<h1>Bands</h1>\n${list}`, invite);
 }
