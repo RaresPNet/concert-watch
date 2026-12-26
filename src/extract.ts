@@ -67,8 +67,9 @@ for (const [names, ends] of [['li', 'li'], ['dt dd', 'dt dd'], ['td th', 'td th'
 /**
  * A piece of text. `gap` says how strongly the page separates it from the piece before: the depth of the
  * smallest element that holds both, and a little less after line breaks. `line` is whether it starts one.
+ * One that starts a heading has its `rank`, from 1 for h1, and the `depth` of the element around the heading.
  */
-type Piece = { text: string; gap: number; line: boolean };
+type Piece = { text: string; gap: number; line: boolean; rank?: number; depth?: number };
 
 /** Whether a character can be part of a tag's name. Numbers, because a page can have a hundred thousand tags. */
 const isNamed = (code: number) => (code > 96 && code < 123) || (code > 47 && code < 58) || (code > 64 && code < 91) || code === 45;
@@ -83,6 +84,7 @@ function scan(html: string): { pieces: Piece[]; data: string[]; broken: boolean 
 	let gap = 0;
 	let line = true;
 	let breaks = 0;
+	let heading: { rank: number; depth: number } | undefined;
 	let at = 0;
 	const cut = (length: number) => {
 		open.length = length;
@@ -95,7 +97,8 @@ function scan(html: string): { pieces: Piece[]; data: string[]; broken: boolean 
 		while (at < next && html.charCodeAt(at) <= 32) at++;
 		const text = at < next && decode(html.slice(at, next)).replace(/\s+/g, ' ').trim();
 		if (text) {
-			pieces.push({ text, gap, line });
+			pieces.push({ text, gap, line, ...heading });
+			heading = undefined;
 			gap = open.length;
 			line = false;
 			breaks = 0;
@@ -134,6 +137,7 @@ function scan(html: string): { pieces: Piece[]; data: string[]; broken: boolean 
 			breaks = name === 'hr' ? 2 : Math.min(breaks + 1, 2);
 			gap = Math.min(gap, open.length - breaks / 4);
 		} else if (closing) {
+			heading = undefined;
 			let index = open.length - 1;
 			while (index >= 0 && open[index].name !== name) index--;
 			if (index < 0) broken ||= !tag.optional;
@@ -154,6 +158,7 @@ function scan(html: string): { pieces: Piece[]; data: string[]; broken: boolean 
 				for (let index = open.length - 1; index >= 0 && !open[index].list; index--) if (tag.ends.includes(open[index].name)) first = index;
 				cut(first);
 			} else if (!tag.inline && open.at(-1)?.name === 'p') cut(open.length - 1);
+			if (/^h[1-6]$/.test(name)) heading = { rank: Number(name[1]), depth: open.length };
 			open.push(tag);
 		}
 	}
@@ -163,6 +168,66 @@ function scan(html: string): { pieces: Piece[]; data: string[]; broken: boolean 
 /** The most pieces of text beside a date, and beside the only date of a page. */
 const MAX_PIECES = 15;
 const MAX_PIECES_ALONE = 6;
+
+/**
+ * The pieces of a date, its day, and how many words stand before it in the first of them. `apart` is the
+ * gap of the heading that divides it from the date before.
+ */
+type Span = { from: number; to: number; end: number; day: string; words: number; apart?: number };
+
+/**
+ * Lets headings divide what stands beside each other in one element. Gives the gap before each piece, which
+ * is lower at those headings, and marks the dates that they divide. A date can also stand above the heading of
+ * its concert, and then each heading would get the date of the next concert. So headings divide only when
+ * nothing stands before the first one with a date, when none after it lacks a date, and when the dates have the
+ * same place under each and are in order. That last rule is for a page that ends with the day of its last change.
+ */
+function divide(pieces: Piece[], spans: Span[]): number[] {
+	const gaps = pieces.map((piece) => piece.gap);
+	const ranks = new Set(pieces.map((piece) => piece.rank));
+	const dated: Span[][] = [];
+	for (const span of spans) (dated[span.from] ??= []).push(span);
+	for (let rank = 1; rank <= 6; rank++) {
+		for (let first = 0, end; ranks.has(rank) && first < pieces.length; first = end) {
+			end = first + 1;
+			const { depth } = pieces[first];
+			if (pieces[first].rank !== rank || depth === undefined) continue;
+			const inside = (index: number) => index < pieces.length && Math.ceil(pieces[index].gap) >= depth;
+			const rankAt = (index: number) => (pieces[index].depth === depth ? pieces[index].rank! : Infinity);
+			const heads = [first];
+			for (; inside(end) && rankAt(end) >= rank; end++) if (rankAt(end) === rank) heads.push(end);
+
+			const parts = heads.map((head, index) => {
+				const stop = heads[index + 1] ?? end;
+				const found = dated.slice(head, stop).flat();
+				const place = found[0]?.to < stop && `${found[0].from - head} ${found[0].words}`;
+				return { head, stop, first: found[0], dates: found.length, place };
+			});
+			parts.splice(0, parts.findIndex((part) => part.dates));
+			if (!parts[0].dates || parts.some(({ place }) => !place || place !== parts[0].place)) continue;
+			const days = parts.map((part) => part.first.day);
+			const sorted = days.toSorted();
+			if (`${sorted}` !== `${days}` && `${sorted.reverse()}` !== `${days}`) continue;
+			// Only a heading may stand before the first one.
+			const start = parts[0].head;
+			if (start > 0 && inside(start) && rankAt(start - 1) > rank) continue;
+
+			const gap = depth - 0.9 + rank / 20;
+			const lower = (index: number) => (gaps[index] = Math.min(gaps[index], gap));
+			for (const { head } of parts) lower(head);
+			// A higher heading ends the last one, unless it directly follows the date and can be its title.
+			if (inside(end) && parts.at(-1)!.first.to + 1 < end) lower(end);
+			for (const { first: date } of parts.slice(1)) date.apart = Math.min(date.apart ?? gap, gap);
+			// More lines under the last heading than under any other can be about something else, such as an office.
+			const last = parts.pop()!;
+			const lines = ({ head, stop }: { head: number; stop: number }) => pieces.slice(head, stop).filter((piece) => piece.line).length;
+			if (parts.length && last.dates === 1 && parts.every((part) => part.dates === 1 && lines(part) < lines(last))) {
+				for (let index = last.head + 1; index < last.stop; index++) if (pieces[index].line) lower(index);
+			}
+		}
+	}
+	return gaps;
+}
 
 /** Joins the pieces to paragraphs: one for each date, and one for each line without a date. */
 function paragraphs(pieces: Piece[], broken: boolean): Paragraph[] {
@@ -174,7 +239,7 @@ function paragraphs(pieces: Piece[], broken: boolean): Paragraph[] {
 		text += fold(piece.text);
 	}
 	// The pieces of each date. One that is there twice in a row, with no word between, is one date.
-	const spans: { from: number; to: number; end: number }[] = [];
+	const spans: Span[] = [];
 	let piece = 0;
 	const pieceAt = (offset: number) => {
 		while (piece + 1 < starts.length && starts[piece + 1] <= offset) piece++;
@@ -188,9 +253,11 @@ function paragraphs(pieces: Piece[], broken: boolean): Paragraph[] {
 		const to = pieceAt(date.to - 1);
 		const last = spans.at(-1);
 		if (last && before && same(before, date) && !/[a-z]/.test(text.slice(last.end, date.at))) Object.assign(last, { to, end: date.to });
-		else spans.push({ from, to, end: date.to });
+		else spans.push({ from, to, end: date.to, day: iso(date.year ?? 0, date.month, date.day), words: text.slice(starts[from], date.at).match(/[a-z]+/g)?.length ?? 0 });
 		before = date;
 	}
+
+	const gaps = spans.length > 1 ? divide(pieces, spans) : pieces.map((one) => one.gap);
 
 	const cuts = pieces.map((one) => one.line);
 	const edges: number[] = [];
@@ -205,16 +272,16 @@ function paragraphs(pieces: Piece[], broken: boolean): Paragraph[] {
 		// What belongs to a date is closer to it than the dates beside it are. Of the only date of a
 		// page, just the smallest element that holds more than the date.
 		const limit = Math.max(
-			previous ? weakest(previous.to + 1, from) : -Infinity,
-			next ? weakest(to + 1, next.from) : -Infinity,
+			previous ? Math.min(weakest(previous.to + 1, from), spans[index].apart ?? Infinity) : -Infinity,
+			next ? Math.min(weakest(to + 1, next.from), next.apart ?? Infinity) : -Infinity,
 			spans.length > 1 ? -Infinity : Math.max(from ? pieces[from].gap : 0, pieces[to + 1]?.gap ?? 0) - 0.1,
 		);
 		// Where tags do not match, the structure says nothing, and only one line belongs together.
-		const near = (one: Piece) => one.gap > limit && !(broken && one.line);
+		const near = (at: number) => gaps[at] > limit && !(broken && pieces[at].line);
 		let first = from;
 		let last = to;
-		while (first > 0 && near(pieces[first])) first--;
-		while (last + 1 < pieces.length && near(pieces[last + 1])) last++;
+		while (first > 0 && near(first)) first--;
+		while (last + 1 < pieces.length && near(last + 1)) last++;
 		// An article around a date is not a concert. Then only the line of the date belongs to it.
 		if (last - first > (spans.length > 1 ? MAX_PIECES : MAX_PIECES_ALONE)) {
 			[first, last] = [from, to];

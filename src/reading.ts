@@ -70,7 +70,7 @@ export const dayOf = (now: number) => new Date(now).toISOString().slice(0, 10);
 
 /** Words that make the date beside them something else than a concert that takes place. */
 const NOT_ON =
-	/\b(?:cancel\w*|annul\w*|called off|abgesagt|verschoben|postpon\w*|reschedul\w*|moved|anul(?:at|ea|ar)\w*|aman(?:a|(?:at|ar)\w*)|reprogram\w*|mut(?:a|at\w*)|nu mai are loc|posted|published|postat\w*|publicat\w*|pre-?sale|on sale (?:from|on|starts?)|vanzare (?:din|de la|pe))\b/;
+	/\b(?:cancel\w*|annul\w*|called off|abgesagt|verschoben|postpon\w*|reschedul\w*|moved|anul(?:at|ea|ar)\w*|aman(?:a|(?:at|ar)\w*)|reprogram\w*|mut(?:a|at\w*)|suspend\w*|nu (?:(?:va|vor) )?mai (?:are|au|avea) loc|posted|published|postat\w*|publicat\w*|pre-?sale|on sale (?:from|on|starts?)|vanzare (?:din|de la|pe))\b/;
 // 02.13.2027 has the month first, and then so can every other date with dots on the page.
 const MONTH_FIRST = /(?<![\d.])\d{1,2}\.(?:1[3-9]|2\d|3[01])\.20\d\d/;
 
@@ -83,6 +83,13 @@ type Paragraphs = ReturnType<typeof paragraphsOf>;
 
 type Claim = { date: string; city: string; venue?: string; passage: string };
 
+const whole = (text: Paragraphs) => text.map((paragraph) => paragraph.squeezed).join(' ');
+/** Why a passage that stands in no single paragraph is not enough. */
+function apart(page: string, { passage, city }: Claim): string {
+	if (!holds(page, squeeze(passage))) return 'The passage is not on the page in one piece.';
+	return has(passage, city) ? 'The page does not clearly tie this city to the date.' : 'The page does not name this city beside the date.';
+}
+
 /**
  * Judges a concert that Claude read, against the saved text. The passage must stand in one paragraph,
  * where the page ties nothing to any other date, and must itself hold the date and the city.
@@ -92,7 +99,7 @@ export function check(text: Paragraphs, claim: Claim, page: { band: string; own:
 	const places = text.filter((paragraph) => holds(paragraph.squeezed, passage));
 	const venue = claim.venue && places.length && places.every((place) => has(place.folded, claim.venue!)) ? claim.venue : null;
 	const no = (doubt: string) => ({ doubt, end: null, venue });
-	if (!places.length) return no('The passage is not on the page in one piece.');
+	if (!places.length) return no(apart(whole(text), claim));
 
 	let end: string | null = null;
 	let rest = passage;
@@ -114,7 +121,7 @@ export function check(text: Paragraphs, claim: Claim, page: { band: string; own:
 	}
 	if (!has(rest, claim.city)) return no('The page does not name this city beside the date.');
 	// The day a text was written is never later than today.
-	if (claim.date <= latestToday(page.now)) return no('The date is so near that it can be the day the page was written.');
+	if (claim.date <= latestToday(page.now)) return { ...no('The date is so near that it can be the day the page was written.'), end };
 	return { doubt: null, end, venue };
 }
 
@@ -232,11 +239,13 @@ export function judge(text: Paragraphs, concerts: Claim[], page: { band: string;
 		const claims = new Set(passages.flatMap((passage, index) => (holds(paragraph.squeezed, passage) ? [index] : [])));
 		return { paragraph, claims, claimed: new Set([...claims].map((index) => cityKey(concerts[index].city))), named: cities.filter(([, city]) => spaced.includes(city)) };
 	});
+	const all = whole(text);
 	return concerts.map((one, index) => {
 		const own = words(one.city);
 		const mine = places.filter(({ claims }) => claims.has(index));
 		// "Frankfurt am Main" also names the "Frankfurt" of another concert.
 		const several = mine.some(({ claimed, named }) => claimed.size > 1 || named.some(([key, city]) => key !== cityKey(one.city) && !own.includes(city)));
+		if (!mine.length) return { ...one, end: null, venue: null, doubt: apart(all, one) };
 		const said = check(mine.map(({ paragraph }) => paragraph), one, page);
 		return { ...one, ...said, doubt: said.doubt ?? (several ? 'The page names several cities beside this date.' : null) };
 	});

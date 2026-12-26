@@ -223,6 +223,21 @@ describe('a page that Claude reads', () => {
 		expect(await row()).toContain('Read on 26 Dec: 3 dates.');
 	});
 
+	it('keeps a festival that has begun, as unconfirmed', async () => {
+		pages[TOUR] = '<p>25-28 Dec 2026 Cluj, Winter Fest</p>';
+		await tick();
+		await answer(claim('2026-12-25', 'Cluj', '25-28 Dec 2026 Cluj'));
+		expect(await listed('Unconfirmed')).toEqual([expect.stringMatching(/^25 Dec – 28 Dec Cluj .*so near/)]);
+		expect(await row()).toContain('<span class="why">1 unconfirmed date</span>');
+	});
+
+	it('says in the closed row how many dates are unconfirmed, when none is confirmed', async () => {
+		await tick();
+		await answer(claim('2027-02-05', 'Cugir', 'invented'), claim('2027-02-08', 'Cugir', 'invented'));
+		expect(await row()).toContain('<span class="why">2 unconfirmed dates</span>');
+		expect(await row()).not.toContain('No dates yet');
+	});
+
 	it('confirms no concert of a tour that has one range for all its cities', async () => {
 		const tour = 'turneu național 5-12 februarie 2027: Cluj, Sibiu, Brașov';
 		pages[TOUR] = `<p>${tour}</p>`;
@@ -279,6 +294,15 @@ describe('the concerts of a band', () => {
 			'5 Feb 2027 București quietcircuit.example.com ↗ venue.example.com ↗',
 			'10 Jun 2027 Sibiu quietcircuit.example.com ↗',
 		]);
+	});
+
+	it('are not shown with a page that only doubts the date', async () => {
+		await env.DB.prepare('UPDATE sources SET approved = 1').run();
+		pages[VENUE] = '<p>5 februarie București Quiet Circuit</p>';
+		await tick();
+		await answer(claim('2027-02-05', 'București', '5 februarie București Quiet Circuit'));
+		expect((await listed('Concert dates'))[0]).toBe('5 Feb 2027 București quietcircuit.example.com ↗');
+		expect(await listed('Unconfirmed')).toEqual([]);
 	});
 
 	it('are gone with the approval of their page, which is not read again', async () => {
@@ -384,6 +408,7 @@ describe('the buttons', () => {
 		expect(await press('confirm-date')).toBe('decided');
 		expect(await press('dismiss-date')).toBe('decided');
 		expect(await listed('Unconfirmed')).toEqual([]);
+		expect(await row()).toContain('<span class="why next">5 Feb 2027 · Cluj-Napoca</span>');
 		expect(await listed('Concert dates')).toEqual([expect.stringMatching(/^5 Feb 2027 Cluj-Napoca quietcircuit.example.com ↗ Confirmed by you\. .*Put back$/)]);
 		expect(await listed('Dismissed')).toEqual([expect.stringContaining('8 Feb 2027 Sibiu')]);
 	});
@@ -394,6 +419,7 @@ describe('the buttons', () => {
 		for (const button of ['confirm-date', 'dismiss-date']) {
 			await press(button);
 			expect(await listed('Unconfirmed')).toHaveLength(1);
+			if (button === 'dismiss-date') expect(await row()).toContain('<span class="why">1 unconfirmed date</span>');
 			expect(await press('put-back')).toBe('decided');
 			expect(await listed('Unconfirmed')).toHaveLength(2);
 		}

@@ -370,16 +370,20 @@ export async function bandsPage(env: Env, userId: string, query: URLSearchParams
 	const rows = listed.map(({ band, research, review }) => {
 		const { id, name, volume } = band;
 		const opened = id === open;
-		const next = dates.get(id)?.find((concert) => concert.status === 'confirmed');
+		const found = dates.get(id) ?? [];
+		const next = found.find((concert) => concert.status === 'confirmed');
+		const unsure = found.filter((concert) => concert.status === 'unconfirmed').length;
 		// What waits for a person comes before the next concert.
-		const status = next && review.status === 'No dates yet' ? `${concertDays(next)} · ${escape(next.city)}` : review.status;
+		let { status } = review;
+		if (status === 'No dates yet' && next) status = `${concertDays(next)} · ${escape(next.city)}`;
+		else if (status === 'No dates yet' && unsure) status = `${unsure} unconfirmed ${unsure === 1 ? 'date' : 'dates'}`;
 		return `<li class="row" data-id="${id}" id="band-${id}"${review.waiting ? ' data-waiting' : ''}>
 <span class="who"><button type="button" class="open" aria-expanded="${opened}" aria-controls="detail-${id}" aria-label="Sources of ${escape(name)}">›</button>${photo(band.spotify_id, name, band.photo)}<span class="name">${escape(name)}</span></span>
-<span class="why${status === review.status ? '' : ' next'}">${status}</span>
+<span class="why${status === review.status || !next ? '' : ' next'}">${status}</span>
 ${slider('', name, volume)}
 <button type="button" class="link remove" aria-label="Remove ${escape(name)}">Remove</button>
 <div class="detail" id="detail-${id}"${opened ? '' : ' hidden'}>
-${panel(userId, band, research, review, show, opened ? message : '', opened && query.has('add'), dates.get(id) ?? [], progress)}
+${panel(userId, band, research, review, show, opened ? message : '', opened && query.has('add'), found, progress)}
 </div>
 </li>`;
 	});
