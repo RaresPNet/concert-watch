@@ -334,7 +334,8 @@ describe('"Not this band"', () => {
 
 	it('is not undone by an older result that arrives afterwards', async () => {
 		const old = (await nextJob(env))!;
-		await env.DB.prepare("INSERT INTO jobs (type, input) SELECT type, input FROM jobs").run();
+		const rejected = JSON.stringify({ musicbrainz_ids: [], pages: [] });
+		await env.DB.prepare("INSERT INTO jobs (type, input) SELECT type, json_set(input, '$.rejected', json(?)) FROM jobs").bind(rejected).run();
 		expect(await finishJob(env, old.job_id, found())).toBeNull();
 		expect(await row('Quiet Circuit')).toContain('Researching');
 		expect(await row('Quiet Circuit')).not.toContain(tour);
@@ -766,6 +767,14 @@ describe('several pasted links', () => {
 		expect(await approved()).toEqual([]);
 	});
 
+	it('that are every page Claude suggested leave the band looking right', async () => {
+		await add('Quiet Circuit', site);
+		await add('Quiet Circuit', tour);
+		expect(await row('Quiet Circuit')).toContain('Looks right');
+		await post('approve-all', await seen());
+		expect(await approved()).toEqual([site, tour]);
+	});
+
 	it('leave a page that is watched as it is, and say so', async () => {
 		await press('Quiet Circuit', 'approve-page', tour);
 		expect(await add('Quiet Circuit', tour)).toBe('watched');
@@ -807,7 +816,7 @@ describe('several pasted links', () => {
 		const old = await formOf('Quiet Circuit', 'approve');
 		await answer(found('other', '33333333-2222-4333-8444-555555555555'));
 		await post('sources', old);
-		expect(await approved()).toEqual([link(1)]);
+		expect(await approved()).toEqual([link(1), site, tour]);
 	});
 });
 
@@ -1033,6 +1042,127 @@ describe('"Search again"', { timeout: 30_000 }, () => {
 		expect(shown).toContain('value="not-this-band"');
 		await press('Quiet Circuit', 'approve');
 		expect(await approved()).toEqual([site]);
+	});
+
+	describe('with suggestions that nobody has decided on', () => {
+		const NEW = 'https://other.example.com/list';
+		const page = { kind: 'promoter_or_venue', url: NEW, reason: 'Lists a show.' };
+		const OTHER_ID = 'An earlier search did not give the same MusicBrainz ID';
+		const suggested = async () =>
+			[...(await row('Quiet Circuit')).matchAll(/aria-label="Approve (http[^"]*)"/g)].map((button) => button[1]);
+		const again = async (result: object) => {
+			await press('Quiet Circuit', 'search-again');
+			await answer(result);
+		};
+
+		beforeEach(() => answer());
+
+		it('keeps them on the screen while it runs, where they can be approved', async () => {
+			await press('Quiet Circuit', 'search-again');
+			expect(await row('Quiet Circuit')).toContain('Researching');
+			expect(await suggested()).toEqual([site, tour]);
+			await press('Quiet Circuit', 'approve-page', tour);
+			await press('Quiet Circuit', 'approve');
+			expect(await approved()).toEqual([tour, site]);
+		});
+
+		it.each(['approve', 'approve-all', 'approve-page'])('offers them next to other pages of the same band, also to "%s"', async (how) => {
+			// Two searches, so that the first is not only the one before the latest.
+			await again({ ...found(), pages: [found().pages[0], page] });
+			await again({ ...found(), summary: 'Newest line.', pages: [found().pages[0], { ...page, url: `${NEW}/2` }] });
+			const all = [site, `${NEW}/2`, NEW, tour];
+			expect(await suggested()).toEqual(all);
+			const shown = await row('Quiet Circuit');
+			expect(shown).toContain('Looks right');
+			expect(shown).toContain('Newest line.');
+			expect(shown).not.toContain('Invented synth trio.');
+			expect(shown.match(/From an earlier search\./g)).toHaveLength(2);
+			if (how === 'approve') await press('Quiet Circuit', 'approve');
+			if (how === 'approve-all') await post('approve-all', await seen());
+			if (how === 'approve-page') for (const url of all) await press('Quiet Circuit', 'approve-page', url);
+			expect(await approved()).toEqual(all);
+		});
+
+		it('says of a page that both searches gave what the newer one says', async () => {
+			const unopened = { ...found().pages[0], reason: 'Behind a check.', could_not_open: { found_on: 'A database' } };
+			await again({ ...found(), pages: [unopened] });
+			expect(await suggested()).toEqual([site, tour]);
+			expect(await row('Quiet Circuit')).toContain('Behind a check.');
+			expect(await row('Quiet Circuit')).not.toContain('Linked from two databases.');
+			expect(await row('Quiet Circuit')).toContain('Claude could not open this page.');
+			await again({ ...found(), pages: [{ ...unopened, could_not_open: undefined }] });
+			expect(await row('Quiet Circuit')).not.toContain('Claude could not open');
+			expect(await row('Quiet Circuit')).toContain('Looks right');
+		});
+
+		it('needs a look while a page of an earlier search that Claude could not open is still there', async () => {
+			await again({ ...found(), pages: [{ ...found().pages[1], url: `${tour}/2`, could_not_open: { found_on: 'A database' } }] });
+			await again(found());
+			expect(await row('Quiet Circuit')).toContain('Needs a look');
+			expect(await row('Quiet Circuit')).toContain('Claude could not open a suggested page.');
+			await press('Quiet Circuit', 'approve');
+			expect(await approved()).toEqual([site, tour]);
+		});
+
+		it.each([
+			['another MusicBrainz ID', '33333333-2222-4333-8444-555555555555'],
+			['the first ID it has', undefined],
+		])('needs a look, and says why, when it gives %s', async (_what, mbid) => {
+			if (!mbid) {
+				await press('Quiet Circuit', 'not-this-band');
+				await answer({ ...found('first'), mbid: undefined });
+			}
+			const old = mbid ? [site, tour] : ['https://first.example.com/', 'https://first.example.com/tour'];
+			const newer = { ...found(), mbid: mbid ?? '44444444-2222-4333-8444-555555555555' };
+			await again({ ...newer, pages: [{ ...found().pages[0], url: old[0] }, page] });
+			expect(await row('Quiet Circuit')).toContain('Needs a look');
+			expect(await row('Quiet Circuit')).toContain(OTHER_ID);
+			expect(await show('?show=review')).not.toContain('action="/concerts/bands/approve-all"');
+			// Without the page that only the earlier search gave, nothing speaks against it.
+			await press('Quiet Circuit', 'remove-page', old[1]);
+			expect(await row('Quiet Circuit')).not.toContain(OTHER_ID);
+			expect(await row('Quiet Circuit')).toContain('Looks right');
+		});
+
+		it('takes the same MusicBrainz ID in capitals for the same', async () => {
+			const mbid = 'abcdefab-2222-4333-8444-555555555555';
+			await again({ ...found(), mbid, pages: [found().pages[0], page] });
+			await again({ ...found(), mbid: mbid.toUpperCase(), pages: found().pages });
+			expect(await suggested()).toEqual([site, tour, NEW]);
+			expect(await row('Quiet Circuit')).toContain('Looks right');
+		});
+
+		it('needs a look when the two searches gave different official sites', async () => {
+			await again({ ...found(), pages: [{ ...found().pages[0], url: 'https://www.quietcircuit.example.com' }] });
+			expect(await row('Quiet Circuit')).toContain('Looks right');
+			await again({ ...found(), pages: [{ ...found().pages[0], url: 'https://other.example.com/' }] });
+			expect(await suggested()).toEqual(['https://other.example.com/', 'https://www.quietcircuit.example.com/', site, tour]);
+			expect(await row('Quiet Circuit')).toContain('Needs a look');
+			expect(await row('Quiet Circuit')).toContain('An earlier search gave another official site.');
+		});
+
+		it('brings back none of them after "Not this band", also when two searches had found them', async () => {
+			await again({ ...found(), pages: [page] });
+			await press('Quiet Circuit', 'not-this-band');
+			expect(await suggested()).toEqual([site, tour, NEW]);
+			expect(await row('Quiet Circuit')).not.toContain('<h2>Suggested sources</h2>');
+			await answer(found('third', '44444444-2222-4333-8444-555555555555'));
+			expect(await row('Quiet Circuit')).not.toContain(OTHER_ID);
+			expect((await row('Quiet Circuit')).split('<h2>Removed</h2>')[0]).not.toContain(site);
+		});
+
+		it('still says, once, which address of an earlier search cannot be used', async () => {
+			const url = 'https://quietcircuit.example.com:8443/';
+			for (const result of [url, url, tour]) await again({ ...found(), pages: [{ ...page, url: result }] });
+			expect((await row('Quiet Circuit')).split(`cannot be used: ${url}`)).toHaveLength(2);
+		});
+
+		it('says so when every page was removed', async () => {
+			await press('Quiet Circuit', 'remove-page', site);
+			await press('Quiet Circuit', 'remove-page', tour);
+			expect(await row('Quiet Circuit')).toContain('Needs a look');
+			expect(await row('Quiet Circuit')).toContain('No page is left to approve.');
+		});
 	});
 
 	it('brings back nothing that "Not this band" turned down', async () => {

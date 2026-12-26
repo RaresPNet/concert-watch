@@ -126,7 +126,7 @@ const PAGE_KINDS = {
 const SAID: Record<Said, string> = {
 	approved: 'Approved.',
 	removed: 'Removed. It will not be read.',
-	searching: 'Searching again. What you decided is kept.',
+	searching: 'Searching again. Nothing is removed.',
 	wrong: 'Searching for the right artist. The pages that Claude found are removed.',
 	opened: 'Added to the list. The page opened. Press "Approve" to watch it.',
 	unopened: 'Added to the list, but the page could not be opened just now. "Approve" watches it all the same.',
@@ -193,7 +193,7 @@ function savedItem(userId: string, source: Source, review: ReturnType<typeof rev
 		source.added_by === userId && 'Added by you',
 		source.reachable === 0 && 'Could not be opened',
 	];
-	const note = escape(notes.filter(Boolean).join('. ')) + unopenedNote(review.unopened.get(source.url));
+	const note = escape(notes.filter(Boolean).join('. ')) + unopenedNote(review.known.get(source.url)?.could_not_open);
 	return sourceItem(source, note, actions, fields);
 }
 
@@ -208,7 +208,7 @@ function panel(
 	added: boolean,
 ): string {
 	const result = research?.result;
-	const found = research?.found;
+	const found = research?.finds.at(0);
 	const fields = { id: band.id, job: research?.job ?? 0, show };
 	const about = [
 		found && `<p>${escape(found.summary)}</p>`,
@@ -229,14 +229,14 @@ function panel(
 	const watching = review.approved.map((source) => savedItem(userId, source, review, ['remove-page'], fields));
 	const suggested = [
 		...review.suggestions.map((source) => {
-			const note = escape(`${host(source.url)}. ${source.reason}`) + unopenedNote(source.could_not_open);
+			const note = escape(`${host(source.url)}. ${source.reason}${source.earlier ? ' From an earlier search.' : ''}`) + unopenedNote(source.could_not_open);
 			return sourceItem(source, note, ['approve-page', 'remove-page'], fields);
 		}),
 		...review.pasted.map((source) => savedItem(userId, source, review, ['approve-page', 'remove-page'], fields)),
 	];
 	const removed = review.removed.map((source) => {
 		const note = source.kind === 'added' ? '' : escape(host(source.url));
-		return sourceItem(source, note + unopenedNote(review.unopened.get(source.url)), ['approve-page'], fields);
+		return sourceItem(source, note + unopenedNote(review.known.get(source.url)?.could_not_open), ['approve-page'], fields);
 	});
 	const leftOut = review.approvable.length > 0 && review.suggestions.some((page) => page.could_not_open);
 	const limits = [
@@ -250,7 +250,7 @@ function panel(
 	].join('');
 	const explained =
 		!review.searching && found
-			? '<p class="muted">"Search again" looks once more and keeps what you decided. Pages it finds replace the suggestions you have not decided.<br>"Not this band" is for a wrong artist: it removes the pages that Claude found and searches for another.</p>\n'
+			? '<p class="muted">"Search again" looks once more and removes nothing. Pages it finds join the list.<br>"Not this band" is for a wrong artist: it removes the pages that Claude found and searches for another.</p>\n'
 			: '';
 	// After a link was added, the field is ready for the next one, and the message is beside it.
 	const address = `<input type="url" name="url" placeholder="Paste a source URL" aria-label="Source URL for ${escape(band.name)}" autocomplete="off" required${added ? ' autofocus' : ''}>`;

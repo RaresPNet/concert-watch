@@ -301,7 +301,7 @@ An email arrives, the user taps a date, and the app opens with that concert in t
 
 - A pink "To review" filter with a count appears in Bands only while something is waiting.
 - A row shows "Researching" until its result arrives, then "Looks right" or "Needs a look".
-- The expanded row shows the photo and a one-line description on the left, and the proposed sources with "Add source" on the right. Its buttons are "Approve", "Search again" and "Not this band". "Search again" looks once more, removes nothing and calls nothing wrong. "Not this band" is for a wrong artist: it removes the pages that were found and searches for another. Both keep pasted links.
+- The expanded row shows the photo and a one-line description on the left, and the proposed sources with "Add source" on the right. Its buttons are "Approve", "Search again" and "Not this band". "Search again" looks once more, removes nothing and calls nothing wrong: the suggestions that nobody has decided on stay, also while it runs, and the pages it finds join them. The newest search that found something says who the band is. The band needs a look when a page still suggested from an earlier search came with another MusicBrainz ID or another official site. "Not this band" is for a wrong artist: it removes the pages that were found and searches for another. Both keep pasted links.
 - "Approve all that look right" sits above the list.
 
 There is no separate concert page. Concerts are shown on the main page, as a player with a queue. Previous and next switch between concerts. A date in Bands or in an email opens the player with that concert selected, showing venue, price, tickets and source.

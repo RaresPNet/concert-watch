@@ -67,25 +67,22 @@ type SentPage = Extract<Sent, { outcome: 'found' }>['pages'][number];
 export type Unopened = NonNullable<SentPage['could_not_open']> & { links_to_artist?: boolean };
 type Page = Omit<SentPage, 'could_not_open'> & { could_not_open?: Unopened };
 export type Found = Omit<Extract<Sent, { outcome: 'found' }>, 'pages'> & { pages: Page[] };
+/** A page as one search gave it, with the MusicBrainz ID of that search. */
+export type Known = Page & { mbid?: string; earlier: boolean };
 /** A result as it is stored. */
 export type Result = Found | Exclude<Sent, { outcome: 'found' }>;
 
 type Input = { spotify_id?: string; rejected?: { musicbrainz_ids: string[]; pages: string[] } };
 
-/** The pages of one search that can be used, with their addresses as they are stored. */
-export function pagesOf(result: Result | null) {
-	const found = result?.outcome === 'found' ? result : null;
-	return (found?.pages ?? []).flatMap((page) => {
+/** The pages of one search that can be used, each once, with their addresses as they are stored. */
+export function pagesOf(result: Result): Page[] {
+	const pages = new Map<string, Page>();
+	for (const page of result.outcome === 'found' ? result.pages : []) {
 		const url = publicUrl(page.url);
-		return url ? [{ ...page, url }] : [];
-	});
-}
-
-/** Whether a later search lists something of this result as wrong, so that it no longer counts. */
-export function turnedDown({ rejected }: Input, result: Found): boolean {
-	const pages = new Set(rejected?.pages);
-	const mbid = result.mbid && rejected?.musicbrainz_ids.includes(result.mbid);
-	return !!mbid || pagesOf(result).some((page) => pages.has(page.url));
+		// An address that Claude could not open stays so, also when the result lists it a second time.
+		if (url) pages.set(url, { ...page, url, could_not_open: page.could_not_open ?? pages.get(url)?.could_not_open });
+	}
+	return [...pages.values()];
 }
 
 export function refuse({ rejected }: Input, result: Result): string | null {
@@ -146,20 +143,28 @@ const sameAddress = (url: string) => {
 const samePage = (url: string) => sameAddress(url) + new URL(url).search;
 const plain = (name: string) => name.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim();
 
-export type Researched = { id: number; name: string; result: Result | null };
+/** A band and what its searches found, newest first. The newest says who the band is. */
+export type Researched = { id: number; name: string; finds: Found[] };
 
 /**
  * Why a found result needs a person to look at it closely. Empty means that it looks right.
+ * `earlier` are the pages of searches before it that are still suggested beside its own.
  * `others` are the other bands, watched or researched: two of them must not end up as one artist.
  */
-export function doubts(band: { id: number; name: string }, result: Found, others: Researched[]): string[] {
+export function doubts(band: { id: number; name: string }, result: Found, earlier: Known[], others: Researched[]): string[] {
 	const home = official(result);
+	const mbid = result.mbid?.toLowerCase();
 	const witnesses = result.identity_sources.filter((source) => !home || site(source.url) !== site(home));
 	const found = [
 		result.similar_names && 'Other artists have a similar name.',
 		result.sources_disagree && 'The sources disagree.',
 		!home && 'No official site was found.',
-		result.pages.some((page) => page.could_not_open) && 'Claude could not open a suggested page.',
+		[...result.pages, ...earlier].some((page) => page.could_not_open) && 'Claude could not open a suggested page.',
+		earlier.some((page) => page.mbid?.toLowerCase() !== mbid) &&
+			'An earlier search did not give the same MusicBrainz ID, so its pages may be of another artist.',
+		home &&
+			earlier.some((page) => page.kind === 'official_site' && sameAddress(page.url) !== sameAddress(home)) &&
+			'An earlier search gave another official site.',
 		!result.mbid && 'No MusicBrainz ID was found.',
 		new Set(witnesses.map((source) => site(source.url))).size < 2 &&
 			'Fewer than two independent sources agree on who this is.',
@@ -169,9 +174,10 @@ export function doubts(band: { id: number; name: string }, result: Found, others
 	for (const other of others) {
 		if (other.id === band.id) continue;
 		if (plain(other.name) === plain(band.name)) found.push('Another band here has the same name.');
-		if (other.result?.outcome !== 'found') continue;
-		const theirs = official(other.result);
-		if (result.mbid && other.result.mbid?.toLowerCase() === result.mbid.toLowerCase()) {
+		const latest = other.finds.at(0);
+		if (!latest) continue;
+		const theirs = official(latest);
+		if (mbid && latest.mbid?.toLowerCase() === mbid) {
 			found.push(`${other.name} was given the same MusicBrainz ID.`);
 		}
 		if (home && theirs && sameAddress(home) === sameAddress(theirs)) {

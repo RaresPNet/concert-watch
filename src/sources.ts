@@ -4,7 +4,7 @@
 
 import { watched, type Band } from './bands';
 import { researchJobs, type Research } from './jobs';
-import { doubts, pagesOf, type Found, type Result } from './research';
+import { doubts, pagesOf, type Found, type Known, type Result } from './research';
 import { openPage, publicUrl } from './web';
 
 export type Source = {
@@ -59,27 +59,28 @@ export async function allSources(env: Env): Promise<Map<number, Source[]>> {
  * disagree about what looks right.
  */
 export function reviewOf(band: Band, research: Research | undefined, others: Research[], sources: Source[]) {
-	const result = research?.found ?? null;
+	const finds = research?.finds ?? [];
+	const latest = finds.at(0);
+	// The newest search that gave a page says what is known about it.
+	const known = new Map<string, Known>();
+	for (const result of finds) {
+		for (const page of pagesOf(result)) {
+			if (!known.has(page.url)) known.set(page.url, { ...page, mbid: result.mbid, earlier: result !== latest });
+		}
+	}
 	const decided = new Set(sources.map((source) => source.url));
-	const unusable = (result?.pages ?? []).map((page) => page.url).filter((url) => !publicUrl(url));
-	const pages = pagesOf(result);
-	// An address that Claude could not open stays so, also when the result lists it a second time.
-	const unopened = new Map(pages.flatMap((page) => (page.could_not_open ? [[page.url, page.could_not_open]] : [])));
-	const suggestions = [
-		...new Map(
-			pages
-				.filter((page) => !decided.has(page.url))
-				.map((page) => [page.url, { ...page, could_not_open: unopened.get(page.url) }]),
-		).values(),
-	];
+	const suggestions = [...known.values()].filter((page) => !decided.has(page.url));
+	const unusable = finds.flatMap((result) => result.pages.map((page) => page.url)).filter((url) => !publicUrl(url));
 	const approved = sources.filter((source) => source.approved && readable(source));
 	const pasted = sources.filter((source) => source.waiting && readable(source));
 	unusable.push(...sources.filter((source) => counts(source) && !readable(source)).map((source) => source.url));
-	const identities = others.map(({ id, name, found }) => ({ id, name, result: found }));
-	const reasons = result ? doubts(band, result, identities) : [];
 	const searching = !research || research.state === 'waiting';
 	// What one press adds: never a page that Claude could not open, unless a person pasted it.
 	const openable = suggestions.filter((page) => !page.could_not_open);
+	const approvable = [...openable, ...pasted];
+	const earlier = suggestions.filter((page) => page.earlier);
+	const reasons = latest ? doubts(band, latest, earlier, others) : [];
+	if (latest && !reasons.length && !approvable.length) reasons.push('No page is left to approve.');
 	const count = sources.filter(counts).length;
 	const over = count + openable.length > MAX_PAGES;
 	const status = approved.length
@@ -88,7 +89,7 @@ export function reviewOf(band: Band, research: Research | undefined, others: Res
 			: 'No dates yet'
 		: searching
 			? 'Researching'
-			: suggestions.length && !reasons.length && !over
+			: latest && !reasons.length && !over
 				? 'Looks right'
 				: 'Needs a look';
 	return {
@@ -101,13 +102,14 @@ export function reviewOf(band: Band, research: Research | undefined, others: Res
 		removed: sources.filter((source) => !counts(source)),
 		suggestions,
 		/** What "Approve" approves. */
-		approvable: [...openable, ...pasted],
+		approvable,
 		/** The band has as many pages as it can have. */
 		full: count >= MAX_PAGES,
 		/** "Approve" would pass that. */
 		over,
-		unopened,
-		unusable,
+		/** What the searches said about a page, also about a decided one. */
+		known,
+		unusable: [...new Set(unusable)],
 		reasons,
 	};
 }
