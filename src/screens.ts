@@ -89,8 +89,11 @@ async function player(env: Env, bands: Band[]): Promise<string> {
 		const { percent, left } = countdown(first, date, Date.now());
 		const places = same.map((one) => {
 			const where = [one.city, one.venue ?? ''].filter(Boolean).join(', ') || 'No city named';
-			const url = one.sources[0].url;
-			const from = webAddress(url) ? link(url, `Listed on ${host(url)}, seen ${dayOf(one.seen)}`) : '';
+			// Each page that still lists it.
+			const from = one.sources
+				.filter((source) => one.listed.includes(source.source_id) && webAddress(source.url))
+				.map(({ url }) => link(url, `Listed on ${host(url)}, seen ${dayOf(one.seen)}`))
+				.join('<br>');
 			return `<p class="place">${escape(where)}</p>\n<p class="from">${from}</p>`;
 		});
 		const hidden = index ? ' hidden' : '';
@@ -343,7 +346,7 @@ function concertItem(concert: Concert, actions: [action: string, text: string][]
 	const day =
 		concert.status === 'confirmed' ? `<a href="/concerts#concert-${concert.artist_id}-${concert.date}">${concertDays(concert)}</a>` : concertDays(concert);
 	return `<li><span class="day">${day}</span><span>${escape(concert.city)}</span><span>${escape(concert.venue ?? '')}</span><span class="from">${pages}</span>${seen}${
-		buttons ? `<div class="decide">${why}${form({ ...fields, event: concert.id }, buttons, 'dates')}</div>` : ''
+		buttons ? `<div class="decide">${why}${form({ ...fields, event: concert.ids.join(' ') }, buttons, 'dates')}</div>` : ''
 	}</li>`;
 }
 

@@ -715,8 +715,9 @@ describe('a page that Claude reads', () => {
 		await approveVenue();
 		pages[VENUE] = at({ name: 'Form Space', address: { addressLocality: 'Cluj' } });
 		await tick();
-		expect(await listed('Concert dates')).toHaveLength(1);
-		expect(await listed('Unconfirmed')).toHaveLength(1);
+		// One line, confirmed, with the city and a link to each page.
+		expect(await listed('Concert dates')).toEqual([expect.stringContaining('5 Feb 2027 Cluj Form Space quietcircuit.example.com ↗ venue.example.com ↗')]);
+		expect(await listed('Unconfirmed')).toEqual([]);
 		await env.DB.prepare('UPDATE events SET decided = NULL').run();
 		expect(await listed('Unconfirmed')).toEqual([expect.stringContaining('5 Feb 2027 Cluj Form Space')]);
 	});

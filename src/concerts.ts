@@ -17,7 +17,7 @@ const HOUR = 60 * 60 * 1000;
 const MIN_TEXT = 200;
 
 /** A page of the band itself. Any other page can list concerts of other bands too. */
-const isOwn = ({ kind }: ApprovedPage) => kind === 'official_site' || kind === 'tour_page';
+const isOwn = ({ kind }: { kind: string }) => kind === 'official_site' || kind === 'tour_page';
 
 const DAY = 24 * HOUR;
 /** The states of a reading that is complete. All others are of a check that is not over, or failed. */
@@ -260,7 +260,8 @@ export async function progressOfPages(env: Env): Promise<Map<number, Progress>> 
 }
 
 export type Concert = {
-	id: number;
+	/** The saved entries that are this one concert: pages can name its place in different ways. */
+	ids: number[];
 	artist_id: number;
 	/** The local date, as the page gives it: YYYY-MM-DD. */
 	date: string;
@@ -286,16 +287,19 @@ export type Concert = {
 	listed: number[];
 };
 
-type Row = Omit<Concert, 'end' | 'status' | 'decided' | 'sources' | 'listed'> &
-	Concert['sources'][number] & { end_date: string | null; decided: number | null; current: number; sure: number };
+type Row = Omit<Concert, 'ids' | 'end' | 'status' | 'decided' | 'sources' | 'listed'> &
+	Concert['sources'][number] & { id: number; kind: string; end_date: string | null; decided: number | null; current: number; sure: number };
+
+/** One saved entry. `own`: the band's own page names its place. `said`: what a person decided about it. */
+type Entry = Concert & { own: boolean; said: number | null };
 
 /**
  * The coming concerts of each band, by date: what an approved page lists in its newest reading, and what a
- * page confirmed before and no page lists now.
+ * page confirmed before and no page lists now. Entries that name one concert differently are one.
  */
 export async function concerts(env: Env): Promise<Map<number, Concert[]>> {
 	const { results } = await env.DB.prepare(
-		`SELECT events.id, events.artist_id, date, decided, found_at AS found, source_id, url, evidence.read_at, city, venue, end_date, passage, doubt, sure,
+		`SELECT events.id, events.artist_id, date, decided, found_at AS found, source_id, url, kind, evidence.read_at, city, venue, end_date, passage, doubt, sure,
 			evidence.read_at >= coalesce(readings.read_at, 0) AS current, coalesce(seen_at, evidence.read_at) AS seen
 		FROM events JOIN evidence ON event_id = events.id JOIN readings USING (source_id) JOIN sources ON sources.id = source_id
 		WHERE sources.approved = 1 AND coalesce(end_date, date) >= ?
@@ -303,42 +307,96 @@ export async function concerts(env: Env): Promise<Map<number, Concert[]>> {
 	)
 		.bind(dayOf(Date.now()))
 		.all<Row>();
-	const byId = new Map<number, Concert>();
-	for (const { decided, end_date, source_id, url, read_at, current, sure, ...row } of results) {
+	const byId = new Map<number, Entry>();
+	for (const { id, kind, decided, end_date, source_id, url, read_at, current, sure, ...row } of results) {
 		// The first page is one that confirms the date, if any does, and says where the concert is.
-		const known = byId.get(row.id);
+		const known = byId.get(id);
+		const own = isOwn({ kind });
 		if (!known) {
 			// What no page lists is shown only when a page or a person once said that it is a concert.
 			if (!current && (decided === 0 || (decided !== 1 && !sure))) continue;
 			const status = !current ? 'gone' : decided === 0 ? 'dismissed' : decided === 1 || row.doubt === null ? 'confirmed' : 'unconfirmed';
-			const person = current > 0 && (decided === 0 || (decided === 1 && row.doubt !== null));
-			byId.set(row.id, { ...row, end: end_date, status, decided: person, sources: [{ source_id, url, read_at }], listed: current ? [source_id] : [] });
+			const sources = [{ source_id, url, read_at }];
+			byId.set(id, { ...row, ids: [id], end: end_date, status, decided: false, sources, listed: current ? [source_id] : [], own, said: decided });
 			continue;
 		}
+		if (known.status !== 'gone' && !current) continue;
+		// The band's own page says where it is, whichever page confirms the date.
+		if (own && !known.own) Object.assign(known, { own, city: row.city || known.city, venue: row.venue ?? known.venue });
 		if (known.status === 'gone') {
 			known.seen = Math.max(known.seen, row.seen);
 			known.sources.push({ source_id, url, read_at });
 			continue;
 		}
-		if (!current) continue;
 		known.listed.push(source_id);
 		if (known.doubt !== null || row.doubt === null) known.sources.push({ source_id, url, read_at });
 	}
-	const bands = Map.groupBy(byId.values(), (concert) => concert.artist_id);
-	for (const [id, all] of bands) {
-		// One page may name the city that another leaves out. What a person decided stays as it is.
-		const known = (one: Concert) =>
-			all.find((other) => other.status !== 'gone' && other.city && one.venue && other.venue && other.date === one.date && fold(other.venue) === fold(one.venue));
-		bands.set(
-			id,
-			all.filter((one) => {
-				const same = one.city || one.decided ? undefined : known(one);
-				same?.listed.push(...one.listed);
-				return !same;
-			}),
+	const bands = Map.groupBy(byId.values(), (entry) => entry.artist_id);
+	return new Map([...bands].map(([id, entries]) => [id, joinSame(entries)]));
+}
+
+/** Words of a venue that many venues have. Alone they say nothing. */
+const PLAIN = new Set('arena arenele bar casa center centre centrul club cultura de festival hall halle house klub live music park room sala scena stadion stadium stage teatrul theater theatre the'.split(' '));
+/** A name without capitals, accents and punctuation. */
+const words = (text: string | null) => fold(text ?? '').split(/[^\p{L}\p{N}]+/u).filter(Boolean).join(' ');
+const sameCity = (a: Concert, b: Concert) => words(a.city) !== '' && words(a.city) === words(b.city);
+
+/** One venue name is the other, or holds it as whole words. */
+function sameVenue(a: Concert, b: Concert): boolean {
+	const [short, long] = [words(a.venue), words(b.venue)].sort((x, y) => x.length - y.length);
+	if (!short || !` ${long} `.includes(` ${short} `)) return false;
+	return short.split(' ').some((word) => !PLAIN.has(word)) || (short === long && sameCity(a, b));
+}
+
+const sameConcert = (a: Concert, b: Concert) => sameVenue(a, b) || ((!words(a.venue) || !words(b.venue)) && sameCity(a, b));
+/** Two venues. A band can play twice on one day, so these are never one, also not by way of a third entry. */
+const twoVenues = (a: Concert, b: Concert) => words(a.venue) !== '' && words(b.venue) !== '' && !sameVenue(a, b);
+
+/** The entries of one band as concerts, by date. */
+function joinSame(entries: Entry[]): Concert[] {
+	const groups: Entry[][] = [];
+	// Listed entries first, and of those the ones with a venue: the others find their place among them.
+	const order = (one: Entry) => Number(one.status === 'gone') * 2 + Number(!words(one.venue));
+	for (const entry of entries.toSorted((a, b) => order(a) - order(b))) {
+		const group = groups.find(
+			(all) => all[0].date === entry.date && all.some((one) => sameConcert(one, entry)) && !all.some((one) => twoVenues(one, entry)),
 		);
+		if (group) group.push(entry);
+		else groups.push([entry]);
 	}
-	return bands;
+	return groups.map(asOne).sort((a, b) => a.date.localeCompare(b.date) || a.ids[0] - b.ids[0]);
+}
+
+/** One concert of the entries that name it. */
+function asOne(group: Entry[]): Concert {
+	// What the band's own page says counts first, then what is confirmed. What no page lists comes last.
+	const rank = (one: Entry) => Number(one.status === 'gone') * 4 + Number(!one.own) * 2 + Number(one.status !== 'confirmed');
+	const all = group.toSorted((a, b) => rank(a) - rank(b));
+	// An entry that no page lists never hides or doubts one that is listed.
+	const listed = all.filter((one) => one.status !== 'gone');
+	const lead = listed.length ? listed : all;
+	// A confirmation by a person counts before a dismissal: which is newer is not known.
+	const confirmed = all.some((one) => one.said === 1);
+	const byCode = listed.some((one) => one.doubt === null);
+	const status = !listed.length ? 'gone' : !confirmed && listed.some((one) => one.said === 0) ? 'dismissed' : confirmed || byCode ? 'confirmed' : 'unconfirmed';
+	const decided = status === 'dismissed' || (status === 'confirmed' && !byCode);
+	const why = lead.find((one) => one.doubt !== null) ?? lead[0];
+	const found = all.flatMap((one) => one.found ?? []);
+	return {
+		...lead[0],
+		ids: all.flatMap((one) => one.ids),
+		end: lead.find((one) => one.end)?.end ?? null,
+		city: all.find((one) => one.city)?.city ?? '',
+		venue: all.find((one) => one.venue)?.venue ?? null,
+		status,
+		decided,
+		doubt: status === 'confirmed' && !decided ? null : why.doubt,
+		passage: why.passage,
+		seen: Math.max(...lead.map((one) => one.seen)),
+		found: found.length ? Math.min(...found) : null,
+		sources: [...new Map(all.flatMap((one) => one.sources).reverse().map((source) => [source.source_id, source])).values()].reverse(),
+		listed: [...new Set(listed.flatMap((one) => one.listed))],
+	};
 }
 
 /** Two entries of one band on one day are one date, with several places. In the order given. */
@@ -366,7 +424,9 @@ export async function decideConcert(env: Env, userId: string, form: FormData): P
 	} else {
 		const decided = DECISIONS.get(action);
 		if (decided === undefined) return false;
-		statement = env.DB.prepare(`UPDATE events SET decided = ?3 WHERE id = ?1 AND ${watched}`).bind(Number(form.get('event')), userId, decided);
+		// The button of a concert is about all entries that are this concert.
+		const ids = JSON.stringify(String(form.get('event')).split(' ').map(Number));
+		statement = env.DB.prepare(`UPDATE events SET decided = ?3 WHERE id IN (SELECT value FROM json_each(?1)) AND ${watched}`).bind(ids, userId, decided);
 	}
 	return (await statement.run()).meta.changes > 0;
 }

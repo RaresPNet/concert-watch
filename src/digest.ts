@@ -138,7 +138,7 @@ export async function sendDigest(env: Env): Promise<void> {
 		const days = byDay(fresh).map((same): Day => ({
 			date: same[0].date,
 			end: same[0].end,
-			announced: same.every((one) => announced.has(one.id)),
+			announced: same.every((one) => one.ids.some((id) => announced.has(id))),
 			places: same.map((one) => ({ city: one.city, venue: one.venue, url: one.sources[0].url, seen: one.seen })),
 		}));
 		dates.push(...days.map(({ date }) => `${band.id}:${date}`));
