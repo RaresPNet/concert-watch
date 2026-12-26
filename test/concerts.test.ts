@@ -261,6 +261,21 @@ describe('a page that Claude reads', () => {
 		expect(await listed('Concert dates')).toHaveLength(1);
 	});
 
+	it('knows that the month comes first beside event data, also from a concert that Claude does not see', async () => {
+		now = Date.UTC(2027, 2, 1, 12);
+		const off = { ...event('2027-02-28', 'Cluj'), eventStatus: 'EventCancelled' };
+		const page = (date: string, text: string) => `${data(off, event(date, 'Cluj'))}<ul><li>28 Feb 2027 (02.28.2027) Cluj</li><li>${text} Cluj</li><li>04.02.2027 Arad</li></ul>`;
+		pages[TOUR] = page('2027-04-15', '15 Apr 2027');
+		await tick();
+		expect(await listed('Concert dates')).toHaveLength(1);
+		expect((await nextJob(env))!.input).toMatchObject({ month_first: true, text: '15 Apr 2027 Cluj\n\n04.02.2027 Arad' });
+
+		pages[TOUR] = page('2027-04-05', '04.05.2027');
+		await env.DB.batch([env.DB.prepare('DELETE FROM readings'), env.DB.prepare('DELETE FROM evidence')]);
+		await tick();
+		expect(await listed('Unconfirmed')).toEqual([expect.stringContaining('more than one way')]);
+	});
+
 	it('shows a concert without a city as unconfirmed', async () => {
 		pages[TOUR] = '<ul><li>5 Feb 2027 – Form Space</li><li>5 Feb 2027 – Hala Mare</li><li>8 Feb 2027 – Sibiu</li></ul>';
 		await tick();
@@ -504,6 +519,14 @@ describe('reading a page again', () => {
 		await readAgain();
 		expect(await all()).toEqual([1, 0]);
 		expect(await row()).toContain(note);
+	});
+
+	it('hides a cancelled concert, although the page shows only a script beside the event data', async () => {
+		pages[TOUR] = data(event('2027-02-05', 'Cluj'));
+		await tick();
+		pages[TOUR] = `${data({ ...event('2027-02-05', 'Cluj'), eventStatus: 'EventCancelled' })}<script src="/widget.js"></script>`;
+		await readAgain();
+		expect(await all()).toEqual([0, 0]);
 	});
 
 	it('that has lost all its dates does not bring back those that it lost before', async () => {
