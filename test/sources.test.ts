@@ -1228,6 +1228,18 @@ describe('"Search again"', { timeout: 30_000 }, () => {
 			expect(await doubted()).toContain(DIFFERENT[0]);
 		});
 
+		it('warns also when the watched page was approved again after "Not this band"', async () => {
+			await answer();
+			await press('Quiet Circuit', 'not-this-band');
+			await press('Quiet Circuit', 'approve-page', tour);
+			await answer(wrong);
+			expect(await row('Quiet Circuit')).toContain('Needs a look');
+			expect(await doubted()).toEqual(DIFFERENT);
+			// Without that page, the searches that were called wrong do not count.
+			await press('Quiet Circuit', 'remove-page', tour);
+			expect(await row('Quiet Circuit')).toContain('Looks right');
+		});
+
 		it('says that there is a new page when nothing speaks against it', async () => {
 			await answer();
 			await press('Quiet Circuit', 'approve');

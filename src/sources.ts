@@ -84,7 +84,9 @@ export function reviewOf(band: Band, research: Research | undefined, others: Res
 	const openable = suggestions.filter((page) => !page.could_not_open);
 	const approvable = [...openable, ...pasted];
 	const beside = new Set([...approved, ...suggestions.filter((page) => page.earlier)].map((page) => page.url));
-	const earlier = finds.slice(finds.indexOf(latest!) + 1).filter((result) => pagesOf(result).some((page) => beside.has(page.url)));
+	// Also a search that was called wrong, when a page of it was approved again.
+	const before = [...finds.slice(finds.indexOf(latest!) + 1), ...(research?.wrong ?? [])];
+	const earlier = before.filter((result) => pagesOf(result).some((page) => beside.has(page.url)));
 	// Of a watched band, only undecided suggestions can be doubtful.
 	const reasons = latest && (!approved.length || suggestions.length) ? doubts(band, latest, suggestions, earlier, others) : [];
 	if (latest && !reasons.length && !approvable.length && !approved.length) reasons.push('No page is left to approve.');

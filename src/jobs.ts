@@ -63,7 +63,7 @@ export function queueResearch(env: Env): D1PreparedStatement {
 
 /**
  * How far the research of one band has come. `failed` is a job that will not be handed out again.
- * `finds` leaves out what "Not this band" turned down.
+ * `finds` leaves out what "Not this band" turned down, which is in `wrong`.
  */
 export type Research = research.Researched & {
 	job: number;
@@ -72,6 +72,7 @@ export type Research = research.Researched & {
 	rejected: string | null;
 	state: 'waiting' | 'done' | 'failed';
 	result: research.Result | null;
+	wrong: research.Researched['finds'];
 };
 
 /** The latest research job of each band, by the band. */
@@ -84,15 +85,17 @@ export async function researchJobs(env: Env): Promise<Map<number, Research>> {
 		FROM jobs WHERE type = 'research' ORDER BY jobs.id`,
 	)
 		.bind(Date.now())
-		.all<Omit<Research, 'result' | 'finds'> & { result: string | null }>();
+		.all<Omit<Research, 'result' | 'finds' | 'wrong'> & { result: string | null }>();
 	const jobs = new Map<number, Research>();
 	for (const row of results) {
 		const result = row.result ? (JSON.parse(row.result) as research.Result) : null;
 		const last = jobs.get(row.id);
 		// "Not this band" adds to what is rejected. "Search again" copies the input as it is.
 		const turnedDown = row.rejected !== null && row.rejected !== last?.rejected;
-		const finds = turnedDown ? [] : (last?.finds ?? []);
-		jobs.set(row.id, { ...row, result, finds: result?.outcome === 'found' ? [{ ...result, job: row.job }, ...finds] : finds });
+		const before = last?.finds ?? [];
+		const finds = turnedDown ? [] : before;
+		const wrong = [...(turnedDown ? before : []), ...(last?.wrong ?? [])];
+		jobs.set(row.id, { ...row, result, wrong, finds: result?.outcome === 'found' ? [{ ...result, job: row.job }, ...finds] : finds });
 	}
 	return jobs;
 }
