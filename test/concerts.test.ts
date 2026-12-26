@@ -250,6 +250,11 @@ describe('a page that loads its dates with a script', () => {
 		await tick();
 		expect(rendered).toHaveLength(1);
 		expect(await used()).toEqual({ ms: 5000, calls: 1 });
+		// "Read again" begins with the text, which has the dates now.
+		pages[TOUR] = LOADED;
+		await press('read-again');
+		await tick();
+		expect([fetched, rendered]).toEqual([[TOUR, TOUR], [TOUR]]);
 	});
 
 	it('is read by Claude when it has no event data', async () => {
