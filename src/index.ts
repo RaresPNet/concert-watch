@@ -1,6 +1,7 @@
 import { approveAll, changeSources } from './sources';
 import { brandFile } from './brand';
 import { findArtist, setMuted, setVolume, unwatch, volumeOf, watch, watched } from './bands';
+import { sendDigest } from './digest';
 import { queueResearch, startClaude } from './jobs';
 import { connector } from './mcp';
 import { decideConcert, readPages } from './concerts';
@@ -150,7 +151,9 @@ export default {
 		await queueResearch(env).run();
 		await startClaude(env);
 		// After the rest: a page can take longer than a run may take. It is not opened again right away.
-		await readPages(env);
+		const opened = await readPages(env);
+		// Only in a run that opened no page, which has the computing time for it.
+		if (!opened) await sendDigest(env);
 		// Last, so that nothing else waits for Spotify.
 		await fetchPhotos(env);
 	},

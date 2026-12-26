@@ -263,11 +263,12 @@ export function save(env: Env, page: { source_id: number; artist_id: number; rea
 	return [
 		env.DB.prepare(
 			// What a person dismissed stays so when the page adds the city.
-			`INSERT INTO events (artist_id, date, city_key, decided)
+			`INSERT INTO events (artist_id, date, city_key, decided, announced)
 			SELECT ?1, value ->> 'date', value ->> 'key',
-				(SELECT 0 FROM events WHERE artist_id = ?1 AND date = value ->> 'date' AND city_key = value ->> 'before' AND value ->> 'venue' <> '' AND decided = 0)
+				(SELECT 0 FROM events WHERE artist_id = ?1 AND date = value ->> 'date' AND city_key = value ->> 'before' AND value ->> 'venue' <> '' AND decided = 0),
+				NOT EXISTS (SELECT 1 FROM readings WHERE source_id = ?3 AND read_at IS NOT NULL)
 			FROM json_each(?2) WHERE true ON CONFLICT DO NOTHING`,
-		).bind(page.artist_id, rows),
+		).bind(page.artist_id, rows, page.source_id),
 		// Of two readings at once, by code and by Claude, the one without a doubt stays.
 		env.DB.prepare(
 			`INSERT INTO evidence (event_id, source_id, read_at, city, venue, end_date, passage, doubt, sure, seen_at)

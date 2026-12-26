@@ -39,11 +39,11 @@ type Saved = { done: string | null; full: number; text: string | null; events: s
  * Checks the approved page that has been due the longest. One each minute, because one long page can take
  * all the computing time of a run. A page that fails is tried again after an hour and after a day, and then
  * at its normal time. A page whose text has no coming date is only marked by its run, and the next run
- * opens it in the browser.
+ * opens it in the browser. False when this run opened none.
  */
-export async function readPages(env: Env): Promise<void> {
+export async function readPages(env: Env): Promise<boolean> {
 	const pages = await approvedPages(env);
-	if (!pages.length) return;
+	if (!pages.length) return false;
 	const now = Date.now();
 	const volumes = await loudness(env);
 	const progress = await progressOfPages(env);
@@ -57,7 +57,7 @@ export async function readPages(env: Env): Promise<void> {
 			return at <= now ? [{ page, reading, at, next: now + daysBetweenChecks(volume) * DAY }] : [];
 		})
 		.sort((a, b) => a.at - b.at)[0];
-	if (!due) return;
+	if (!due) return false;
 	const { page, reading, next } = due;
 	// Noted first: a run that is stopped half way counts as a try, and two runs never open the same page.
 	const claimed = await env.DB.prepare(
@@ -68,11 +68,12 @@ export async function readPages(env: Env): Promise<void> {
 	)
 		.bind(page.source_id, now + HOUR, now + DAY, now, reading?.again_at ?? null, next)
 		.first<Saved & { browser: number; tries: number }>();
-	if (!claimed) return;
+	if (!claimed) return false;
 	// Without a complete reading to compare with, or when Claude gave up, the page is read in full.
 	const quick = claimed.done !== null && !claimed.full && reading?.job !== 'failed';
 	const check = { now, next, browser: claimed.browser === 2, last: claimed.tries === 3, saved: claimed, quick };
 	await env.DB.batch(await readPage(env, page, { ...check, checked: reading?.checked_at ?? null }));
+	return true;
 }
 
 /** `checked` is when the page was checked before this run. */

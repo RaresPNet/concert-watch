@@ -7,6 +7,9 @@ interface Env {
 	/** Where and with what the Claude task is started. */
 	CLAUDE_TASK_URL: string;
 	CLAUDE_TASK_TOKEN: string;
+	/** Where the daily email goes, and the address it comes from. */
+	OWNER_EMAIL: string;
+	DIGEST_FROM_ADDRESS: string;
 }
 
 // Imported files arrive as their bytes: see `rules` in wrangler.jsonc.
