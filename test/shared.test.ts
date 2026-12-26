@@ -3,7 +3,8 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import app from '../src/index';
 import { hash } from '../src/session';
-import { startingVolume } from '../src/volume';
+import { loudness } from '../src/bands';
+import { daysBetweenChecks, startingVolume } from '../src/volume';
 import { testDatabase } from './database';
 
 const SITE = 'https://raresp.net/concerts';
@@ -252,5 +253,72 @@ describe('the names and pages', () => {
 		await post('/bands/remove', 'p', { id: 1 });
 		expect(await read('', 'r')).not.toContain('class="heart"');
 		for (const table of ['sources', 'readings', 'events', 'evidence']) await run(`DELETE FROM ${table}`);
+	});
+});
+
+describe.each(['r', 'p'] as const)('the volume of a shared band, for %s', (who) => {
+	const them = other(who);
+	const louder = `${NAMES[them]} has this louder, so it is checked`;
+	const every = (days: number) => (days === 1 ? 'every day' : `every ${days} days`);
+
+	/** Band 1 as this one sees it in Bands: the popup, and where the other one's heart stands. */
+	async function seen(mine: number, theirs: number, mutedByMe = 0, mutedByThem = 0) {
+		await connect('r');
+		await connect('p');
+		await watches(who, 1, mine, mutedByMe);
+		await watches(them, 1, theirs, mutedByThem);
+		const row = rows(await read('/bands', who)).get('1')!;
+		return { row, tip: /class="tip"[^>]*>([^<]*)</.exec(row)![1], heart: /data-theirs="(\d+)"/.exec(row)?.[1] };
+	}
+	const days = async () => daysBetweenChecks((await loudness(env)).get(1)!);
+
+	it.each([
+		['louder', 80, 30, false],
+		['quieter', 30, 80, true],
+		['equal', 60, 60, false],
+		['a little quieter, with the same days', 99, 100, false],
+	])('says the days of the checks when mine is %s', async (_, mine, theirs, told) => {
+		const { tip, heart, row } = await seen(mine, theirs);
+		const said = every(await days());
+		expect(tip).toBe(told ? `${louder} ${said}` : `Checked ${said}`);
+		expect(heart).toBe(String(theirs));
+		expect(row).toContain(`aria-valuetext="${mine}. ${tip}"`);
+		expect(row).toContain('class="marker"');
+	});
+
+	it('says that a band I muted is still checked, at the other one\'s volume', async () => {
+		const { tip, heart } = await seen(90, 75, 1);
+		expect(tip).toBe(`Muted for you, still checked ${every(await days())}`);
+		expect(heart).toBe('75');
+	});
+
+	it('shows no heart and no notice when the other one muted it', async () => {
+		const { tip, heart, row } = await seen(30, 80, 0, 1);
+		expect(tip).toBe(`Checked ${every(await days())}`);
+		expect(heart).toBeUndefined();
+		expect(row).not.toContain('class="marker"');
+	});
+
+	it('says "not checked" when both muted it', async () => {
+		const { tip, heart } = await seen(30, 80, 1, 1);
+		expect(tip).toBe('Muted: not checked');
+		expect(heart).toBeUndefined();
+	});
+
+	it('gives the script every text, so that the browser works out no days', async () => {
+		await seen(30, 80);
+		const html = await read('/bands', who);
+		const texts = (name: string) => JSON.parse(new RegExp(`const ${name} = (\\[[^\\]]*\\]);`).exec(html)![1]) as string[];
+		expect(texts('LOUDER')[80]).toBe(`${louder} ${every(daysBetweenChecks(80))}`);
+		expect(texts('STILL')[80]).toBe(`Muted for you, still checked ${every(daysBetweenChecks(80))}`);
+		expect(texts('LOUDER')[100]).toBe(`${louder} every day`);
+	});
+
+	it('saves only my volume, also below the other one\'s', async () => {
+		await seen(70, 60);
+		const before = await all(`SELECT * FROM watches WHERE user_id = '${them}'`);
+		await post('/bands/volume', who, { id: 1, volume: 5 });
+		expect(await all(`SELECT * FROM watches WHERE user_id = '${them}'`)).toEqual(before);
+		expect(await all(`SELECT volume FROM watches WHERE user_id = '${who}' AND artist_id = 1`)).toEqual([{ volume: 5 }]);
 	});
 });

@@ -179,15 +179,15 @@ days between checks = 90 ^ (1 - (volume / 100) x (master / 100)), rounded
 ### Artists you both watch
 
 - The artist gets a pink heart tag in both lists as soon as both people watch it.
-- It is checked at the louder of the two settings. Neither slider can go below the other person's own setting.
-- The part of the track below that limit is pink, with a small heart where the handle stops. The popup explains it: "Rareș set this to 80, so it can't go lower. Checked every 2 days."
-- Each person's own setting is stored separately from the position shown. Only the own setting limits the other person. Without this, both sliders would lock each other in place and could only ever go up.
-- Example: Rareș sets 80 and Paula's own setting is 35. Paula sees 80. Rareș can lower his to 35. If he does, Paula's slider moves to 35 too.
-- Releasing the handle at the limit means "match the other person". It is not stored as an own setting.
+- It is checked at the louder of the two settings, of those who did not mute it.
+- Each slider moves freely from 0 to 100 and saves only its own person's volume. It never moves the other one.
+- In Bands, a small pink heart on the track marks the other person's volume. It stays readable under the handle and takes no clicks or touches.
+- The popup says how often the band is checked. When the other person's volume is louder and gives fewer days, it says so: "Paula has this louder, so it is checked every 2 days". It changes while the slider is dragged.
+- When the other person muted the band, their volume does not count: no heart and no notice. When only I muted it, the popup says "Muted for you, still checked every 2 days".
 
 ### Mute
 
-Each row has a speaker icon, which shows the volume: no lines at 0, then one, two or three, and a cross when muted. It is a button that mutes and unmutes. Mute is stored apart from the volume, so unmuting brings the same volume back, and a muted slider does not move. A volume of 0 is not muted. Muting stops all emails about that artist to that person. It works on shared artists too: the other person's emails and the checks continue, and a muted person's setting no longer limits the other slider. If everyone watching an artist mutes it, checks stop.
+Each row has a speaker icon, which shows the volume: no lines at 0, then one, two or three, and a cross when muted. It is a button that mutes and unmutes. Mute is stored apart from the volume, so unmuting brings the same volume back, and a muted slider does not move. A volume of 0 is not muted. Muting stops all emails about that artist to that person. It works on shared artists too: the other person's emails and the checks continue, and a muted person's volume no longer counts. If everyone watching an artist mutes it, checks stop.
 
 ### Best date
 

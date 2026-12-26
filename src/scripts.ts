@@ -47,13 +47,20 @@ const stopped = () => end('Reading stopped. Reload this page to carry on.');
 step().catch(stopped);
 `;
 
-// Shared by the sliders and the search field. `CHECKED` holds the popup's text for each volume.
+// Shared by the sliders and the search field. `CHECKED` holds the popup's text for each volume. A slider
+// with the other person's volume in `data-theirs` has theirs in `LOUDER` while mine says more days, and in
+// `STILL` while I muted the band.
 export const VOLUME_SCRIPT = String.raw`
 function show(input) {
 	const volume = input.closest('.volume');
 	volume.style.setProperty('--v', input.value);
 	volume.dataset.level = Math.ceil((input.value * 3) / 100);
-	const checked = input.disabled ? MUTED : CHECKED[input.value];
+	const theirs = volume.dataset.theirs;
+	let checked = input.disabled ? MUTED : CHECKED[input.value];
+	if (theirs !== undefined) {
+		if (input.disabled) checked = STILL[theirs];
+		else if (+input.value < +theirs && checked !== CHECKED[theirs]) checked = LOUDER[theirs];
+	}
 	volume.querySelector('.tip').textContent = checked;
 	input.setAttribute('aria-valuetext', input.value + '. ' + checked);
 }

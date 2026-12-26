@@ -20,7 +20,19 @@ export function daysBetweenChecks(volume: number, master = 100): number {
 
 export const MUTED_TEXT = 'Muted: not checked';
 
+const every = (days: number) => (days === 1 ? 'every day' : `every ${days} days`);
+
 export function checkedText(volume: number): string {
-	const days = daysBetweenChecks(volume);
-	return days === 1 ? 'Checked every day' : `Checked every ${days} days`;
+	return `Checked ${every(daysBetweenChecks(volume))}`;
+}
+
+/** The other person who watches the band and did not mute it, so that their volume counts. */
+export type Theirs = { name: string; volume: number };
+
+/** The popup of a slider: how often the band is checked, at the louder volume of those who did not mute it. */
+export function popupText(volume: number, muted: boolean, theirs?: Theirs): string {
+	if (muted) return theirs ? `Muted for you, still checked ${every(daysBetweenChecks(theirs.volume))}` : MUTED_TEXT;
+	const days = theirs && daysBetweenChecks(Math.max(volume, theirs.volume));
+	if (theirs && days! < daysBetweenChecks(volume)) return `${theirs.name} has this louder, so it is checked ${every(days!)}`;
+	return checkedText(volume);
 }
