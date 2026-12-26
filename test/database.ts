@@ -43,16 +43,14 @@ const send = (url: string, body: string) =>
 /** The parts of `D1Database` that the app uses. */
 function client(url: string): Env['DB'] {
 	const ask = async (method: string, args: unknown[], statements: Statement[], one: boolean) => {
+		// JSON would send a `Date` as text and a function as null. D1 refuses such values, so this does too.
+		// `undefined` is let through: D1 itself refuses it.
+		const sendable = (value: unknown) =>
+			value === null || ['undefined', 'string', 'boolean'].includes(typeof value) || Number.isFinite(value);
+		if (!statements.every(({ values = [] }) => values.every(sendable))) throw new Error('the test database cannot bind this value');
 		const body = JSON.stringify(
 			{ method, args, one, statements: statements.map(({ sql, values }) => [sql, values]) },
-			(_, value: unknown) => {
-				if (value === undefined) return { $undefined: true };
-				// JSON would turn these into something else without a word.
-				if (value instanceof ArrayBuffer || ArrayBuffer.isView(value) || (typeof value === 'number' && !Number.isFinite(value))) {
-					throw new Error('the test database cannot send this value');
-				}
-				return value;
-			},
+			(_, value: unknown) => (value === undefined ? { $undefined: true } : value),
 		);
 		const answer = JSON.parse(await send(url, body)) as [unknown] | { error: string };
 		if ('error' in answer) throw new Error(answer.error);
