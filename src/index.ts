@@ -6,7 +6,7 @@ import { queueResearch, startClaude } from './jobs';
 import { connector } from './mcp';
 import { decideConcert, readPages } from './concerts';
 import { importOf, importStep, restartImport, type Import } from './import';
-import { fetchPhotos } from './photos';
+import { fetchPhotos, photoStates } from './photos';
 import { connectPage, page, progressText, waitText } from './page';
 import { bandsPage, choosePage, homeContent } from './screens';
 import { cookie, endSessions, readCookie, sessionUser, startSession } from './session';
@@ -131,6 +131,15 @@ export default {
 			if (request.method !== 'POST') return notFound();
 			const userId = await sessionUser(env, request);
 			return userId ? step(env, userId) : Response.json({ goto: '/concerts' }, { status: 401 });
+		}
+
+		// Changes nothing, and no other site can read the answer, so the origin is not asked for.
+		if (url.pathname === '/concerts/bands/photos') {
+			if (request.method !== 'GET') return notFound();
+			const userId = await sessionUser(env, request);
+			if (!userId) return Response.json({ goto: '/concerts' }, { status: 401 });
+			const ids = url.searchParams.getAll('id').map(Number).filter(Number.isSafeInteger);
+			return Response.json(await photoStates(env, userId, ids), { headers: { 'cache-control': 'no-store' } });
 		}
 
 		const action = request.method === 'POST' && ACTIONS.get(url.pathname);

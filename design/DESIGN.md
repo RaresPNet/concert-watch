@@ -323,13 +323,13 @@ The images in `design/` set the mood. Colours come from `design/design_guide.md`
 - **Pink always means something.** It marks what is active, what to press, or what the two people share. It is never decoration.
 - **The logo is the one exception** to the rules on pink and gradients: the eye keeps the colours and gradients of its artwork.
 - **Two typefaces.** A heavy, friendly sans for names and headings. A monospace for dates, cities and column headers, like a hi-fi display.
-- **Thin cream lines** separate content. No cards, shadows or gradients. Corners are square or slightly rounded.
+- **Thin cream lines** separate content. No cards, shadows or gradients. Corners are square or slightly rounded. The one gradient besides the logo is a soft, quiet light that moves across a thumbnail while its photo loads.
 - **Band photos are dark and two-toned.** Pink for the selected band, sepia for the rest. This makes any mix of photos look like one set. Logos are optional, in cream.
 - **Desktop first.** Phone layouts of the app come later. The email must still work on phones, because that is where it will often be read.
 
 **Band photos.** `design/photo-treatment.js` is a working version, and `design/photo-treatment.png` shows its results.
 
-**Thumbnails come from Spotify for now**, until the full look of round 3 (milestone 3). Each row of Choose bands and Bands has a square thumbnail that links to the artist on Spotify, pink when the row is ticked or open and sepia otherwise. The browser makes it from Spotify's image as the row comes near, with the crop, levels and tones of `photo-treatment.js`, and no focus point. The app stores only the address: it keeps it while reading followed and most played artists, and asks Spotify for those of watched bands that lack one, a few each minute. Without a photo, or when it cannot be read, the tile is plain.
+**Thumbnails come from Spotify for now**, until the full look of round 3 (milestone 3). Each row of Choose bands and Bands has a square thumbnail, pink when the row is ticked or open and sepia otherwise. The browser makes it from Spotify's image as the row comes near, with the crop, levels and tones of `photo-treatment.js`, and no focus point. The app stores only the address: it keeps it while reading followed and most played artists, and asks Spotify for those of watched bands that lack one, a few each minute. The thumbnail is no link: a click on it ticks the band in Choose bands and opens the row in Bands, whose open row links to the artist on Spotify. While Bands is open, it asks the app for the addresses that are still missing. A band without a photo, or one whose photo cannot be read, has no square, only its space.
 
 For the full look, with stored photos:
 

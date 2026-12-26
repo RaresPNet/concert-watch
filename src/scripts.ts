@@ -55,7 +55,8 @@ document.getElementById('find').addEventListener('input', search);
 
 // Crops and tints each photo, in both tones, so that ticking or opening a row only changes which one
 // shows. A photo is loaded when its row comes near the window, and they are treated one at a time.
-// Without one, or when the image server does not let the pixels be read, the tile stays plain.
+// Until then, a square near the window is marked, and the style lets a light move across it. When the
+// image cannot be loaded or its pixels not be read, the square goes away.
 export const PHOTO_SCRIPT = `
 const treatment = import('${PHOTO_TREATMENT}');
 const near = new Set();
@@ -63,14 +64,19 @@ const loaded = new Map();
 let treating = false;
 const nearby = new IntersectionObserver((entries) => {
 	for (const { target, isIntersecting } of entries) {
+		target.classList.toggle('near', isIntersecting);
 		if (!isIntersecting) near.delete(target);
-		else {
+		else if (target.dataset.photo) {
 			near.add(target);
 			load(target);
 		}
 	}
 	treat();
 }, { rootMargin: '600px 0px' });
+function done(tile) {
+	nearby.unobserve(tile);
+	tile.classList.remove('near');
+}
 function load(tile) {
 	if (loaded.has(tile)) return;
 	const image = new Image();
@@ -80,7 +86,10 @@ function load(tile) {
 		loaded.set(tile, image);
 		treat();
 	};
-	image.onerror = () => nearby.unobserve(tile);
+	image.onerror = () => {
+		done(tile);
+		tile.classList.add('none');
+	};
 	image.src = tile.dataset.photo;
 }
 async function treat() {
@@ -89,7 +98,6 @@ async function treat() {
 	let tile;
 	while ((tile = [...near].find((tile) => loaded.get(tile)))) {
 		near.delete(tile);
-		nearby.unobserve(tile);
 		try {
 			const { treatPhoto } = await treatment;
 			const pictures = [];
@@ -103,15 +111,16 @@ async function treat() {
 			}
 			tile.append(...pictures);
 		} catch {
-			// The tile stays plain.
+			tile.classList.add('none');
 		}
+		done(tile);
 		loaded.delete(tile);
 		// Lets the browser scroll and answer between two photos.
 		await new Promise((done) => setTimeout(done));
 	}
 	treating = false;
 }
-const watchPhoto = (tile) => tile.dataset.photo && nearby.observe(tile);
+const watchPhoto = (tile) => !tile.classList.contains('none') && nearby.observe(tile);
 document.querySelectorAll('.bands .photo').forEach(watchPhoto);
 `;
 
@@ -159,9 +168,10 @@ function insert({ id, name, volume, photo }) {
 	box.id = 'pick-' + id;
 	row.querySelector('.pick').htmlFor = box.id;
 	const tile = row.querySelector('.photo');
-	tile.href = 'https://open.spotify.com/artist/' + encodeURIComponent(id);
-	tile.setAttribute('aria-label', name + ' on Spotify');
-	if (photo) tile.dataset.photo = photo;
+	if (photo) {
+		tile.dataset.photo = photo;
+		tile.classList.remove('none');
+	}
 	for (const input of row.querySelectorAll('[data-field]')) {
 		input.name = input.dataset.field + ':' + id;
 		input.value = input.dataset.field === 'name' ? name : volume;
@@ -304,6 +314,36 @@ list.addEventListener('click', (event) => {
 	if (!row || event.target.closest(OWN) || pressed?.closest(OWN) || String(getSelection())) return;
 	toggle(row.querySelector('.open'));
 });
+// Asks every 15 seconds for the photo addresses that rows still wait for, for five minutes and not
+// while the tab is hidden.
+const lastAsk = Date.now() + 5 * 60 * 1000;
+async function askForPhotos() {
+	const tiles = [...list.querySelectorAll('.photo[data-wait]')];
+	if (!tiles.length || Date.now() > lastAsk) return;
+	if (!document.hidden) {
+		try {
+			const ids = new URLSearchParams(tiles.map((tile) => ['id', tile.closest('.row').dataset.id]));
+			const response = await fetch('/concerts/bands/photos?' + ids);
+			if (response.status === 401) return;
+			const states = response.ok ? await response.json() : {};
+			for (const tile of tiles) {
+				const address = states[tile.closest('.row').dataset.id];
+				if (typeof address !== 'string') continue;
+				delete tile.dataset.wait;
+				// Observed anew, so that the observer says again whether it is near.
+				done(tile);
+				if (address.startsWith('https://i.scdn.co/')) {
+					tile.dataset.photo = address;
+					watchPhoto(tile);
+				} else tile.classList.add('none');
+			}
+		} catch {
+			// It asks again.
+		}
+	}
+	setTimeout(askForPhotos, 15000);
+}
+setTimeout(askForPhotos, 15000);
 `;
 
 // Plays the eye's animation once, on mouse hover and on keyboard focus. From the logo kit's eye-hover.mjs.

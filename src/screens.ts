@@ -7,6 +7,7 @@ import { importOf, type Import } from './import';
 import { researchJobs, type Research } from './jobs';
 import { withoutName, type Unopened } from './research';
 import { header, page, progressText, shell } from './page';
+import { photoMayCome } from './photos';
 import { BANDS_SCRIPT, CHOOSE_SCRIPT, PHOTO_SCRIPT, PLAYER_SCRIPT, PROGRESS_SCRIPT, VOLUME_SCRIPT } from './scripts';
 import { allSources, approvedPages, identities, MAX_PAGES, reviewOf, type Said, type Source } from './sources';
 import { checkedText, MUTED_TEXT } from './volume';
@@ -171,12 +172,13 @@ function why({ saved_songs, year_rank, half_rank }: Suggestion): string {
 	return reasons.filter(Boolean).join(', ');
 }
 
-/** The square photo of a row, and the link to the artist. It is plain until the browser has treated the photo. */
-function photo(spotifyId: string | null, name: string, address: string | null): string {
-	if (!spotifyId) return '<span class="photo"></span>';
-	const href = `https://open.spotify.com/artist/${encodeURIComponent(spotifyId)}`;
-	const data = address ? ` data-photo="${escape(address)}"` : '';
-	return `<a class="photo" href="${href}" target="_blank" rel="noopener noreferrer" aria-label="${escape(name)} on Spotify"${data}></a>`;
+/**
+ * The square photo of a row. The browser fills it from the address. With `waits` the address may still
+ * come, and without either there is no square, only its space.
+ */
+function photo(address: string | null, waits = false): string {
+	if (address) return `<span class="photo" data-photo="${escape(address)}"></span>`;
+	return waits ? '<span class="photo" data-wait></span>' : '<span class="photo none"></span>';
 }
 
 const EXPLAINED = {
@@ -215,11 +217,9 @@ function chooseRow(artist?: Suggestion): string {
 	const name = escape(artist?.name ?? '');
 	const volume = artist?.volume ?? 0;
 	const field = (key: string) => (artist ? ` name="${key}:${escape(id)}"` : ` data-field="${key}"`);
-	// The photo is a link of its own, so it stands between the box and its label, not inside it.
-	const tile = artist ? photo(id, artist.name, artist.photo) : '<a class="photo" target="_blank" rel="noopener noreferrer"></a>';
 	const box = artist ? ` id="pick-${escape(id)}"` : '';
 	return `<li class="row" data-id="${escape(id)}">
-<span class="who"><input type="checkbox"${box} name="pick" value="${escape(id)}" autocomplete="off">${tile}<label class="pick"${artist ? ` for="pick-${escape(id)}"` : ''}><span class="name">${name}</span>${artist?.followed ? ' <span class="tag">Followed</span>' : ''}</label></span>
+<span class="who"><input type="checkbox"${box} name="pick" value="${escape(id)}" autocomplete="off"><label class="pick"${artist ? ` for="pick-${escape(id)}"` : ''}>${photo(artist?.photo ?? null)}<span class="name">${name}</span>${artist?.followed ? ' <span class="tag">Followed</span>' : ''}</label></span>
 <span class="why">${artist ? why(artist) : 'Added by name'}</span>
 ${slider(field('volume'), artist?.name ?? '', volume)}
 <input type="hidden"${field('name')} value="${name}"><input type="hidden"${field('was')} value="${volume}">
@@ -579,7 +579,7 @@ export async function bandsPage(env: Env, userId: string, query: URLSearchParams
 		if (status === 'No dates yet' && next) status = `${concertDays(next)} · ${escape(placeOf(next))}`;
 		else if (status === 'No dates yet' && unsure) status = `${unsure} unconfirmed ${unsure === 1 ? 'date' : 'dates'}`;
 		return `<li class="row" data-id="${id}" id="band-${id}"${review.waiting ? ' data-waiting' : ''}>
-<span class="who"><button type="button" class="open" aria-expanded="${opened}" aria-controls="detail-${id}" aria-label="Sources of ${escape(name)}">›</button>${photo(band.spotify_id, name, band.photo)}<span class="name">${escape(name)}</span></span>
+<span class="who"><button type="button" class="open" aria-expanded="${opened}" aria-controls="detail-${id}" aria-label="Sources of ${escape(name)}">›</button>${photo(band.photo, photoMayCome(band.spotify_id, band.photo_after))}<span class="name">${escape(name)}</span></span>
 <span class="why${status === review.status || !next ? '' : ' next'}">${status}</span>
 ${slider('', name, volume, band.muted === 1)}
 <button type="button" class="x remove" aria-label="Remove ${escape(name)}" title="Remove">${CROSS}</button>

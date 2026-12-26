@@ -16,7 +16,7 @@ export type Suggestion = {
 	volume: number;
 	photo: string | null;
 };
-export type Band = { id: number; spotify_id: string | null; name: string; volume: number; muted: number; photo: string | null };
+export type Band = { id: number; spotify_id: string | null; name: string; volume: number; muted: number; photo: string | null; photo_after: number };
 export type Candidate = { id: string; name: string; volume: number; photo?: string };
 
 const byLoudness = (a: { volume: number; name: string }, b: { volume: number; name: string }) =>
@@ -45,7 +45,7 @@ export async function suggestions(env: Env, userId: string, onlyNew = false): Pr
 
 export async function watched(env: Env, userId: string): Promise<Band[]> {
 	const { results } = await env.DB.prepare(
-		'SELECT id, spotify_id, name, volume, muted, photo FROM watches JOIN artists ON id = artist_id WHERE user_id = ?',
+		'SELECT id, spotify_id, name, volume, muted, photo, photo_after FROM watches JOIN artists ON id = artist_id WHERE user_id = ?',
 	)
 		.bind(userId)
 		.all<Band>();
