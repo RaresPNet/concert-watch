@@ -336,6 +336,8 @@ describe('event data as a claim', () => {
 	it.each([
 		['another day', '<p>6 February 2027, Cluj-Napoca</p>', 'does not show this date'],
 		['another month of the same day', '<p>5 March 2027, Cluj-Napoca</p>', 'does not show this date'],
+		['2 May and not 5 February', '<p>2 May, Cluj-Napoca</p>', 'does not show this date'],
+		['2 May in numbers', '<p>02.05.2027, Cluj-Napoca</p>', 'does not show this date'],
 		['another year', '<p>5 February 2028, Cluj-Napoca</p>', 'does not show this date'],
 		['another city', '<p>5 February 2027, Sibiu</p>', 'does not name this city'],
 		['a city that sounds like days of the week', '<ul><li>5 February 2027, Satu Mare</li><li>9 February 2027, Cluj-Napoca</li></ul>', 'does not name this city'],
