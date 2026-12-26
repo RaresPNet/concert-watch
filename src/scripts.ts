@@ -164,7 +164,8 @@ document.querySelectorAll('.bands .photo').forEach(watchPhoto);
 `;
 
 // Makes the versions of the bands that lack some and uploads them, one band at a time, once the page is
-// usable. Not while the tab is hidden, and only in one tab of a browser.
+// usable. A `recrop` event makes that band's again at once. Not while the tab is hidden, and only in one
+// tab of a browser.
 export const MAKE_PHOTOS_SCRIPT = `
 (() => {
 const shown = () => new Promise((done) => {
@@ -183,12 +184,17 @@ const load = async (address) => {
 	await image.decode();
 	return image;
 };
+// The bands whose photo was changed on this page and that are not made yet.
+const changed = new Set();
+const seen = new Set();
 const report = (fields) => fetch('/concerts/bands/photos/failed', { method: 'POST', body: new URLSearchParams(fields) });
 async function make(band) {
 	const { treatPhoto } = await import('${PHOTO_TREATMENT}');
 	const images = new Map();
 	for (const { kind, width, height, tone, source, from } of band.versions) {
 		await shown();
+		// Changed again, so what was asked for is old.
+		if (changed.has(band.id)) return;
 		if (!images.has(source)) {
 			try {
 				images.set(source, await load(source));
@@ -209,14 +215,18 @@ async function make(band) {
 	}
 }
 async function makeAll() {
-	const seen = new Set();
 	for (;;) {
 		await shown();
-		const response = await fetch('/concerts/bands/photos/missing');
+		const [id] = changed;
+		changed.delete(id);
+		const response = await fetch('/concerts/bands/photos/missing' + (id === undefined ? '' : '?id=' + id));
 		if (!response.ok) return;
-		// A band that is listed again after a change of its photo is made on the next visit.
-		const band = (await response.json()).find((band) => !seen.has(band.id));
-		if (!band) return;
+		// A band that is listed again, though not changed on this page, is made on the next visit.
+		const band = (await response.json()).find((band) => id !== undefined || !seen.has(band.id));
+		if (!band) {
+			if (id === undefined) return;
+			continue;
+		}
 		seen.add(band.id);
 		try {
 			await make(band);
@@ -225,8 +235,14 @@ async function makeAll() {
 		}
 	}
 }
+const run = () => makeAll().catch(() => {});
+addEventListener('recrop', ({ detail }) => {
+	changed.add(detail);
+	// Waits for a run that is under way, which takes this band first.
+	if (navigator.locks) navigator.locks.request('photos', run);
+	else run();
+});
 const start = () => setTimeout(() => {
-	const run = () => makeAll().catch(() => {});
 	if (navigator.locks) navigator.locks.request('photos', { ifAvailable: true }, (lock) => lock && run());
 	else run();
 }, 1000);
@@ -358,7 +374,10 @@ list.addEventListener('change', (event) => {
 function toggle(button) {
 	const open = button.getAttribute('aria-expanded') !== 'true';
 	button.setAttribute('aria-expanded', open);
-	document.getElementById(button.getAttribute('aria-controls')).inert = !open;
+	const panel = document.getElementById(button.getAttribute('aria-controls'));
+	panel.inert = !open;
+	const crop = open && panel.querySelector('.crop');
+	if (crop) draw(crop);
 }
 // What has clicks of its own. A press that began there, such as a slider dragged and let go, is not the row's.
 const OWN = 'a, button, input, label, form, .volume, .fold';
@@ -427,6 +446,92 @@ list.addEventListener('click', (event) => {
 	if (!row || event.target.closest(OWN) || pressed?.closest(OWN) || String(getSelection())) return;
 	toggle(row.querySelector('.open'));
 });
+// The photo of an open row is drawn from the original, as the version for Home will be made. Its focus
+// point is saved a moment after the last click or arrow key, and drawn at once.
+const treatmentFile = () => import('${PHOTO_TREATMENT}');
+const originals = new Map();
+const points = new Map();
+const SIZE = { width: 1120, height: 440 };
+const sourceOf = (crop) => (crop.dataset.use === '0' && crop.dataset.header) || crop.dataset.square;
+const focusOf = (crop) => ({ x: Number(crop.dataset.x), y: Number(crop.dataset.y) });
+async function draw(crop) {
+	const source = sourceOf(crop);
+	if (!originals.has(source)) {
+		const image = new Image();
+		image.crossOrigin = 'anonymous';
+		image.src = source;
+		originals.set(source, image.decode().then(() => image));
+	}
+	const canvas = crop.querySelector('canvas');
+	try {
+		const [image, { treatPhoto }] = await Promise.all([originals.get(source), treatmentFile()]);
+		// Switched meanwhile: the other call draws.
+		if (source !== sourceOf(crop)) return;
+		canvas.getContext('2d').drawImage(treatPhoto(image, { size: SIZE, tone: 'pink', focus: focusOf(crop) }), 0, 0);
+		canvas.hidden = false;
+	} catch {
+		canvas.hidden = true;
+	}
+}
+function sendCrop(crop, fields) {
+	const row = crop.closest('.row');
+	const name = row.querySelector('.name').textContent;
+	send('/concerts/bands/photos/crop', { id: row.dataset.id, ...fields }, () => {
+		dispatchEvent(new CustomEvent('recrop', { detail: Number(row.dataset.id) }));
+		return 'Saved the photo of ' + name + '.';
+	});
+}
+function flush(crop) {
+	clearTimeout(points.get(crop));
+	if (points.delete(crop)) sendCrop(crop, { x: crop.dataset.x, y: crop.dataset.y });
+}
+addEventListener('pagehide', () => [...points.keys()].forEach(flush));
+// Moves the point, to where \`to\` says for one axis: with the start and the length of what is shown and the
+// length of the original.
+async function point(crop, to) {
+	const source = sourceOf(crop);
+	const image = await originals.get(source);
+	const { chooseCrop } = await treatmentFile();
+	if (!image || source !== sourceOf(crop)) return;
+	const shown = chooseCrop(image.naturalWidth, image.naturalHeight, SIZE, focusOf(crop));
+	const clamp = (value) => Math.min(1, Math.max(0, value)).toFixed(2);
+	const { x, y } = focusOf(crop);
+	crop.dataset.x = clamp(to(0, shown.x, shown.width, image.naturalWidth, x));
+	crop.dataset.y = clamp(to(1, shown.y, shown.height, image.naturalHeight, y));
+	draw(crop);
+	clearTimeout(points.get(crop));
+	points.set(crop, setTimeout(flush, 600, crop));
+}
+const ARROWS = { ArrowLeft: [-0.05, 0], ArrowRight: [0.05, 0], ArrowUp: [0, -0.05], ArrowDown: [0, 0.05] };
+list.addEventListener('keydown', (event) => {
+	const step = event.target.matches('canvas') && ARROWS[event.key];
+	if (!step) return;
+	event.preventDefault();
+	// From the middle of what is shown, so that every press shows. Along a side that is not cut, from the point.
+	point(event.target.closest('.crop'), (axis, start, length, full, focus) =>
+		step[axis] ? (length < full - 1 ? (start + length / 2) / full : focus) + step[axis] : focus).catch(() => {});
+});
+list.addEventListener('click', (event) => {
+	const crop = event.target.closest('.crop');
+	if (!crop) return;
+	if (event.target.matches('canvas')) {
+		const box = event.target.getBoundingClientRect();
+		const at = [(event.clientX - box.left) / box.width, (event.clientY - box.top) / box.height];
+		point(crop, (axis, start, length, full) => (start + at[axis] * length) / full).catch(() => {});
+	} else if (event.target.matches('.other')) {
+		// A point that still waits belongs to the picture that goes.
+		clearTimeout(points.get(crop));
+		points.delete(crop);
+		const square = crop.dataset.use === '0' ? '1' : '0';
+		crop.dataset.use = square;
+		crop.dataset.x = 0.5;
+		crop.dataset.y = 0.35;
+		event.target.textContent = 'Use the ' + (square === '1' ? 'wide' : 'square') + ' photo';
+		sendCrop(crop, { square });
+		draw(crop);
+	}
+});
+document.querySelectorAll('.row:has([aria-expanded=true]) .crop').forEach(draw);
 // Asks every 15 seconds for the photo addresses that rows still wait for, and not while the tab is
 // hidden. After five minutes it asks one last time, and a square that still waits goes away.
 const lastAsk = Date.now() + 5 * 60 * 1000;
@@ -535,9 +640,17 @@ function reveal() {
 	if (row.offsetTop < list.scrollTop) list.scrollTop = row.offsetTop;
 	else list.scrollTop = Math.max(list.scrollTop, row.offsetTop + row.offsetHeight - list.clientHeight);
 }
+// The picture of the selected concert and of the ones beside it, and no others.
+function load(item) {
+	const image = item && player.querySelector('.now[data-key="' + item.dataset.key + '"] img[data-src]');
+	if (!image) return;
+	image.src = image.dataset.src;
+	image.removeAttribute('data-src');
+}
 function select() {
 	at = Math.max(0, items.findIndex((item) => item.hash === location.hash));
 	const { key } = items[at].dataset;
+	[items[at], items[at - 1], items[at + 1]].forEach(load);
 	for (const part of player.querySelectorAll('.now, .countdown')) part.hidden = part.dataset.key !== key;
 	items.forEach((item, index) => (index === at ? item.setAttribute('aria-current', 'true') : item.removeAttribute('aria-current')));
 	// Not the disabled attribute, which would take the focus away from a button at the end of the queue.

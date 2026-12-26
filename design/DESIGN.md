@@ -345,7 +345,7 @@ The images in `design/` set the mood. Colours come from `design/design_guide.md`
 3. Each wide version is cropped around the focus point, its levels are evened out so all photos are equally dark, and its brightness is mapped to the two-tone palette. A new photo or focus point gives new versions under new addresses.
 4. The app stores only the finished versions, never an original. It serves them without a login, under random names, because emails need them. They are deleted when nobody watches the band.
 
-The owner will be able to move the focus point and to switch between the wide and the square photo.
+Home shows the player version under the text, with a dark fade behind the text. In the open row of Bands, whoever watches the band can move the focus point, by a click or the arrow keys, and switch between the wide and the square photo. That is saved for both people. A new source starts at the default focus point. While new versions are made, Home shows the last finished one.
 
 Automatic cropping without a focus point was tested and rejected, because it cut off heads. Without a photo, the band gets a plain tile with its name.
 
