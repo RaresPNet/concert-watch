@@ -1,4 +1,4 @@
-// The cookies, and the one thing that says who is looking: a connection made through Spotify.
+// The cookies, and the one thing that says who is looking: a login made through Spotify.
 
 const SESSION_SECONDS = 180 * 24 * 60 * 60;
 
@@ -21,10 +21,11 @@ export async function startSession(env: Env, url: URL, userId: string): Promise<
 	return cookie(url, 'session', token, SESSION_SECONDS);
 }
 
+/** The Spotify ID of who is logged in. Only the two people can be. */
 export async function sessionUser(env: Env, request: Request): Promise<string | null> {
 	const token = readCookie(request, 'session');
 	if (!token) return null;
-	return env.DB.prepare('SELECT user_id FROM sessions WHERE token_hash = ? AND expires_at > ?')
+	return env.DB.prepare('SELECT user_id FROM sessions JOIN people ON spotify_id = user_id WHERE token_hash = ? AND expires_at > ?')
 		.bind(await hash(token), Date.now())
 		.first<string>('user_id');
 }

@@ -66,7 +66,7 @@ The initial check-cadence anchors from the product brief are 100 daily, 75 every
 
 ### Sign in and connect Spotify
 
-Start with a narrow layout, the same charcoal canvas and one clear action per step. Ask for the email address, then the code. After sign-in, greet the person by name. The Spotify connection screen has one **Connect Spotify** button and a concise explanation of how followed artists, listening history and saved songs are used to suggest bands and starting volumes.
+Spotify is the only login. The login page uses the same charcoal canvas and is empty except for one **Login with Spotify** button, with one line of text above it only when something went wrong. After login, greet the person by name.
 
 ### Choose bands to watch
 

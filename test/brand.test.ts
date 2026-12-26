@@ -13,6 +13,7 @@ beforeAll(async () => {
 	const database = await testDatabase();
 	env = { DB: database.DB } as Env;
 	dispose = database.dispose;
+	await env.DB.prepare("INSERT INTO people VALUES ('Rareș', 'listener')").run();
 	await env.DB.prepare('INSERT INTO sessions VALUES (?, ?, ?)').bind(await hash(COOKIE), 'listener', Date.now() + 1e9).run();
 }, 60_000);
 

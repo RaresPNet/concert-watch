@@ -31,7 +31,7 @@ No flight, route or travel-price code belongs in phase 1.
 
 ### 3.1 Signing in
 
-Cloudflare Access allows exactly two email addresses and sends a one-time code. The app reads the verified identity from Access and greets each person by name. There are no passwords or invite codes.
+Spotify is the only login. The app knows two people, Rareș and Paula, by their Spotify accounts and greets each by name. The account that gets the daily email is Rareș, and the next account that connects is Paula. Every other account is refused, and nothing of it is saved. There are no passwords, emailed codes or invite codes.
 
 ### 3.2 Choosing artists
 
@@ -201,7 +201,7 @@ Phase 2 adds a rough total cost per date and a "Plan this trip" button. The emai
 | App, API, scheduled checks | One Cloudflare Worker |
 | Data | D1 |
 | Images, saved page text | R2 |
-| Sign-in | Cloudflare Access |
+| Sign-in | Spotify login, two accounts only |
 | Email sending | Cloudflare, to the two verified addresses only |
 | Pages needing JavaScript | Cloudflare Browser Run, the headless browser |
 | Research, reading, email copy | Claude scheduled task, on the existing subscription |
@@ -228,9 +228,9 @@ The Worker keeps a job queue with three job types: `research`, `read_page`, `wri
 
 The API trigger is a preview feature and may change.
 
-### Two access exceptions
+### Open without login
 
-Cloudflare Access would block these, so they need their own rules:
+These have to work for somebody who is not logged in:
 
 - The MCP server uses its own secret token.
 - Email images are served from a public path with unguessable names.
@@ -269,8 +269,8 @@ Rules:
 
 ### First visit
 
-1. **Sign in:** enter email, type the code, see "Hi Paula".
-2. **Connect Spotify:** one button.
+1. **Log in:** one button, "Login with Spotify", then "Hello, Paula".
+2. **Connect Spotify:** done by the same login.
 3. **Your artists:** followed and most played artists as a playlist, each with a volume slider. "Start watching" at the bottom.
 4. **Review:** results arrive as research finishes. Approve the clear ones together, look at the doubtful ones. The user can leave and return.
 5. **Home:** concerts already announced for their artists.

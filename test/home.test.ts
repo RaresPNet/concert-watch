@@ -92,7 +92,7 @@ describe('the player on Home', () => {
 	it('is linked from each confirmed date in Bands', async () => {
 		await concert(1, '2027-03-05', 'Sibiu');
 		await concert(2, '2027-04-05', 'Unsure', { doubt: 'Not clear.' });
-		const html = await bandsPage(env, 'me', new URLSearchParams());
+		const html = await bandsPage(env, 'me', 'Rareș', new URLSearchParams());
 		expect(html).toContain('<a href="/concerts#concert-1-2027-03-05">');
 		expect(html).not.toContain('#concert-1-2027-04-05');
 	});
@@ -188,7 +188,7 @@ describe('one concert that pages name differently', () => {
 	it('takes the buttons of its row to all of its entries', async () => {
 		await two(['Köln', 'Gloria'], ['Cologne', 'Gloria'], { doubt: 'Not clear.' });
 		await env.DB.prepare("UPDATE evidence SET doubt = 'Not clear.'").run();
-		const html = await bandsPage(env, 'me', new URLSearchParams());
+		const html = await bandsPage(env, 'me', 'Rareș', new URLSearchParams());
 		expect(html).toContain('name="event" value="2 1"');
 		for (const page of PAGES) expect(html).toContain(`href="${page}"`);
 		const form = new FormData();
