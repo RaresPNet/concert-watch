@@ -237,6 +237,25 @@ describe('a page that Claude reads', () => {
 		expect(await row()).toContain('Read on 26 Dec: 3 dates.');
 	});
 
+	it('confirms a date without a year by its day of the week, unless an old year stands above it', async () => {
+		pages[TOUR] = `<h2>LIVE DATES 2026</h2><ul><li>OCT 1 THU <p>Arad</p></li><li>JAN 21 THU <p>Cluj</p></li><li>FEB 6 MON <p>Sibiu</p></li><li>FEB 9 <p>Deva</p></li></ul>
+			<h2>2021</h2><ul><li>MAR 5 FRI <p>Oradea</p></li><li>MAR 6 SAT <p>Turda</p></li></ul>`;
+		await tick();
+		const { input } = await answer(
+			claim('2027-01-21', 'Cluj', 'JAN 21 THU\nCluj'),
+			claim('2027-02-06', 'Sibiu', 'FEB 6 MON\nSibiu'),
+			claim('2027-02-09', 'Deva', 'FEB 9\nDeva'),
+			claim('2027-03-05', 'Oradea', 'MAR 5 FRI\nOradea'),
+		);
+		expect(input.text).not.toContain('Arad');
+		expect(await listed('Concert dates')).toEqual(['21 Jan 2027 Cluj quietcircuit.example.com ↗']);
+		expect(await listed('Unconfirmed')).toEqual([
+			expect.stringMatching(/^6 Feb 2027 Sibiu .*The day of the week there does not fit this date\./),
+			expect.stringMatching(/^9 Feb 2027 Deva .*The page gives no full year there\./),
+			expect.stringMatching(/^5 Mar 2027 Oradea .*A year further up on the page also fits this day of the week\./),
+		]);
+	});
+
 	it.each([
 		['a past year', '11.28.2026', Date.UTC(2027, 0, 2, 12)],
 		['this year', '11.28.2026', Date.UTC(2026, 11, 26, 12)],

@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { dates, fold } from '../src/dates';
-import { extract, hasMonthFirst, namesMore, textToRead } from '../src/extract';
+import { extract, hasMonthFirst, namesMore, textToRead, yearDoubts } from '../src/extract';
 import { check, fromEvents, judge as judgeAll, paragraphsOf } from '../src/reading';
 
 // Invented bands and pages. The page text is judged on 26 December 2026.
 const NOW = Date.UTC(2026, 11, 26, 12);
-const saved = (html: string) => textToRead(extract(html).text, '2026-12-26');
+const saved = (html: string) => textToRead(extract(html, '2026-12-26').text, '2026-12-26');
 /** What the code says of a claim about a page: null is confirmed. */
 function judge(html: string, date: string, city: string, passage: string, { band = 'Quiet Circuit', own = true, venue = '' } = {}) {
 	return check(paragraphsOf(saved(html)), { date, city, passage, venue }, { band, own, now: NOW });
@@ -97,6 +97,157 @@ describe('a date in the text of a page', () => {
 		'7.30pm', '8.30 pm', '9.30 p.m.', '10.30PM', '5.02pm', '11.15 am', 'ora 7.30', 'orele 8.30', 'de la ora 9.30', 'doors 7.30', 'Doors: 8.30', 'doors open at 8.30', 'h 9.30',
 		'Bd. 21 Decembrie 1989 nr. 5', 'Str. 1 Decembrie 1918', 'Piața 21 decembrie 1989'])('is not in %j', (text) =>
 		expect(read(text)).toEqual([]));
+});
+
+describe('a year from the day of the week', () => {
+	const read = (text: string, today = '2026-12-26') =>
+		dates(fold(text), today).map((d) => `${d.year ?? '?'}-${d.month}-${d.day}${d.end ? ` to ${d.end}` : ''}${d.sure ? '' : ' unsure'}`).join(', ');
+
+	it.each([
+		// 21 January 2027 is a Thursday, 5 February 2027 a Friday.
+		['JAN 21 THU', '2027-1-21'],
+		['Thu 21 Jan', '2027-1-21'],
+		['Thursday, January 21', '2027-1-21'],
+		['joi, 21 ianuarie', '2027-1-21'],
+		['Sâmbătă 6 februarie', '2027-2-6'],
+		['marți, 9 februarie', '2027-2-9'],
+		['FEB 6  SAT', '2027-2-6'],
+		['Feb 5 (Fri) Cluj', '2027-2-5'],
+		['JAN 21 | THU | Cluj', '2027-1-21'],
+		['JAN 21 THU 7:30 PM', '2027-1-21'],
+		['Cluj, Fri 5 Feb', '2027-2-5'],
+		['Cluj - Fri 5 Feb', '2027-2-5'],
+		['THU\nJAN 21\nCluj', '2027-1-21'],
+		['JAN\n21\nTHU\nCluj', '2027-1-21'],
+		// This year, and so over.
+		['Thu 1 Oct', '2026-10-1'],
+		// All days that are given must fit.
+		['Fri 5 - Sun 7 Feb', '2027-2-5 to 2027-02-07'],
+		['Fri 5 Feb - Sun 7 Feb', '2027-2-5 to 2027-02-07'],
+		['Fri 5 - 7 Feb', '2027-2-5 to 2027-02-07'],
+		['Tue 28 Dec - Sun 2 Jan', '2027-12-28 to 2028-01-02'],
+		['Fri 5 - Sat 7 Feb', '?-2-5 to 0-02-07 unsure'],
+		['Sat 5 - Sun 7 Feb', '?-2-5 to 0-02-07 unsure'],
+		['Fri 5 - Sun 7 Feb 2027', '2027-2-5 to 2027-02-07'],
+		['Fri 5 Feb - Sun 28 Mar', '?-2-5 to 0-03-28 unsure'],
+		// Of the first or of the last day.
+		['Feb 5 - 6 Sat', '?-2-5 to 0-02-06 unsure'],
+		// Fits neither year.
+		['JAN 21 MON', '?-1-21 unsure'],
+		['Sat 5 Feb', '?-2-5 unsure'],
+	])('%j is %s', (text, said) => expect(read(text)).toBe(said));
+
+	it.each([
+		// 5 February 2028 is a Saturday. Each of these would prove 2028 if the word belonged to the date.
+		'Fri & Sat, 5 Feb', 'Fri/Sat 5 Feb', '5 Feb - Sat', '5 Feb Sat - Sun', 'Fri 5 Feb, Sat', '5 Feb Cluj, Sat', '5 Feb, doors Sat', 'Doors Sat\n5 Feb', 'Doors: Sat\n5 Feb', '5 Feb\nSat 01:00',
+		'Club night, Sat\n5 Feb', 'Black Sat 5 Feb', '5 Feb Sat Hall', 'Sat Hall, 5 Feb', '"Sat" 5 Feb', 'Mon\nTue\nWed\nThu\nFri\nSat\n5 Feb', 'Sam, 5 Feb', '5 Feb, Sat 6 Feb', '5 Feb\nSat\n6 Feb', '5/6 Feb Sat',
+		// Numbers can be a time, or have the month first.
+		'Sat 5.02', 'Sat 05.02', 'Sat 05/02',
+		// Another year stands beside the date.
+		'Sat 5 Feb (2022)', 'Sat 5 Feb 2000', "Sat 5 Feb, tour '22", 'Tour 2022\nSat 5 Feb', 'Sat 5 Feb (05.02.22)',
+	])('is not in %j', (text) => expect(read(text, '2027-03-01')).not.toMatch(/2028/));
+
+	it('is in the same place when nothing speaks against it', () => {
+		for (const text of ['Sat 5 Feb', 'Tour 2028\nSat 5 Feb', '5 Feb Sat', 'Sat\n5 Feb']) expect(read(text, '2027-03-01'), text).toBe('2028-2-5');
+	});
+
+	it('is worth more than an outdated heading, unless its year fits too', () => {
+		expect(read('Live dates 2026\nThu 21 Jan')).toBe('2027-1-21');
+		// 21 January 2021 was a Thursday too.
+		expect(read('Live dates 2021\nThu 21 Jan')).toBe('?-1-21 unsure');
+		for (const text of ['Live dates 2026, Thu 21 Jan', 'Thu 21 Jan\nTour 2026']) expect(read(text), text).toBe('?-1-21 unsure');
+	});
+
+	it('counts from the day when the page was read', () => {
+		expect(read('Thu 21 Jan', '2027-01-02')).toBe('2027-1-21');
+		expect(read('Wed 21 Jan', '2026-12-31')).toBe('2026-1-21');
+		// Left from last year.
+		expect(read('Wed 21 Jan', '2027-01-02')).toBe('?-1-21 unsure');
+		expect(read('Tue 29 Feb', '2027-01-02')).toBe('2028-2-29');
+		expect(read('Tue 29 Feb')).toBe('?-2-29 unsure');
+		// No two years beside each other have the same day of the week, and none has the one of last year.
+		for (let year = 2026; year < 2054; year++) {
+			for (const [month, name] of [[2, 'Feb'], [3, 'Mar']] as const) {
+				const day = (of: number) => ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][new Date(Date.UTC(of, month - 1, 28)).getUTCDay()];
+				expect(read(`${day(year)} 28 ${name}`, `${year}-01-01`)).toBe(`${year}-${month}-28`);
+				expect(read(`${day(year + 1)} 28 ${name}`, `${year}-01-01`)).toBe(`${year + 1}-${month}-28`);
+				expect(read(`${day(year - 1)} 28 ${name}`, `${year}-01-01`)).toContain('unsure');
+			}
+		}
+	});
+
+	it('leaves a full year as it is, but makes a doubt when the two do not fit', () => {
+		expect(read('Fri 5 Feb 2027')).toBe('2027-2-5');
+		expect(read('Sat 5 Feb 2027')).toBe('2027-2-5 unsure');
+		// 5 February with the month first.
+		expect(read('Fri 02.05.2027')).toBe('2027-5-2 unsure');
+		expect(read('5 Feb 2027 Sat Hall')).toBe('2027-2-5');
+	});
+
+	const lists: [string, string][] = [
+		['one line', '<p>JAN 21 THU, Cluj</p><p>FEB 6 SAT, Sibiu</p>'],
+		['lines of one element', '<div><p>JAN 21 THU</p><p>Cluj</p></div><div><p>FEB 6  SAT</p><p>Sibiu</p></div>'],
+		['the day of the week in an element of its own', '<ul><li><b>JAN 21</b><div>THU</div><div>Cluj</div></li><li><b>FEB 6</b><div>SAT</div><div>Sibiu</div></li></ul>'],
+		['every part in an element of its own', '<ul><li><div>JAN</div><div>21</div><div>THU</div><p>Cluj</p></li><li><div>FEB</div><div>6</div><div>SAT</div><p>Sibiu</p></li></ul>'],
+		['a heading with another year', '<h1>LIVE DATES 2026</h1><div>JAN 21 THU <p>Cluj</p></div>'],
+		['a heading with another year over a list', '<h1>LIVE DATES 2026</h1><ul><li>JAN 21 THU <p>Cluj</p></li><li>FEB 6 SAT <p>Sibiu</p></li></ul>'],
+	];
+	it.each(lists)('confirms a date in %s', (_what, html) => {
+		const passage = saved(html).split('\n\n').find((one) => one.includes('Cluj'))!;
+		expect(doubt(html, '2027-01-21', 'Cluj', passage)).toBeNull();
+		for (const date of ['2026-01-21', '2028-01-21', '2027-02-06']) expect(doubt(html, date, 'Cluj', passage), date).toEqual(expect.any(String));
+	});
+
+	it('is not taken from another concert', () => {
+		// 21 January 2028 is a Friday.
+		for (const html of ['<p>THU</p><p>JAN 21</p><p>FRI</p><p>JAN 22</p>', '<p>JAN 21</p><p>FRI</p><p>JAN 22</p><p>SAT</p>', '<p>JAN 21</p><p>Cluj</p><p>FRI</p><p>JAN 28</p><p>Sibiu</p>', '<ul><li>JAN 21<li>FRI JAN 22</ul>']) {
+			expect(extract(html, '2027-03-01').text.flatMap((one) => one.dates).find((one) => one.day === 21), html).toMatchObject({ year: null });
+		}
+		// A month above other days is the month of the next list, also with a day of the week between.
+		const html = '<p>Cluj</p><p>28</p><p>Fri</p><p>January</p><p>Sibiu</p><p>5</p>';
+		expect(saved(html)).not.toMatch(/28\nFri\nJanuary/);
+	});
+
+	it('says why in words that are true', () => {
+		const why = (day: string, date = '2027-02-05') => doubt(`<p>${day} Cluj</p>`, date, 'Cluj', `${day} Cluj`);
+		expect(why('Fri 5 Feb')).toBeNull();
+		expect(why('5 Feb')).toBe('The page gives no full year there.');
+		expect(why('Sat 5 Feb')).toBe('The day of the week there does not fit this date.');
+		expect(why('Sat 5 Feb 2027')).toBe('The day of the week there does not fit this date.');
+		expect(why('Sat 5 Feb', '2028-02-05')).toBe('The page gives no full year there.');
+		expect(why('Fri 5 Feb', '2028-02-05')).toBe('The page gives another date there.');
+		expect(why('Fri 5 Feb Tour 2021')).toBe('The page names another year beside this date.');
+	});
+
+	it('leaves out what is certainly over, and only that', () => {
+		expect(saved('<p>Thu 1 Oct Sibiu</p><p>Fri 5 Feb Cluj</p>')).toBe('Fri 5 Feb Cluj');
+		expect(saved('<p>Fri 2 - Sun 4 Oct Sibiu</p>')).toBe('');
+		for (const text of ['1 Oct Sibiu', 'Wed 1 Oct Sibiu', 'Doors Thu 1 Oct', 'Tour 2027, Thu 1 Oct']) expect(saved(`<p>${text}</p>`), text).toBe(text);
+		// A concert that takes days is over after its last one.
+		expect(saved('<p>Fri 25 - Sun 27 Dec Sibiu</p>')).toContain('Sibiu');
+	});
+
+	it('leaves a doubt when an older year above the date fits too', () => {
+		const days = (html: string) => yearDoubts(extract(html, '2026-12-26').text).map((one) => one.from);
+		// 2021 and 1999 have the same days of the week as 2027.
+		for (const year of ['2021', 'Shows 1999', 'Sat 6 Mar 2021 Sibiu']) expect(days(`<h2>2027</h2><ul><li>Sat 6 Feb Arad</li></ul><h2>${year}</h2><ul><li>Fri 5 Feb Cluj</li><li>Sat 5 Jun Deva</li></ul>`), year).toEqual(['2027-02-05', '2027-06-05']);
+		for (const year of ['2026', '2027', '© 2021', 'Soon']) expect(days(`<h2>${year}</h2><p>Fri 5 Feb Cluj</p><p>Album 2021</p>`), year).toEqual([]);
+	});
+
+	it('agrees with event data, or speaks against it', () => {
+		const said = (text: string, startDate = '2027-02-05') => {
+			const { events, text: all } = extract(event({ startDate }) + text, '2026-12-26');
+			return fromEvents(events, all, { band: 'Quiet Circuit', own: true, now: NOW, month_first: false }).coming[0].doubt;
+		};
+		expect(said('<p>Fri 5 Feb Cluj</p>')).toBeNull();
+		expect(said('<p>5 Feb Cluj</p>')).toBeNull();
+		expect(said('<p>Sat 5 Feb Cluj</p>', '2028-02-05')).toBeNull();
+		expect(said('<p>Sat 5 Feb Cluj</p>')).toContain('does not show this date');
+		expect(said('<p>Fri 5 Feb Cluj</p>', '2028-02-05')).toContain('does not show this date');
+		expect(said('<p>Fri 5 - Sun 7 Feb Cluj</p>')).toContain('another last day');
+		// Over, but the text still does not show the date of the data.
+		expect(said('<p>Thu 1 Oct Sibiu</p>')).toContain('does not show this date');
+	});
 });
 
 describe('the saved text of a page', () => {

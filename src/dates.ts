@@ -23,6 +23,12 @@ export type Found = {
 	end: string | null;
 	/** It has a year, and can be read in one way only. */
 	sure: boolean;
+	/** Nothing but the year can be missing: the month is a word, and no other reading is possible. */
+	clear: boolean;
+	/** The day of the week beside it, from 0 for Sunday, when it certainly belongs to it. */
+	week?: number;
+	/** The page does not write the year. The day of the week gives it. */
+	proven?: boolean;
 	/** Where it stands in the text. */
 	at: number;
 	to: number;
@@ -90,10 +96,73 @@ export function isDay(date: string): boolean {
 	return possible(day, month) && day <= new Date(Date.UTC(year, month, 0)).getUTCDate();
 }
 
+/** The days of the week. Left out are "mar" and "sam", which can also be March and a name. */
+const WEEK = new Map(
+	['sun sunday dum duminica', 'mon monday lun luni', 'tue tues tuesday marti', 'wed weds wednesday mie miercuri', 'thu thur thurs thursday joi', 'fri friday vin vineri', 'sat saturday sambata'].flatMap(
+		(names, day) => names.split(' ').map((name) => [name, day] as const),
+	),
+);
+export const isWeekday = (word: string) => WEEK.has(word);
+/** The day of the week of a day, from 0 for Sunday. */
+export const weekdayOf = (date: string) => new Date(date).getUTCDay();
+/** The second day of the week in "Fri 5 - Sun 7 Feb" and "Fri 5 Feb - Sun 7 Feb". */
+const SOME_DAY = `(?:${[...WEEK.keys()].join('|')})(?![a-z])`;
+const SOME_MONTH = `(?:${MONTH.replace('(', '(?:')}[ .]{1,2})`;
+const LAST_DAY = new RegExp(`(?<![a-z])(${SOME_DAY}[ .,]{1,2}${SOME_MONTH}?${DAY.replace('(', '(?:')}(?: ${SOME_MONTH.replace('{1,2}', '?')})?${TO})(${SOME_DAY}[.,]?)(?= ${SOME_MONTH}?\\d)`, 'g');
+// The word must stand apart from other words, because it can also be in a name: "Black Sun, 7 Feb" and "7 Feb Sun Hall".
+// On another line than the date it must be alone, because there it can be about the doors or the ticket sale.
+const WEEKDAY_BEFORE = /(?:(?:^|[\n,;|()•·]| - ) ?([a-z]+)[ .,|•·]{1,4}|(?:^|\n) ?([a-z]+)[.,]?\n)$/;
+const WEEKDAY_AFTER = /^(?:[ .,(|•·]{1,4}([a-z]+)\.?(?=$|[\n,;|()•·]| [-|(•·@\d])|[.,]?\n ?([a-z]+)[.,]?(?=$|\n))/;
+/** Every number in a text that can be a year, also '27 and the end of 05.02.27. */
+const ANY_YEAR = /(?<![\d:])(?:19[6-9]|20\d)\d(?!\d)|(?<=')\d\d(?!\d)|(?<=\d[./-]\d\d?[./-])\d\d(?!\d)/g;
+
 const possible = (day: number, month: number) => month >= 1 && month <= 12 && day >= 1 && day <= 31;
 
-/** Every date in a folded text, in order. A range is one date. */
-export function dates(text: string): Found[] {
+/**
+ * Every date in a folded text, in order. A range is one date. With the day on which the page was read, for the
+ * text of one concert, the day of the week gives the year that is missing, or a doubt about one that is there.
+ */
+export function dates(folded: string, today?: string): Found[] {
+	// In the same length, so that the places stay right.
+	const text = today ? folded.replace(LAST_DAY, (_, before: string, day: string) => before + ' '.repeat(day.length)) : folded;
+	const all = datesIn(text);
+	return today ? withWeekdays(all, folded, Number(today.slice(0, 4))) : all;
+}
+
+/** Days from the first to the last of a range. */
+const daysOf = (from: string, to: string) => (Date.parse(to) - Date.parse(from)) / 86_400_000;
+
+/** Compares the only date of a text with its day of the week. Whatever is not certain changes nothing. */
+function withWeekdays(found: Found[], text: string, thisYear: number): Found[] {
+	const named = found.length ? (text.match(/[a-z]+/g) ?? []).filter(isWeekday).map((word) => WEEK.get(word)!) : [];
+	if (!named.length || found.some(({ month, day }) => month !== found[0].month || day !== found[0].day)) return found;
+	return found.map((date) => {
+		const { at, to, month, day, end } = date;
+		const before = WEEKDAY_BEFORE.exec(text.slice(Math.max(0, at - 24), at));
+		// After a range it can be that of the first or of the last day.
+		const after = end ? null : WEEKDAY_AFTER.exec(text.slice(to, to + 24));
+		const week = [before, after].map((match) => WEEK.get(match?.[1] ?? match?.[2] ?? '')).find((one) => one !== undefined);
+		const last = end ? (text.slice(at, to).match(/[a-z]+/g) ?? []).filter(isWeekday).map((word) => WEEK.get(word)!)[0] : undefined;
+		// Any other day of the week in the text can be the right one.
+		if (week === undefined || named.some((one) => one !== week && one !== last)) return date;
+		const endIn = (year: number) => end && iso(year + Number(Number(end.slice(-5, -3)) < month), Number(end.slice(-5, -3)), Number(end.slice(-2)));
+		const fits = (year: number) => {
+			const first = iso(year, month, day);
+			const until = endIn(year);
+			if (!isDay(first) || weekdayOf(first) !== week) return false;
+			return !until || (isDay(until) && daysOf(first, until) > 0 && daysOf(first, until) <= MAX_DAYS && (last === undefined || weekdayOf(until) === last));
+		};
+		if (date.year) return { ...date, week, sure: date.sure && fits(date.year) };
+		// From one year to the next the day of the week moves by one or two, so never both fit.
+		const year = date.clear && [thisYear, thisYear + 1].find(fits);
+		// A heading above can be out of date, but not when its year fits too.
+		const isOutdated = (other: string, place: number) => place < text.lastIndexOf('\n', at) && other.length === 4 && weekdayOf(iso(Number(other), month, day)) !== week;
+		if (!year || [...text.matchAll(ANY_YEAR)].some(({ 0: other, index }) => !String(year).endsWith(other) && !isOutdated(other, index))) return { ...date, week };
+		return { ...date, week, year, end: endIn(year), sure: true, proven: true };
+	});
+}
+
+function datesIn(text: string): Found[] {
 	const found: Found[] = [];
 	for (const match of text.matchAll(DATE)) {
 		const [whole, y1, , m1, d1, from2, d2, m2, y2, , m3, d3, to3, y3, from4, a4, sign4, b4, y4, d5, word5, ...y5] = match;
@@ -131,11 +200,11 @@ export function dates(text: string): Found[] {
 		const alone = !whole.includes('\n') || (LINE_START.test(before) && LINE_END.test(text.slice(to, to + 5)));
 		if (last && TWO_DAYS.test(whole)) clear = false;
 		const range = last ? iso(year ?? 0, month, last) : null;
-		found.push({ year, month, day, end: range, sure: clear && alone && year !== null && isDay(iso(year, month, day)), at, to });
+		found.push({ year, month, day, end: range, sure: clear && alone && year !== null && isDay(iso(year, month, day)), clear: clear && alone && !a4 && !d5, at, to });
 	}
 	return joined(found, text).map((date) => {
 		if (!date.end) return date;
-		const days = (Date.parse(date.end) - Date.parse(iso(date.year ?? 0, date.month, date.day))) / 86_400_000;
+		const days = daysOf(iso(date.year ?? 0, date.month, date.day), date.end);
 		return { ...date, sure: date.sure && isDay(date.end) && days > 0 && days <= MAX_DAYS };
 	});
 }
@@ -155,6 +224,7 @@ function joined(found: Found[], text: string): Found[] {
 			year,
 			end: iso(date.year ?? 0, date.month, date.day),
 			sure: date.sure && (first.sure || first.year === null) && isDay(iso(year ?? 0, first.month, first.day)),
+			clear: first.clear && date.clear,
 			to: date.to,
 		};
 	}

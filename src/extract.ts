@@ -1,7 +1,7 @@
 // What a page says about concerts: its event data, and its text in paragraphs. Each date is in a paragraph
 // with only what the page's structure ties to it, so that a city can never slip to the next concert.
 
-import { APART, dates, fold, isDay, isMonth, iso, LINE_END, LINE_START, MAX_DAYS, type Found } from './dates';
+import { APART, dates, fold, isDay, isMonth, iso, isWeekday, LINE_END, LINE_START, MAX_DAYS, weekdayOf, type Found } from './dates';
 
 /** One concert in a page's event data (JSON-LD), of any artist. */
 export type EventData = {
@@ -239,10 +239,13 @@ function divide(pieces: Piece[], spans: Span[]): number[] {
 const MAX_BESIDE = 12;
 const WEEKDAY = /^(?:mon|tue|wed|thu|fri|sat|sun|lun|mar|mie|joi|vin|sam|dum)/;
 
-/** Whether a folded piece is only a day, a month or a year, and so part of a date or a heading over days. */
+/**
+ * Whether a folded piece is only a day, a month or a year, and so part of a date or a heading over days.
+ * A day of the week alone is no part that a date could lack.
+ */
 function isPartOfDate(text: string): boolean {
 	const parts = text.match(/[a-z]+|\d+/g) ?? [];
-	if (!parts.length || parts.length > 6 || /^\W*\d{1,2}[:.]\d\d\W*$/.test(text)) return false;
+	if (!parts.length || parts.length > 6 || (parts.length === 1 && isWeekday(parts[0])) || /^\W*\d{1,2}[:.]\d\d\W*$/.test(text)) return false;
 	return parts.every((part) => /^(?:\d\d?|20\d\d)$/.test(part) || isMonth(part) || WEEKDAY.test(part));
 }
 
@@ -374,7 +377,17 @@ function paragraphs(pieces: Piece[], broken: boolean): Paragraph[] {
 
 const same = (a: Found, b: Found) => a.month === b.month && a.day === b.day && (a.year === b.year || !a.year || !b.year);
 
-export function extract(html: string): { events: EventData[]; text: Paragraph[] } {
+/** Gives the dates of a paragraph the year that their day of the week proves. */
+function withYears(one: Paragraph, today: string): Paragraph {
+	if (one.dates.every((date) => date.year)) return one;
+	const found = dates(fold(one.text), today).filter((date) => date.proven);
+	const day = (date: Found) => iso(0, date.month, date.day).slice(-5);
+	// The text of the whole page can have only the last day of "Fri 5 - Sun 7 Feb".
+	return found.length ? { ...one, dates: one.dates.map((date) => (date.year ? date : (found.find((other) => day(other) === day(date) || other.end?.slice(-5) === day(date)) ?? date))) } : one;
+}
+
+/** With the day on which the page is read, dates without a year get the one that their day of the week proves. */
+export function extract(html: string, today?: string): { events: EventData[]; text: Paragraph[] } {
 	const { pieces, data, broken } = scan(html);
 	const events: EventData[] = [];
 	for (const block of data) {
@@ -384,7 +397,31 @@ export function extract(html: string): { events: EventData[]; text: Paragraph[] 
 			// Not JSON, or nested without end. The text of the page is still there.
 		}
 	}
-	return { events, text: paragraphs(pieces, broken) };
+	const text = paragraphs(pieces, broken);
+	return { events, text: today ? text.map((one) => withYears(one, today)) : text };
+}
+
+/** Days that the text cannot clear, and why. */
+export type Doubt = { from: string; to: string; why: string };
+
+/**
+ * Doubts about years that only the day of the week gives. After 5, 6 or 11 years a date has the same one again.
+ * So in a list of old concerts under "2021", the dates can look like coming ones.
+ */
+export function yearDoubts(all: Paragraph[]): Doubt[] {
+	const doubts: Doubt[] = [];
+	let above: string[] = [];
+	for (const { text, dates: found } of all) {
+		for (const { year, month, day, end, week, proven } of found) {
+			const from = iso(year ?? 0, month, day);
+			if (proven && above.some((other) => Number(other) !== year && weekdayOf(`${other}${from.slice(4)}`) === week)) {
+				doubts.push({ from, to: end ?? from, why: 'A year further up on the page also fits this day of the week.' });
+			}
+		}
+		const years = text.match(/(?<!\d)(?:19[6-9]|20\d)\d(?!\d)/g);
+		if (years && !COPYRIGHT.test(fold(text))) above = years;
+	}
+	return doubts;
 }
 
 /** A day that cannot be a month, after a number that can: 02.13.2027, 02.13-14.2027, 02.13-03.05.2027 and 02.13.27. */

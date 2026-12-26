@@ -2,8 +2,8 @@
 // Claude only proposes. A date without a doubt here is confirmed, so in every unclear case there is one.
 
 import * as z from 'zod';
-import { dates, fold, iso, MAX_DAYS, type Found } from './dates';
-import { hasMonthFirst, isOn, type EventData, type Paragraph } from './extract';
+import { dates, fold, iso, MAX_DAYS, weekdayOf, type Found } from './dates';
+import { hasMonthFirst, isOn, type Doubt, type EventData, type Paragraph } from './extract';
 
 /** What Claude reads. It never mentions this repository. */
 export const INSTRUCTIONS = `Read the coming concerts of one artist from the text of one web page.
@@ -13,10 +13,10 @@ The input has the artist, the address of the page, today's date and the text of 
 List every concert of this artist from today on, also those of festivals and as a guest. Leave out concerts of other artists, concerts that are over, cancelled or postponed without a new date, and dates of other things, such as news, releases or ticket sales. An empty list is a good answer when the page has no coming concert.
 
 For each concert give:
-- date: the day of the concert as YYYY-MM-DD. For a festival or a run of days, the first day that the text gives. If the text gives no year, give the year that fits best.
+- date: the day of the concert as YYYY-MM-DD. For a festival or a run of days, the first day that the text gives. If the text gives no year, but the day of the week, give the year in which the date falls on that day. If it gives neither, give the year that fits best.
 - city: the city, spelled as in the text. If the text gives several cities for one date, list the concert once for each city, with the same passage. Leave the city out if the text names none for it, but still list the concert.
 - venue: the venue, spelled as in the text. Leave it out if the text names none. Never guess.
-- passage: the exact passage of the text that gives this concert, copied letter by letter, with its line breaks, in one piece and without leaving anything out. It must hold the date with its year and the city, if the text has them, and also the name of the artist if that is beside them. Do not take in parts of another concert. An empty line in the text separates things, so a passage without one is best.
+- passage: the exact passage of the text that gives this concert, copied letter by letter, with its line breaks, in one piece and without leaving anything out. It must hold the date with its year and its day of the week, and the city, if the text has them, and also the name of the artist if that is beside them. Do not take in parts of another concert. An empty line in the text separates things, so a passage without one is best.
 
 Code compares each passage with the page, and a date that it does not find there is shown as unconfirmed. So never change a passage to make it fit.`;
 
@@ -44,7 +44,6 @@ export type Input = {
 	/** Days that the event data of the page leaves in doubt. The text cannot clear them. */
 	doubts?: Doubt[];
 };
-type Doubt = { from: string; to: string; why: string };
 
 /** A concert as one page gives it. Confirmed when there is no doubt. The city is empty when the page names none. */
 export type Reading = { date: string; end: string | null; city: string; venue: string | null; passage: string; doubt: string | null };
@@ -85,6 +84,10 @@ export function paragraphsOf(text: string, known = false) {
 type Paragraphs = ReturnType<typeof paragraphsOf>;
 
 const TWO_WAYS = 'The date can be read in more than one way.';
+const WRONG_WEEKDAY = 'The day of the week there does not fit this date.';
+/** Why a date without a year stays without one. */
+const noYear = (folded: string, { week }: Found, year: number) =>
+	week !== undefined && folded.match(/(?<!\d)20\d\d(?!\d)/g)?.some((other) => Number(other) !== year) ? 'The page names another year beside this date.' : 'The page gives no full year there.';
 type Claim = { date: string; city?: string; venue?: string; passage: string };
 
 const whole = (text: Paragraphs) => text.map((paragraph) => paragraph.squeezed).join(' ');
@@ -109,7 +112,7 @@ export function check(text: Paragraphs, claim: Claim, page: { band: string; own:
 	let end: string | null = null;
 	let rest = passage;
 	for (const { folded, monthFirst } of places) {
-		const found = dates(folded);
+		const found = dates(folded, dayOf(page.now));
 		const [year, month, day] = claim.date.split('-').map(Number);
 		if (!found.length || found.some((date) => date.month !== month || date.day !== day || (date.year ?? year) !== year)) {
 			if (found.length > 1) return no('The page gives several dates there.');
@@ -120,7 +123,7 @@ export function check(text: Paragraphs, claim: Claim, page: { band: string; own:
 		}
 		const whole = found.filter((date) => date.sure && !(monthFirst && /^[\d\s-]+\.\s*\d/.test(folded.slice(date.at))) && iso(date.year!, date.month, date.day) === claim.date);
 		const inside = whole.filter((date) => holds(passage, squeeze(folded.slice(date.at, date.to))));
-		if (!inside.length) return no(found[0].year ? TWO_WAYS : 'The page gives no full year there.');
+		if (!inside.length) return no(found.some(({ week }) => week !== undefined && week !== weekdayOf(claim.date)) ? WRONG_WEEKDAY : found[0].year ? TWO_WAYS : noYear(folded, found[0], year));
 		if (found.some((date) => date.end !== found[0].end)) return no('The page gives several dates there.');
 		end = found[0].end;
 		for (const date of inside) rest = rest.replace(squeeze(folded.slice(date.at, date.to)), ' | ');
@@ -180,8 +183,8 @@ export function fromEvents(events: EventData[], text: Paragraph[], { band, own, 
 	// A day until now can be the one when the page was written.
 	const shown = (events.length ? text : [])
 		.filter((one) => one.dates.length)
-		.map((one) => ({ folded: fold(one.text), found: dates(fold(one.text)) }))
-		.filter(({ folded, found }) => found.some((date) => !date.year || (date.end ?? iso(date.year, date.month || 12, date.day)) > near || (isTurned(folded, date) && iso(date.year, date.day, date.month) > near)));
+		.map((one) => ({ folded: fold(one.text), found: dates(fold(one.text), dayOf(now)) }))
+		.filter(({ folded, found }) => found.some((date) => !date.year || date.proven || (date.end ?? iso(date.year, date.month || 12, date.day)) > near || (isTurned(folded, date) && iso(date.year, date.day, date.month) > near)));
 
 	/** Whether a date can have its month first, because others on the page do. */
 	function isTurned(folded: string, { at, day }: Found) {
@@ -232,8 +235,9 @@ export function fromEvents(events: EventData[], text: Paragraph[], { band, own, 
 
 /** Whether a date in a text can be this day, also when it is a range around it or its month is unknown. */
 function canBe(found: Found, date: string): boolean {
-	const { year, month, day, end } = found;
+	const { year, month, day, end, week } = found;
 	if (year && end && iso(year, month, day) <= date && date <= end) return true;
+	if (!year && week !== undefined && week !== weekdayOf(date)) return false;
 	return isOn(found, date) || (!month && isOn({ ...found, month: Number(date.slice(5, 7)) }, date));
 }
 
