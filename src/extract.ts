@@ -1,7 +1,7 @@
 // What a page says about concerts: its event data, and its text in paragraphs. Each date is in a paragraph
 // with only what the page's structure ties to it, so that a city can never slip to the next concert.
 
-import { APART, dates, fold, isDay, isMonth, iso, isWeekday, LINE_END, LINE_START, MAX_DAYS, weekdayOf, type Found } from './dates';
+import { APART, dates, fold, isDay, isMonth, iso, isWeekday, LINE_END, LINE_START, MAX_DAYS, weekdayOf, withoutLastWeekday, withWeekdays, type Found } from './dates';
 
 /** One concert in a page's event data (JSON-LD), of any artist. */
 export type EventData = {
@@ -23,7 +23,7 @@ export type EventData = {
 	passage: string;
 };
 
-/** The paragraphs of a page, with their dates. */
+/** The paragraphs of a page, with their dates and the places of these in the paragraph. */
 export type Paragraph = { text: string; dates: Found[] };
 
 const ENTITIES: Record<string, string> = {
@@ -301,7 +301,7 @@ function findDates(pieces: Piece[], broken: boolean): { found: Placed[]; text: s
 			const split = from < last && splitOf(date, text, from, last);
 			if (!split) return { ...date, from, last };
 			apart.add(split);
-			const day = { ...date, year: null, end: null, sure: false, to: starts[split] - 1, from, last: split - 1 };
+			const day = { ...date, year: null, end: null, sure: false, clear: false, to: starts[split] - 1, from, last: split - 1 };
 			lost.push({ day, end: date.to });
 			return day;
 		});
@@ -367,10 +367,14 @@ function paragraphs(pieces: Piece[], broken: boolean): Paragraph[] {
 	for (const edge of edges) cuts[edge] = true;
 
 	const all: Paragraph[] = [];
+	let start = 0;
 	for (const [index, { text: part, line }] of pieces.entries()) {
-		if (!index || cuts[index]) all.push({ text: part, dates: [] });
+		if (!index || cuts[index]) {
+			all.push({ text: part, dates: [] });
+			start = starts[index];
+		}
 		else all[all.length - 1].text += (line ? '\n' : ' ') + part;
-		if (byPiece[index]) all[all.length - 1].dates.push(...byPiece[index]);
+		if (byPiece[index]) all[all.length - 1].dates.push(...byPiece[index].map((date) => ({ ...date, at: date.at - start, to: date.to - start })));
 	}
 	return all;
 }
@@ -380,10 +384,9 @@ const same = (a: Found, b: Found) => a.month === b.month && a.day === b.day && (
 /** Gives the dates of a paragraph the year that their day of the week proves. */
 function withYears(one: Paragraph, today: string): Paragraph {
 	if (one.dates.every((date) => date.year)) return one;
-	const found = dates(fold(one.text), today).filter((date) => date.proven);
-	const day = (date: Found) => iso(0, date.month, date.day).slice(-5);
-	// The text of the whole page can have only the last day of "Fri 5 - Sun 7 Feb".
-	return found.length ? { ...one, dates: one.dates.map((date) => (date.year ? date : (found.find((other) => day(other) === day(date) || other.end?.slice(-5) === day(date)) ?? date))) } : one;
+	const text = fold(one.text);
+	// "Fri 5 - Sun 7 Feb" is one date only without the second day of the week.
+	return { ...one, dates: withoutLastWeekday(text) === text ? withWeekdays(one.dates, text, today) : dates(text, today) };
 }
 
 /** With the day on which the page is read, dates without a year get the one that their day of the week proves. */

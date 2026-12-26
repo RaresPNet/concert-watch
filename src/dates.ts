@@ -105,10 +105,8 @@ const WEEK = new Map(
 export const isWeekday = (word: string) => WEEK.has(word);
 /** The day of the week of a day, from 0 for Sunday. */
 export const weekdayOf = (date: string) => new Date(date).getUTCDay();
-/** The second day of the week in "Fri 5 - Sun 7 Feb" and "Fri 5 Feb - Sun 7 Feb". */
-const SOME_DAY = `(?:${[...WEEK.keys()].join('|')})(?![a-z])`;
-const SOME_MONTH = `(?:${MONTH.replace('(', '(?:')}[ .]{1,2})`;
-const LAST_DAY = new RegExp(`(?<![a-z])(${SOME_DAY}[ .,]{1,2}${SOME_MONTH}?${DAY.replace('(', '(?:')}(?: ${SOME_MONTH.replace('{1,2}', '?')})?${TO})(${SOME_DAY}[.,]?)(?= ${SOME_MONTH}?\\d)`, 'g');
+/** "Fri 5 - Sun 7 Feb" and "Fri 5 Feb - Sun 7 Feb". Short, because a long pattern takes milliseconds to prepare. */
+const TWO_WEEKDAYS = /(?<![a-z])([a-z]+)([ .,]{1,2}(?:([a-z]+)[ .]{1,2})?\d\d?(?:st|nd|rd|th)?(?: ([a-z]+)[ .]?)? ?(?:-|\bto\b|\buntil\b|\bpana (?:la|pe)\b) ?)([a-z]+)([.,]?)(?= (?:[a-z]+[ .]{1,2})?\d)/g;
 // The word must stand apart from other words, because it can also be in a name: "Black Sun, 7 Feb" and "7 Feb Sun Hall".
 // On another line than the date it must be alone, because there it can be about the doors or the ticket sale.
 const WEEKDAY_BEFORE = /(?:(?:^|[\n,;|()•·]| - ) ?([a-z]+)[ .,|•·]{1,4}|(?:^|\n) ?([a-z]+)[.,]?\n)$/;
@@ -122,18 +120,20 @@ const possible = (day: number, month: number) => month >= 1 && month <= 12 && da
  * Every date in a folded text, in order. A range is one date. With the day on which the page was read, for the
  * text of one concert, the day of the week gives the year that is missing, or a doubt about one that is there.
  */
-export function dates(folded: string, today?: string): Found[] {
-	// In the same length, so that the places stay right.
-	const text = today ? folded.replace(LAST_DAY, (_, before: string, day: string) => before + ' '.repeat(day.length)) : folded;
-	const all = datesIn(text);
-	return today ? withWeekdays(all, folded, Number(today.slice(0, 4))) : all;
-}
+export const dates = (text: string, today?: string): Found[] => (today ? withWeekdays(datesIn(withoutLastWeekday(text)), text, today) : datesIn(text));
+
+/** The text without the second day of the week in a range, in the same length, so that the places stay right. */
+export const withoutLastWeekday = (text: string) =>
+	text.replace(TWO_WEEKDAYS, (whole, first: string, day: string, month1: string | undefined, month2: string | undefined, last: string, sign: string) =>
+		isWeekday(first) && isWeekday(last) && [month1, month2].every((month) => !month || isMonth(month)) ? first + day + ' '.repeat(last.length + sign.length) : whole,
+	);
 
 /** Days from the first to the last of a range. */
 const daysOf = (from: string, to: string) => (Date.parse(to) - Date.parse(from)) / 86_400_000;
 
-/** Compares the only date of a text with its day of the week. Whatever is not certain changes nothing. */
-function withWeekdays(found: Found[], text: string, thisYear: number): Found[] {
+/** Compares the only date of a folded text with its day of the week. Whatever is not certain changes nothing. */
+export function withWeekdays(found: Found[], text: string, today: string): Found[] {
+	const thisYear = Number(today.slice(0, 4));
 	const named = found.length ? (text.match(/[a-z]+/g) ?? []).filter(isWeekday).map((word) => WEEK.get(word)!) : [];
 	if (!named.length || found.some(({ month, day }) => month !== found[0].month || day !== found[0].day)) return found;
 	return found.map((date) => {
@@ -147,10 +147,12 @@ function withWeekdays(found: Found[], text: string, thisYear: number): Found[] {
 		if (week === undefined || named.some((one) => one !== week && one !== last)) return date;
 		const endIn = (year: number) => end && iso(year + Number(Number(end.slice(-5, -3)) < month), Number(end.slice(-5, -3)), Number(end.slice(-2)));
 		const fits = (year: number) => {
-			const first = iso(year, month, day);
+			// 29 February becomes 1 March in most years.
+			const first = new Date(Date.UTC(year, month - 1, day));
+			if (first.getUTCDay() !== week || first.getUTCDate() !== day) return false;
 			const until = endIn(year);
-			if (!isDay(first) || weekdayOf(first) !== week) return false;
-			return !until || (isDay(until) && daysOf(first, until) > 0 && daysOf(first, until) <= MAX_DAYS && (last === undefined || weekdayOf(until) === last));
+			const days = until ? daysOf(iso(year, month, day), until) : 1;
+			return days > 0 && days <= MAX_DAYS && (!until || (isDay(until) && (last === undefined || weekdayOf(until) === last)));
 		};
 		if (date.year) return { ...date, week, sure: date.sure && fits(date.year) };
 		// From one year to the next the day of the week moves by one or two, so never both fit.
