@@ -91,14 +91,13 @@ describe('connecting Spotify', () => {
 	it('never uses plain http on the internet', async () => {
 		const { headers } = await connect();
 		const http = 'http://raresp.net/concerts';
-		const login = await send(`${http}/spotify/login`);
-		expect(login.headers.get('location')).toBe(`${SITE}/spotify/login`);
-		expect(login.headers.get('set-cookie')).toBeNull();
-		expect((await send(`${http}/spotify/callback?code=c&state=s`)).status).toBe(404);
-		expect((await send(`${http}/spotify/import`, { method: 'POST', headers })).status).toBe(404);
-		const html = await (await send(http, { headers })).text();
-		expect(html).toContain(`href="${SITE}/spotify/login"`);
-		expect(html).not.toContain('Spotify connected');
+		// Every address only sends on to https, and does nothing else.
+		for (const [path, method] of [['', 'GET'], ['/spotify/login', 'GET'], ['/spotify/callback?code=c&state=s', 'GET'], ['/spotify/import', 'POST']]) {
+			const response = await send(`${http}${path}`, { method, headers });
+			expect(response.status).toBe(308);
+			expect(response.headers.get('location')).toBe(`${SITE}${path}`);
+			expect(response.headers.get('set-cookie')).toBeNull();
+		}
 	});
 
 	it('rejects a return that this browser did not start', async () => {

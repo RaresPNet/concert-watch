@@ -27,7 +27,7 @@ A test keeps this file under 150 lines. Put detail in `docs/`.
 | `npm ci` | Install. Needed once in every new worktree |
 | `npm run verify` | Lint, types, tests and build. CI runs exactly this |
 | `npm run verify -- --only tests` | One step, while working. It never counts as a full pass |
-| `npm run dev` | Run the app on this computer, at `http://127.0.0.1:8787` |
+| `npm run dev` | Run the app on this computer, at `http://127.0.0.1:8787/concerts` |
 
 Use the Bash tool, not PowerShell.
 

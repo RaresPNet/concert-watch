@@ -60,6 +60,17 @@ describe('the daily email', () => {
 		expect(sent()[0].html).toContain(`href="${TOUR}"`);
 	});
 
+	it("links to the page that confirms a date, not to the band's own page that doubts it", async () => {
+		await env.DB.prepare("INSERT INTO sources (id, artist_id, url, kind, approved) VALUES (3, 1, 'https://venue.example.com/', 'other', 1)").run();
+		await env.DB.prepare("INSERT INTO readings (source_id, state, done, read_at) VALUES (3, 'code', 'code', 5)").run();
+		await concert(1, '2027-02-05', 'Köln', { doubt: 'Not clear.' });
+		await concert(2, '2027-02-05', 'Cologne', { source: 3 });
+		await env.DB.prepare("UPDATE evidence SET venue = 'Gloria'").run();
+		await sendDigest(env);
+		expect(sent()[0].text).toContain('Köln, Gloria\nListed on venue.example.com, seen 26 Dec: https://venue.example.com/');
+		expect(sent()[0].text).not.toContain(TOUR);
+	});
+
 	it('sends one email when two runs come at once', async () => {
 		await concert(1, '2027-02-05', 'Sibiu');
 		await Promise.all([sendDigest(env), sendDigest(env)]);

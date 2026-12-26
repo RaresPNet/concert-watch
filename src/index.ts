@@ -94,7 +94,7 @@ function backToBands(form: FormData, query: Record<string, string>, anchor = '')
 export default {
 	async fetch(request: Request, env: Env): Promise<Response> {
 		const url = new URL(request.url);
-		// The login, its cookies and the connector's key never travel over plain http on the internet.
+		// The connector's key never travels over plain http on the internet.
 		const safe = url.protocol === 'https:' || url.hostname === LOCAL_HOST;
 		const connectorHost = url.hostname.endsWith('.workers.dev') || url.hostname === LOCAL_HOST;
 		if (connectorHost && url.pathname.startsWith('/mcp/')) {
@@ -102,23 +102,24 @@ export default {
 		}
 		if (url.hostname !== APP_HOST && url.hostname !== LOCAL_HOST) return notFound();
 
-		if (url.pathname === '/concerts/') {
-			url.pathname = '/concerts';
+		// Nor the login and its cookies: the app is only there over https. 308 keeps the method.
+		if (url.hostname === APP_HOST && url.protocol === 'http:') {
+			url.protocol = 'https:';
+			return Response.redirect(url.toString(), 308);
+		}
+		if (url.pathname.endsWith('/') && VIEWS.has(url.pathname.slice(0, -1))) {
+			url.pathname = url.pathname.slice(0, -1);
 			return Response.redirect(url.toString(), 301);
 		}
 		// The logo and the tab icon. Without a login: the page that asks for one has the icon too.
 		const file = brandFile(url.pathname);
 		if (file) return file;
-		if (url.pathname === '/concerts/spotify/login') {
-			if (safe) return login(env, url);
-			url.protocol = 'https:';
-			return Response.redirect(url.toString(), 301);
-		}
+		if (url.pathname === '/concerts/spotify/login') return login(env, url);
 		if (url.pathname === '/concerts/spotify/callback') {
-			return safe && request.method === 'GET' ? callback(env, request, url) : notFound();
+			return request.method === 'GET' ? callback(env, request, url) : notFound();
 		}
 		if (url.pathname === '/concerts/spotify/import') {
-			if (!safe || request.method !== 'POST') return notFound();
+			if (request.method !== 'POST') return notFound();
 			const userId = await sessionUser(env, request);
 			return userId ? step(env, userId) : Response.json({ goto: '/concerts' }, { status: 401 });
 		}
@@ -126,7 +127,7 @@ export default {
 		const action = request.method === 'POST' && ACTIONS.get(url.pathname);
 		if (action) {
 			// The browser says which site the form is on. No other site may change anything.
-			if (!safe || request.headers.get('origin') !== url.origin) return notFound();
+			if (request.headers.get('origin') !== url.origin) return notFound();
 			const userId = await sessionUser(env, request);
 			if (!userId) {
 				if (FORMS.has(url.pathname)) return redirect('/concerts');
@@ -137,11 +138,8 @@ export default {
 
 		const view = VIEWS.get(url.pathname);
 		if (!view) return notFound();
-		const userId = safe ? await sessionUser(env, request) : null;
-		if (!userId) {
-			const origin = safe ? '' : `https://${APP_HOST}`;
-			return html(connectPage(`${origin}/concerts/spotify/login`, url.searchParams.get('problem')));
-		}
+		const userId = await sessionUser(env, request);
+		if (!userId) return html(connectPage('/concerts/spotify/login', url.searchParams.get('problem')));
 		return html(await view(env, userId, url.searchParams));
 	},
 
