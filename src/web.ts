@@ -4,6 +4,8 @@ const MAX_REDIRECTS = 5;
 /** For the whole chain of redirects and the reading of the page. */
 const TIMEOUT_MS = 10_000;
 const MAX_BYTES = 1_000_000;
+/** The same for a page that is read for its concerts. Mostly such a page is long because of its scripts, which cost little to skip. */
+export const MAX_PAGE = 2_000_000;
 
 // Endings of names that lead to a local or private network, or nowhere.
 const INTERNAL = '\\.(arpa|corp|example|home|internal|intranet|invalid|lan|local|localdomain|localhost|onion|private|test)';
@@ -41,12 +43,13 @@ export function publicUrl(text: string): string | null {
 /**
  * Whether the page at a public address can be opened. `refused` means that it sends on to an address
  * that is not public. Cloudflare itself refuses names that resolve to a private address. `read` is
- * given the start of a page that opened, and what the site says about its version. With `since`, the site
- * is asked whether the page changed, and `same` is called instead of `read` when it did not.
+ * given the start of a page that opened, what the site says about its version, where it ended up, and whether it was
+ * longer than `most`. With `since`, the site is asked whether the page changed, and `same` is called instead of `read`
+ * when it did not.
  */
 export async function openPage(
 	address: string,
-	read?: (text: string, headers: Headers) => void,
+	read?: (text: string, headers: Headers, address: string, cut: boolean) => void,
 	most = MAX_BYTES,
 	since?: { etag: string | null; modified: string | null; same: () => void },
 ): Promise<'opened' | 'unopened' | 'refused'> {
@@ -80,7 +83,7 @@ export async function openPage(
 				await response.body?.cancel();
 				return 'unopened';
 			}
-			await readStart(response, most, read);
+			await readStart(response, most, read && ((text, headers, cut) => read(text, headers, next, cut)));
 			return 'opened';
 		}
 	} catch {
@@ -90,19 +93,24 @@ export async function openPage(
 }
 
 /** Reads the page up to the size limit, so that one that stops half way counts as not opened. */
-async function readStart(response: Response, most: number, read?: (text: string, headers: Headers) => void): Promise<void> {
+async function readStart(response: Response, most: number, read?: (text: string, headers: Headers, cut: boolean) => void): Promise<void> {
 	const reader = response.body?.getReader();
 	if (!reader) return;
 	const decoder = new TextDecoder();
 	let text = '';
 	let size = 0;
+	// Until the end is seen. One that ends just at the limit counts as cut, rather than waiting for more.
+	let cut = true;
 	while (size < most) {
 		const { done, value } = await reader.read();
-		if (done) break;
+		if (done) {
+			cut = false;
+			break;
+		}
 		size += value.byteLength;
 		if (read) text += decoder.decode(value, { stream: true });
 	}
 	// Does nothing when the page has ended.
 	await reader.cancel();
-	read?.(text, response.headers);
+	read?.(text, response.headers, cut);
 }

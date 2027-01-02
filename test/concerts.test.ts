@@ -423,6 +423,15 @@ describe('a page that loads its dates with a script', () => {
 		expect(rendered).toHaveLength(1);
 	});
 
+	it('opens the page in the next run when the browser is busy for a moment, without counting a try', async () => {
+		browser = () => Response.json({ errors: [{ code: 2001, message: 'Rate limit exceeded' }] }, { status: 429 });
+		await open();
+		expect(await used()).toEqual({ ms: 0, calls: 0 });
+		browser = () => finished(LOADED);
+		await tick();
+		expect(await listed('Concert dates')).toHaveLength(2);
+	});
+
 	it.each([
 		['fails', () => new Response('{}', { status: 422, headers: { 'x-browser-ms-used': '7000' } }), 7000],
 		['gets an error, such as that of a bot check', () => finished('<p>5 Feb 2027 Cluj. Are you human?</p>', 5000, 403), 5000],

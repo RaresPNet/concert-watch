@@ -83,7 +83,7 @@ const nextJob = async () => JSON.parse((await call('next_job')).text).job;
 const finishJob = (job_id: number, result: object) => call('finish_job', { job_id, result });
 
 describe('the connector', () => {
-	it('greets a client and offers next_job and finish_job', async () => {
+	it('greets a client and offers next_job, finish_job and read_page', async () => {
 		const greeting = await ask('initialize', {
 			protocolVersion: '2025-06-18',
 			capabilities: {},
@@ -91,7 +91,7 @@ describe('the connector', () => {
 		});
 		expect(greeting.serverInfo.name).toBe('concert-watch');
 		const { tools } = await ask('tools/list');
-		expect(tools.map((tool: { name: string }) => tool.name)).toEqual(['next_job', 'finish_job']);
+		expect(tools.map((tool: { name: string }) => tool.name)).toEqual(['next_job', 'finish_job', 'read_page']);
 	});
 
 	it.each([

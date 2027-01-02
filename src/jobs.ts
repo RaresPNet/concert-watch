@@ -143,6 +143,18 @@ export async function nextJob(env: Env) {
 	};
 }
 
+/** How many pages the app reads for one job, in all its tries. */
+export const JOB_PAGES = 10;
+
+/** Takes one of the pages of a job that Claude holds. One statement, so that calls at once cannot take more than there are. */
+export async function takePage(env: Env, id: number): Promise<'gone' | 'limit' | null> {
+	const held = 'id = ?2 AND finished_at IS NULL AND expires_at > ?1';
+	const now = Date.now();
+	const taken = await env.DB.prepare(`UPDATE jobs SET pages = pages + 1 WHERE ${held} AND pages < ${JOB_PAGES} RETURNING id`).bind(now, id).first();
+	if (taken) return null;
+	return (await env.DB.prepare(`SELECT 1 FROM jobs WHERE ${held}`).bind(now, id).first()) ? 'limit' : 'gone';
+}
+
 /** Saves a result that passes the check. Returns why not otherwise, and the job stays with Claude. */
 export async function finishJob(env: Env, id: number, result: unknown): Promise<string | null> {
 	const gone = 'That job is not waiting for a result: it is finished, it timed out or it does not exist.';
