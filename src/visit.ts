@@ -7,7 +7,7 @@ import { JOB_PAGES, takePage } from './jobs';
 import { openPage, publicUrl } from './web';
 
 export type Visit = { job_id: number; url: string; browser?: boolean; screenshot?: boolean };
-type Page = ReturnType<typeof readable> & { url: string; read_with: 'plain fetch' | 'full browser'; note?: string };
+type Page = ReturnType<typeof readable> & { url: string; read_with: 'plain fetch' | 'full browser' };
 
 const NOT_PUBLIC = 'The app does not open this address: it is not a public web page, or it sends on to one that is not.';
 const REFUSED = {
@@ -40,7 +40,7 @@ export async function visit(env: Env, { job_id, url, browser, screenshot }: Visi
 	if (!browser && !screenshot && plain.text.length >= MIN_TEXT) return { page: plain };
 
 	const answer = await render(env, CLAUDE, end, Date.now(), screenshot);
-	if (typeof answer === 'string') return { page: { ...plain, note: NO_BROWSER[answer] } };
+	if (typeof answer === 'string') return { page: { ...plain, note: [NO_BROWSER[answer], plain.note].filter(Boolean).join(' ') } };
 	const final = answer.url ?? end;
 	return { page: { url: final, read_with: 'full browser', ...readable(answer.html, final) }, image: answer.image };
 }

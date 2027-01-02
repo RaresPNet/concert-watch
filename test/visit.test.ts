@@ -115,6 +115,60 @@ describe('read_page', () => {
 		expect(page!.links[0].url).toBe('https://quietcircuit.example.com/tickets?a=1&b=2');
 	});
 
+	const links = async (body: string, url = 'https://a.example.com/en/tour') => {
+		pages[url] = html(body + `<p>${WORDS}</p>`);
+		return (await read({ job_id: await held(), url })).page!;
+	};
+
+	it.each([
+		['an address', '<base href="https://a.example.com/">', 'https://a.example.com/tickets'],
+		['a path, from the address of the page', '<base href="/shop/">', 'https://a.example.com/shop/tickets'],
+		['the first of two', '<base target="_blank"><base href="/one/"><base href="/two/">', 'https://a.example.com/one/tickets'],
+		['nothing that can be parsed', '<base href="https://[">', 'https://a.example.com/en/tickets'],
+		['only text in a script', '<script>\'<base href="/no/">\'</script>', 'https://a.example.com/en/tickets'],
+	])('resolves links against the base of the page: %s', async (_what, base, expected) => {
+		const page = await links(`<head>${base}</head><a href="tickets">Tickets</a>`);
+		expect(page.links).toEqual([{ text: 'Tickets', url: expected }]);
+	});
+
+	it('does not give a link that its base takes outside the public web', async () => {
+		expect((await links('<base href="http://192.168.1.1/"><a href="admin">Admin</a>')).links).toEqual([]);
+	});
+
+	it('names a link that holds only an image after its alt text', async () => {
+		const page = await links('<a href="/one"><img src="x.png" alt="Tickets &amp; dates"></a><a href="/two"><img alt="Logo"> Home</a><a href="/three"><img></a><img alt="Loose">');
+		expect(page.links.map(({ text }) => text)).toEqual(['Tickets & dates', 'Home', '']);
+	});
+
+	it('says that the text was cut', async () => {
+		const page = await links(`<p>${'word '.repeat(12_000)}</p>`);
+		expect(page.text).toHaveLength(50_000);
+		expect(page.note).toBe('The text is cut: the page has more.');
+		expect((await links('<p>Short</p>')).note).toBeUndefined();
+	});
+
+	it('says that the links were cut', async () => {
+		const many = (count: number) => Array.from({ length: count }, (_, i) => `<a href="/p${i}">x</a>`).join('');
+		const page = await links(many(201));
+		expect(page.links).toHaveLength(200);
+		expect(page.note).toBe('The links are cut: the page has more.');
+		expect((await links(many(200) + '<a href="/p0">again</a>')).note).toBeUndefined();
+	});
+
+	it('keeps both notes when the browser gave nothing and the text was cut', async () => {
+		browser = () => new Response('{}', { status: 422 });
+		pages[TOUR] = html(`<p>${'word '.repeat(12_000)}</p>`);
+		const { page } = await read({ job_id: await held(), url: TOUR, browser: true });
+		expect(page!.note).toMatch(/could not open.*The text is cut/);
+	});
+
+	it('resolves from where the full browser ended up', async () => {
+		browser = shown('<a href="tickets">Tickets</a>', { status: 200, finalUrl: 'https://moved.example.com/de/tour' });
+		const { page } = await read({ job_id: await held(), url: TOUR, browser: true });
+		expect(page).toMatchObject({ url: 'https://moved.example.com/de/tour', read_with: 'full browser' });
+		expect(page!.links).toEqual([{ text: 'Tickets', url: 'https://moved.example.com/de/tickets' }]);
+	});
+
 	it.each(['http://127.0.0.1/', 'https://raresp.net/concerts', 'https://app.example.workers.dev/mcp/x', 'https://printer.local/', 'file:///etc/passwd', 'not an address'])(
 		'does not open %s',
 		async (url) => {
