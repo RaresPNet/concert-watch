@@ -4,7 +4,7 @@
 
 import { watched, type Band } from './bands';
 import { researchJobs, type Find, type Research } from './jobs';
-import { doubts, pagesOf, type Found, type Known, type Researched, type Result } from './research';
+import { doubts, pagesOf, type Found, type Input, type Known, type Researched, type Result } from './research';
 import { openPage, publicUrl } from './web';
 
 export type Source = {
@@ -105,6 +105,10 @@ export function reviewOf(band: Band, research: Research | undefined, others: Res
 	const waiting = [...suggestions, ...pasted.flatMap((source) => known.get(source.url) ?? [])];
 	const doubtful = approved.length ? waiting : [...(latest?.pages ?? []), ...suggestions];
 	const reasons = latest && doubtful.length ? doubts(band, latest, doubtful, earlier, others) : [];
+	// Also of a newer search than the one that says who the band is: it gave no page that can be used.
+	const since = latest ? finds.slice(0, finds.indexOf(latest) + 1) : [];
+	const lost = since.some((search) => search.pages.some((page) => page.kind === 'official_site' && !publicUrl(page.url)));
+	if (lost && doubtful.length) reasons.push('The suggested official site cannot be used.');
 	if (latest && !reasons.length && !approvable.length && !approved.length) reasons.push('No page is left to approve.');
 	// What a person left undecided when approving another page is not new.
 	const seen = Math.max(0, ...sources.map((source) => source.seen));
@@ -247,24 +251,31 @@ export async function changeSources(env: Env, userId: string, form: FormData): P
 		return meta.changes ? 'approved' : refusal(pages);
 	}
 	if (research && research.state !== 'waiting') {
-		if (action === 'search-again') return searchAgain(env, id, job);
+		if (action === 'search-again') return searchAgain(env, id, job, research);
 		if (action === 'not-this-band') return notThisBand(env, id, job, research, sources);
 	}
 	return 'changed';
 }
 
+/** The input of the next search, with every suggested address so far that cannot be used. */
+function nextInput({ input, finds, wrong }: Research): Input {
+	const before = JSON.parse(input) as Input;
+	const suggested = [...finds, ...wrong].flatMap((search) => search.pages.map((page) => page.url));
+	const unusable = [...new Set([...(before.unusable ?? []), ...suggested.filter((url) => !publicUrl(url))])];
+	return unusable.length ? { ...before, unusable } : before;
+}
+
 /**
- * "Search again": a new research job with the same input, so nothing is removed and nothing more is
- * called wrong. Once: after it, the job that was seen is not the latest.
+ * "Search again": a new research job with the same input, but for the addresses that cannot be used,
+ * so nothing is removed and nothing more is called wrong. Once: after it, the job that was seen is
+ * not the latest.
  */
-async function searchAgain(env: Env, id: number, job: number): Promise<Said> {
-	const { meta } = await env.DB.prepare(`INSERT INTO jobs (type, input) SELECT type, input FROM jobs WHERE id = ?2 AND ${LATEST}`)
-		.bind(id, job)
+async function searchAgain(env: Env, id: number, job: number, research: Research): Promise<Said> {
+	const { meta } = await env.DB.prepare(`INSERT INTO jobs (type, input) SELECT type, ?3 FROM jobs WHERE id = ?2 AND ${LATEST}`)
+		.bind(id, job, JSON.stringify(nextInput(research)))
 		.run();
 	return meta.changes ? 'searching' : 'changed';
 }
-
-type Input = { rejected?: { musicbrainz_ids: string[]; pages: string[] } };
 
 /**
  * "Not this band": the pages of every search are removed, and a new research job says what was
@@ -272,7 +283,7 @@ type Input = { rejected?: { musicbrainz_ids: string[]; pages: string[] } };
  * turned them down. All or nothing, and once: after it, the job that was seen is not the latest.
  */
 async function notThisBand(env: Env, id: number, job: number, research: Research, sources: Source[]): Promise<Said> {
-	const input = JSON.parse(research.input) as Input;
+	const input = nextInput(research);
 	const { results } = await env.DB.prepare(
 		`SELECT input, result FROM jobs WHERE type = 'research' AND input ->> 'artist_id' = ? ORDER BY id`,
 	)

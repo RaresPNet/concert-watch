@@ -14,6 +14,7 @@ import { allSources, approvedPages, identities, MAX_PAGES, reviewOf, type Said, 
 import { checkedText, MUTED_TEXT, popupText, type Theirs } from './volume';
 import { crops, playerPhotos, thumbnails, type Crop } from './versions';
 import { publicUrl } from './web';
+import { isEncoded, readableAddress, readableHost } from './address';
 
 const ENTITIES: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 export const escape = (text: string) => text.replace(/[&<>"']/g, (sign) => ENTITIES[sign]);
@@ -349,13 +350,14 @@ function webAddress(url: string): string {
 	return parsed?.protocol === 'https:' || parsed?.protocol === 'http:' ? parsed.href : '';
 }
 
-/** A link out of the app. */
+/** A link out of the app. Where its letters are written as codes, the title has the address as it is. */
 function link(url: string, text: string): string {
 	const href = webAddress(url);
-	return href ? `<a href="${escape(href)}" target="_blank" rel="noopener noreferrer">${escape(text)} ↗</a>` : escape(text);
+	const title = isEncoded(href) ? ` title="${escape(href)}"` : '';
+	return href ? `<a href="${escape(href)}" target="_blank" rel="noopener noreferrer"${title}>${escape(text)} ↗</a>` : escape(text);
 }
 
-const host = (url: string) => new URL(url).hostname;
+const host = (url: string) => readableHost(new URL(url).hostname);
 
 const PAGE_KINDS = {
 	official_site: 'Official site',
@@ -410,7 +412,7 @@ const button = (action: string, text: string, kind: string, label = text) =>
 /** One page in a list, with the buttons that decide about it. */
 function sourceItem(source: { url: string; kind: Source['kind'] }, note: string, actions: string[], fields: Fields, checks = ''): string {
 	// A pasted link has only its address to go by.
-	const name = source.kind === 'added' ? source.url.replace(/^https?:\/\/|\/$/g, '') : PAGE_KINDS[source.kind];
+	const name = source.kind === 'added' ? readableAddress(source.url) : PAGE_KINDS[source.kind];
 	const buttons = actions.map((action) => {
 		if (action === 'check-now') {
 			return `<button class="link" name="do" value="check-now" formaction="/concerts/bands/dates" aria-label="Check ${escape(source.url)} now">Check now</button>`;
@@ -420,6 +422,10 @@ function sourceItem(source: { url: string; kind: Source['kind'] }, note: string,
 	});
 	return `<li><span>${link(source.url, name)} <span class="muted">${note}</span>${checks && ` <span class="muted checks">${checks}</span>`}</span>${form({ ...fields, url: source.url }, buttons.join(''))}</li>`;
 }
+
+/** An address that is not a link, written as a link would be. */
+const addressText = (url: string) =>
+	isEncoded(url) ? `<span title="${escape(new URL(url).href)}">${escape(readableAddress(url))}</span>` : escape(url);
 
 /** What a page in a list says when Claude could not open it. */
 function unopenedNote(page: Unopened | undefined): string {
@@ -563,7 +569,7 @@ function panel(
 		result &&
 			result.outcome !== 'found' &&
 			`<p>${result.outcome !== 'nothing_found' ? 'The research could not be completed.' : found ? 'The latest search found no sources.' : 'No sources were found.'}</p>\n<p class="muted">${escape(result.note)}</p>`,
-		...review.unusable.map((url) => `<p>Not a public web page, so it cannot be used: ${escape(url)}</p>`),
+		...review.unusable.map((url) => `<p>Not a public web page, so it cannot be used: ${addressText(url)}</p>`),
 		review.searching && '<p>Claude is looking for the sources. Reload this page in a few minutes.</p>',
 		review.reasons.length &&
 			`<ul class="doubts">${review.reasons.map((reason) => `<li>${escape(reason)}</li>`).join('')}</ul>`,
