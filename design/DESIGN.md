@@ -279,7 +279,7 @@ Rules:
 4. **Review:** results arrive as research finishes. Approve the clear ones together, look at the doubtful ones. The user can leave and return.
 5. **Home:** concerts already announced for their artists.
 
-Paula's first visit starts on a page of its own instead, until she watches her first band, and never again after that. It has the eye logo with its animation, "Hello, Paula", Rareș's message, and a bar for the reading of her library, then "Continue" to "Choose bands to watch". Nothing moves on by itself. The message is the secret `WELCOME_MESSAGE`, plain text with its line breaks, and only the two logged-in people ever get it. Without it the page has the greeting and the bar. Rareș can preview the page at `/concerts/paula`, from a menu item "Paula" until she has connected.
+Paula's first visit starts on a page of its own instead, until she watches her first band, and never again after that. It has the eye logo with its animation, the greeting "Dragă iubito,", Rareș's message, and a bar for the reading of her library, then "Continue" to "Choose bands to watch". Nothing moves on by itself. The message is the secret `WELCOME_MESSAGE`, plain text with its line breaks, and only the two logged-in people ever get it. Without it the page has the greeting and the bar. Rareș can preview the page at `/concerts/paula`, from a menu item "Paula" until she has connected.
 
 ### Everyday use
 

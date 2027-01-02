@@ -67,7 +67,8 @@ describe('the two people', () => {
 		]);
 		for (const path of ['', '/bands', '/choose']) {
 			expect(await read(path, first.cookie)).toContain('<span>Hello, Rareș</span>');
-			expect(await read(path, second.cookie)).toContain('<span>Hello, Paula</span>');
+			// Her home is the welcome page until she watches a band, and it has a greeting of its own.
+			expect(await read(path, second.cookie)).toContain(path ? '<span>Hello, Paula</span>' : '<span>Dragă iubito,</span>');
 		}
 	});
 
@@ -106,18 +107,21 @@ describe('the two people', () => {
 		expect(await people()).toHaveLength(2);
 	});
 
-	it.each(['first', 'second'])('lets %s log in again, on a second device and after the connection ended', async (account) => {
+	it.each([
+		['first', 'Hello, Rareș'],
+		['second', 'Dragă iubito,'],
+	])('lets %s log in again, on a second device and after the connection ended', async (account, greeting) => {
 		await connect('first');
 		await connect('second');
 		const before = await people();
 		const device = await connect(account);
-		expect(await read('', device.cookie)).toContain('Hello, ');
+		expect(await read('', device.cookie)).toContain(`<span>${greeting}</span>`);
 		// What happens when Spotify no longer accepts the login.
 		await endSessions(env, account);
 		await env.DB.prepare('UPDATE users SET expires_at = 0 WHERE id = ?').bind(account).run();
 		expect(await read('', device.cookie)).toContain('Login with Spotify</a>');
 		const again = await connect(account);
-		expect(await read('', again.cookie)).toContain('Hello, ');
+		expect(await read('', again.cookie)).toContain(`<span>${greeting}</span>`);
 		expect(await people()).toEqual(before);
 	});
 
