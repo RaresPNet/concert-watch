@@ -186,7 +186,7 @@ function scan(html: string, links?: Link[]): { pieces: Piece[]; data: string[]; 
 	return { pieces, data, broken: broken || open.some((left) => !left.optional) };
 }
 
-/** Less text than this is hardly a page: a script may not have filled it. */
+/** A page with less text than this, in characters, may not have loaded all of it: a script may fill it. */
 export const MIN_TEXT = 200;
 const MAX_READABLE = 50_000;
 const MAX_LINKS = 200;

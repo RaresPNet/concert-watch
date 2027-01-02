@@ -13,7 +13,6 @@ import { openPage } from './web';
 /** Longer pages are cut. Mostly they are long because of their scripts, which cost little to skip. */
 const MAX_BYTES = 2_000_000;
 const HOUR = 60 * 60 * 1000;
-/** A page with scripts and less text than this, in characters, may not have loaded all of it. */
 
 /** A page of the band itself. Any other page can list concerts of other bands too. */
 const isOwn = ({ kind }: { kind: string }) => kind === 'official_site' || kind === 'tour_page';

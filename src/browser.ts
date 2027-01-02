@@ -22,8 +22,10 @@ const MAX_LENGTH = 2_000_000;
 
 /** The browser gave nothing, the time of the day is used up, this page was opened too often, or it is busy for some seconds. */
 export type NoAnswer = 'unrendered' | 'used_up' | 'too_often' | 'busy';
-/** `answered` is false when the browser does not know that the page itself answered without an error. */
-/** `url` is where the browser ended up, when it says so. `image` is a screenshot, as a base64 JPEG. */
+/**
+ * `answered` is false when the browser does not know that the page itself answered without an error. `url` is
+ * where the browser ended up, when it says so. `image` is a screenshot, as a base64 JPEG.
+ */
 type Answer = { html: string; answered: boolean; url?: string; image?: string };
 
 /** Opens a page, and gives its HTML after its scripts have run, and with `screenshot` also a picture of it. */
