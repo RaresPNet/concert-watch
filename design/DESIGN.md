@@ -227,6 +227,7 @@ The Worker keeps a job queue with three job types: `research`, `read_page`, `wri
 - The task also runs once a day, so a failed trigger only causes a delay.
 - Jobs can be claimed once, time out, and are retried at most twice.
 - Results are checked by code before being saved. Claude cannot mark a date as confirmed or send an email.
+- While it holds a job, Claude can ask the app to read a public page that it cannot open itself (`read_page`): the title, text and links, and a screenshot on request. At most 10 pages for each job. The full browser is used when the plain page has hardly any text or Claude asks for it, and for at most 2 of the 6 minutes a day. A site that refuses the app too stays closed.
 - Page content is untrusted. Instructions found in a page are ignored.
 
 The API trigger is a preview feature and may change.
@@ -244,7 +245,7 @@ These have to work for somebody who is not logged in:
 |---|---|---|
 | 50 outgoing calls per run | 100 artists do not fit in one run | Check a few artists per hourly run |
 | 10 ms processing per request | Parsing large pages may fail | Measure in milestone 1 |
-| 10 min of headless browser a day | About 60 pages at 10 s each | Use only where needed, and stop at 6 min |
+| 10 min of headless browser a day | About 60 pages at 10 s each | Use only where needed, and stop at 6 min, of which Claude's pages get 2 |
 
 If milestone 1 shows that parsing does not fit, move to the $5 plan instead of designing around it.
 

@@ -41,12 +41,12 @@ export function publicUrl(text: string): string | null {
 /**
  * Whether the page at a public address can be opened. `refused` means that it sends on to an address
  * that is not public. Cloudflare itself refuses names that resolve to a private address. `read` is
- * given the start of a page that opened, and what the site says about its version. With `since`, the site
+ * given the start of a page that opened, what the site says about its version, and where it ended up. With `since`, the site
  * is asked whether the page changed, and `same` is called instead of `read` when it did not.
  */
 export async function openPage(
 	address: string,
-	read?: (text: string, headers: Headers) => void,
+	read?: (text: string, headers: Headers, address: string) => void,
 	most = MAX_BYTES,
 	since?: { etag: string | null; modified: string | null; same: () => void },
 ): Promise<'opened' | 'unopened' | 'refused'> {
@@ -80,7 +80,7 @@ export async function openPage(
 				await response.body?.cancel();
 				return 'unopened';
 			}
-			await readStart(response, most, read);
+			await readStart(response, most, read && ((text, headers) => read(text, headers, next)));
 			return 'opened';
 		}
 	} catch {

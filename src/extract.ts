@@ -1,6 +1,7 @@
 // What a page says about concerts: its event data, and its text in paragraphs. Each date is in a paragraph
 // with only what the page's structure ties to it, so that a city can never slip to the next concert.
 
+import { publicUrl } from './web';
 import { APART, dates, fold, isDay, isMonth, iso, isWeekday, LINE_END, LINE_START, MAX_DAYS, mayBeOlder, withoutLastWeekday, withWeekdays, yearsIn, type Found } from './dates';
 
 /** One concert in a page's event data (JSON-LD), of any artist. */
@@ -80,8 +81,13 @@ type Piece = { text: string; gap: number; line: boolean; rank?: number; depth?: 
 /** Whether a character can be part of a tag's name. Numbers, because a page can have a hundred thousand tags. */
 const isNamed = (code: number) => (code > 96 && code < 123) || (code > 47 && code < 58) || (code > 64 && code < 91) || code === 45;
 
-/** Splits a page into its pieces of text and its event data. `broken` is when tags do not match. */
-function scan(html: string): { pieces: Piece[]; data: string[]; broken: boolean } {
+/** A link, with the first piece of its text and the first piece after it. */
+type Link = { href: string; from: number; to: number };
+const HREF = /\shref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/i;
+
+/** Splits a page into its pieces of text and its event data. `broken` is when tags do not match. With `links`, they are added to it. */
+function scan(html: string, links?: Link[]): { pieces: Piece[]; data: string[]; broken: boolean } {
+	let link: Link | undefined;
 	const pieces: Piece[] = [];
 	const data: string[] = [];
 	const open: Tag[] = [];
@@ -143,6 +149,10 @@ function scan(html: string): { pieces: Piece[]; data: string[]; broken: boolean 
 			breaks = name === 'hr' ? 2 : Math.min(breaks + 1, 2);
 			gap = Math.min(gap, open.length - breaks / 4);
 		} else if (closing) {
+			if (name === 'a' && link) {
+				link.to = pieces.length;
+				link = undefined;
+			}
 			if (/^h[1-6]$/.test(name)) heading = undefined;
 			let index = open.length - 1;
 			while (index >= 0 && open[index].name !== name) index--;
@@ -159,6 +169,11 @@ function scan(html: string): { pieces: Piece[]; data: string[]; broken: boolean 
 			if (name === 'script' && /application\/ld\+json/i.test(html.slice(attributes, end))) data.push(html.slice(at, stop));
 			at = html.indexOf('>', stop) + 1 || html.length;
 		} else if (!tag.empty) {
+			if (links && name === 'a') {
+				const href = HREF.exec(html.slice(attributes, end));
+				link = href ? { href: decode(href[1] ?? href[2] ?? href[3]), from: pieces.length, to: pieces.length } : undefined;
+				if (link) links.push(link);
+			}
 			if (tag.ends) {
 				let first = open.length;
 				for (let index = open.length - 1; index >= 0 && !open[index].list; index--) if (tag.ends.includes(open[index].name)) first = index;
@@ -169,6 +184,31 @@ function scan(html: string): { pieces: Piece[]; data: string[]; broken: boolean 
 		}
 	}
 	return { pieces, data, broken: broken || open.some((left) => !left.optional) };
+}
+
+/** Less text than this is hardly a page: a script may not have filled it. */
+export const MIN_TEXT = 200;
+const MAX_READABLE = 50_000;
+const MAX_LINKS = 200;
+
+/** The title, the text and the public links of a page at `address`, as Claude gets them. */
+export function readable(html: string, address: string): { title: string; text: string; links: { text: string; url: string }[] } {
+	const anchors: Link[] = [];
+	const { pieces } = scan(html, anchors);
+	const joined = (from: number, to: number) => pieces.slice(from, to).map((piece, index) => (index ? (piece.line ? '\n' : ' ') : '') + piece.text).join('');
+	const links = new Map<string, string>();
+	for (const { href, from, to } of anchors) {
+		if (links.size === MAX_LINKS) break;
+		const url = URL.canParse(href, address) ? publicUrl(new URL(href, address).href) : null;
+		// A link to a place on the same page is no other page.
+		if (url && url !== publicUrl(address) && !links.has(url)) links.set(url, joined(from, to).replace(/\n/g, ' ').slice(0, 100));
+	}
+	const title = /<title(?:\s[^<>]*)?>([^<]*)/i.exec(html)?.[1] ?? '';
+	return {
+		title: decode(title).replace(/\s+/g, ' ').trim().slice(0, 200),
+		text: joined(0, pieces.length).slice(0, MAX_READABLE),
+		links: [...links].map(([url, text]) => ({ text, url })),
+	};
 }
 
 /** The most pieces of text beside a date, and beside the only date of a page. */

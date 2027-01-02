@@ -10,7 +10,7 @@ Version 2 is being rebuilt from scratch. Version 1 is on the branch `decommissio
 
 ## Claude jobs
 
-The app queues work in the table `jobs`. Every minute it starts the Claude task if a job has had no start yet, timed out, or was started a day ago with nothing to show. Claude takes jobs with `next_job` and returns them with `finish_job`, over a connector at `/mcp/<MCP_AUTH_TOKEN>` on the Worker's `workers.dev` address. The task is started with the secrets `CLAUDE_TASK_URL` and `CLAUDE_TASK_TOKEN`.
+The app queues work in the table `jobs`. Every minute it starts the Claude task if a job has had no start yet, timed out, or was started a day ago with nothing to show. Claude takes jobs with `next_job` and returns them with `finish_job`, over a connector at `/mcp/<MCP_AUTH_TOKEN>` on the Worker's `workers.dev` address. A page that it cannot open itself, it can ask the app to read with `read_page`, while it holds a job. When the connector's tools change, its tool list on claude.ai has to be refreshed. The task is started with the secrets `CLAUDE_TASK_URL` and `CLAUDE_TASK_TOKEN`.
 
 To check the whole way through on the live app, add a test job:
 

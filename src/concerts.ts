@@ -3,7 +3,7 @@
 import { loudness } from './bands';
 import { render, type NoAnswer } from './browser';
 import { fold } from './dates';
-import { concertPart, extract, hasMonthFirst, namesMore, showsDay, textToRead, yearDoubts, type EventData, type Paragraph } from './extract';
+import { MIN_TEXT, concertPart, extract, hasMonthFirst, namesMore, showsDay, textToRead, yearDoubts, type EventData, type Paragraph } from './extract';
 import { MAX_ATTEMPTS } from './jobs';
 import { dayOf, fromEvents, save, type Input } from './reading';
 import { approvedPages, type ApprovedPage } from './sources';
@@ -14,7 +14,6 @@ import { openPage } from './web';
 const MAX_BYTES = 2_000_000;
 const HOUR = 60 * 60 * 1000;
 /** A page with scripts and less text than this, in characters, may not have loaded all of it. */
-const MIN_TEXT = 200;
 
 /** A page of the band itself. Any other page can list concerts of other bands too. */
 const isOwn = ({ kind }: { kind: string }) => kind === 'official_site' || kind === 'tour_page';
@@ -136,6 +135,8 @@ async function readPage(env: Env, page: ApprovedPage, { now, next, browser, last
 	if (browser) {
 		const answer = await render(env, page.source_id, page.url, now);
 		if (answer === 'unrendered') return failed(answer);
+		// Then the next run tries again.
+		if (answer === 'busy') return later('browser', now);
 		if (typeof answer === 'string') return later(answer, nextDay(now));
 		({ html, answered } = answer);
 	} else {
@@ -235,7 +236,7 @@ const doubtAll = (env: Env, source: number, now: number) => [
 
 /** How far the reading of one page has come. */
 export type Progress = {
-	state: 'trying' | 'unopened' | 'browser' | 'missing' | NoAnswer | 'empty' | 'bare' | 'code' | 'claude';
+	state: 'trying' | 'unopened' | 'browser' | 'missing' | Exclude<NoAnswer, 'busy'> | 'empty' | 'bare' | 'code' | 'claude';
 	/** 1 when the browser opens it next, 2 when it did so last, and else 0. */
 	browser: number;
 	again_at: number | null;
