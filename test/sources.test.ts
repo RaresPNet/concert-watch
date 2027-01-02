@@ -251,6 +251,73 @@ describe('the review', () => {
 		expect(await row('Quiet Circuit')).toContain(`Not a public web page, so it cannot be used: ${url}`);
 	});
 
+	it.each([
+		'https://quietcircuit.example.com:8443/',
+		'http://quietcircuit.internal/',
+	])('does not call a band right when its suggested official site cannot be used: %s', async (url) => {
+		await pick('Quiet Circuit');
+		await answer({ ...found(), pages: [{ kind: 'official_site', url, reason: 'Invented.' }, found().pages[1]] });
+		expect(await row('Quiet Circuit')).toContain('Needs a look');
+		expect(await row('Quiet Circuit')).toContain('<li>The suggested official site cannot be used.</li>');
+		expect(await seen()).toEqual([]);
+		// Also when a form claims that it was seen looking right.
+		const job = (await env.DB.prepare('SELECT id, input ->> \'artist_id\' AS artist FROM jobs').first<{ id: number; artist: number }>())!;
+		await post('approve-all', [['seen', `${job.artist}:${job.id}`], ['page', `${job.artist} ${tour}`]]);
+		expect(await approved()).toEqual([]);
+	});
+
+	it('says the same when a later search gave only an official site that cannot be used', async () => {
+		await pick('Quiet Circuit');
+		await answer();
+		await press('Quiet Circuit', 'search-again');
+		await answer({ ...found(), pages: [{ kind: 'official_site', url: 'https://quietcircuit.example.com:8443/', reason: 'Invented.' }] });
+		expect(await row('Quiet Circuit')).toContain('<li>The suggested official site cannot be used.</li>');
+		expect(await seen()).toEqual([]);
+	});
+
+	it('still calls a band right when another kind of page cannot be used', async () => {
+		await pick('Quiet Circuit');
+		const other = { kind: 'other', url: 'https://quietcircuit.example.com:8443/', reason: 'Invented.' };
+		await answer({ ...found(), pages: [...found().pages, other] });
+		expect(await row('Quiet Circuit')).toContain('Looks right');
+	});
+
+	it.each(['search-again', 'not-this-band'])('passes on an address that cannot be used, after "%s"', async (button) => {
+		await pick('Quiet Circuit');
+		// On another port of the real site, which must stay allowed.
+		const url = 'https://quietcircuit.example.com:8443/tour';
+		await answer({ ...found(), pages: [found().pages[0], { kind: 'tour_page', url, reason: 'Invented.' }] });
+		await press('Quiet Circuit', button);
+		const job = (await nextJob(env))!;
+		expect(job.input.unusable).toEqual([url]);
+		expect(job.instructions).toContain('unusable');
+		const fine = found('other', '33333333-2222-4333-8444-555555555555');
+		const again = { ...fine, pages: [...fine.pages, { kind: 'other', url, reason: 'Again.' }] };
+		expect(await finishJob(env, job.job_id, again)).toEqual(expect.stringContaining('cannot be used'));
+		// The same path on the usual port is a public page, unless a person turned it down.
+		const clean = button === 'search-again' ? { ...found(), pages: [{ kind: 'tour_page', url: tour, reason: 'Public.' }] } : fine;
+		expect(await finishJob(env, job.job_id, clean)).toBeNull();
+		// It is still passed on by the search after that.
+		await press('Quiet Circuit', 'search-again');
+		expect((await nextJob(env))!.input.unusable).toEqual([url]);
+	});
+
+	it('shows a long address with non-Latin letters in a readable, shortened form', async () => {
+		await pick('Quiet Circuit');
+		const url = publicUrl(`https://группа.рф/${'концерты/'.repeat(12)}конец`)!;
+		await add('Quiet Circuit', url);
+		const shown = await row('Quiet Circuit');
+		const text = shown.match(/title="([^"]*)">([^<]*) ↗<\/a>/)!;
+		expect(text[1]).toBe(url);
+		expect(text[2]).toContain('группа.рф');
+		expect(text[2]).toContain('(xn--80af0bads.xn--p1ai)');
+		expect(text[2]).toContain('/концерты/');
+		expect(text[2]).toContain('…');
+		expect(text[2]).not.toContain('%');
+		expect(text[2].length).toBeLessThan(100);
+		expect(shown).toContain(`href="${url}"`);
+	});
+
 	it('keeps what another tab removed', async () => {
 		await pick('Quiet Circuit');
 		await answer();
@@ -677,7 +744,7 @@ describe('a page that Claude could not open', () => {
 	it('is not fetched when its address is not public', async () => {
 		await answer({ ...found(), pages: [{ ...unopened, url: 'https://quietcircuit-new.example.com:8443/' }] });
 		expect(fetched).toEqual([]);
-		expect(await reasons()).toEqual(ONLY_UNOPENED);
+		expect(await reasons()).toEqual([...ONLY_UNOPENED, 'The suggested official site cannot be used.']);
 	});
 
 	it.each([
@@ -1211,7 +1278,13 @@ describe('"Search again"', { timeout: 30_000 }, () => {
 
 		it('still says, once, which address of an earlier search cannot be used', async () => {
 			const url = 'https://quietcircuit.example.com:8443/';
-			for (const result of [url, url, tour]) await again({ ...found(), pages: [{ ...page, url: result }] });
+			const give = (address: string) => ({ ...found(), pages: [{ ...page, url: address }] });
+			await again(give(url));
+			// Only a search that was queued without being told of the address can give it a second time.
+			await press('Quiet Circuit', 'search-again');
+			await env.DB.prepare("UPDATE jobs SET input = json_remove(input, '$.unusable') WHERE finished_at IS NULL").run();
+			await answer(give(url));
+			await again(give(tour));
 			expect((await row('Quiet Circuit')).split(`cannot be used: ${url}`)).toHaveLength(2);
 		});
 
