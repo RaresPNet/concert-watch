@@ -29,6 +29,19 @@ let rendered: { action: string; options: Record<string, unknown> }[];
 let browser: () => Response;
 
 const html = (body: string) => () => new Response(body, { headers: { 'content-type': 'text/html' } });
+/** A page that arrives in pieces, as from the web. A Response made of one text arrives whole, and is never cut. */
+const inPieces = (body: string) => () => {
+	const bytes = new TextEncoder().encode(body);
+	let at = 0;
+	const pull = (controller: ReadableStreamDefaultController) => {
+		if (at >= bytes.length) return controller.close();
+		controller.enqueue(bytes.slice(at, (at += 65_536)));
+	};
+	return new Response(new ReadableStream({ pull }), { headers: { 'content-type': 'text/html' } });
+};
+/** A page with a date and a link after a script of this length. */
+const long = (script: number) => `<p>${WORDS}</p><script>${'x'.repeat(script)}</script><p>9 March 2027 Brașov</p><a href="/late">Late</a>`;
+const HTML_CUT = expect.stringContaining('longer than the app reads');
 const shown = (result: unknown, meta: object = { status: 200 }) => () => Response.json({ success: true, result, meta }, { headers: { 'x-browser-ms-used': '5000' } });
 
 beforeAll(async () => {
@@ -145,6 +158,74 @@ describe('read_page', () => {
 		expect(page.text).toHaveLength(50_000);
 		expect(page.note).toBe('The text is cut: the page has more.');
 		expect((await links('<p>Short</p>')).note).toBeUndefined();
+	});
+
+	it('reads as much of a page as the checks do', async () => {
+		pages[TOUR] = inPieces(long(1_800_000));
+		const { page } = await read({ job_id: await held(), url: TOUR });
+		expect(page!.text).toContain('9 March 2027 Brașov');
+		expect(page!.links).toEqual([{ text: 'Late', url: 'https://quietcircuit.example.com/late' }]);
+		expect(page!.note).toBeUndefined();
+	});
+
+	it('says that the page itself was cut', async () => {
+		pages[TOUR] = inPieces(long(2_200_000));
+		const { page } = await read({ job_id: await held(), url: TOUR });
+		expect(page!.text).not.toContain('Brașov');
+		expect(page!.links).toEqual([]);
+		expect(page!.note).toEqual(HTML_CUT);
+	});
+
+	it.each([
+		['content', false],
+		['snapshot', true],
+	])('says that the page of the full browser was cut: %s', async (_action, screenshot) => {
+		const answer = (body: string) => shown(screenshot ? { content: body, screenshot: 'aW52ZW50ZWQ=' } : body);
+		const job_id = await held();
+		browser = answer(long(1_800_000));
+		const whole = (await read({ job_id, url: TOUR, browser: true, screenshot })).page!;
+		expect(whole.text).toContain('Brașov');
+		expect(whole.note).toBeUndefined();
+		browser = answer(long(2_200_000));
+		const { page } = await read({ job_id, url: TOUR, browser: true, screenshot });
+		expect(page!.text).not.toContain('Brașov');
+		expect(page).toMatchObject({ read_with: 'full browser', note: HTML_CUT });
+	});
+
+	it('says that there is no screenshot when the browser gave none', async () => {
+		browser = shown({ content: LOADED });
+		const { page, image } = await read({ job_id: await held(), url: TOUR, screenshot: true });
+		expect(image).toBeUndefined();
+		expect(page).toMatchObject({ read_with: 'full browser', note: expect.stringContaining('no screenshot') });
+	});
+
+	it.each([
+		['inside the value of another', '<a title="see href=foo" href="/real">x</a>', '/real'],
+		['inside the value of another, in single quotes', `<a title='see href="/foo"' href='/real'>x</a>`, '/real'],
+		['with a longer name', '<a data-href="/foo" HREF = /real>x</a>', '/real'],
+		['without a space before it', '<a class="b"href="/real">x</a>', '/real'],
+		['after a value with an apostrophe', `<a title=it's href="/real">x</a>`, '/real'],
+	])('finds the address of a link: %s', async (_what, link, path) => {
+		expect((await links(link)).links).toEqual([{ text: 'x', url: `https://a.example.com${path}` }]);
+	});
+
+	it.each([
+		['its label', '<a href="/one" aria-label="Tickets &amp; dates"><svg><title>icon</title></svg></a>', 'Tickets & dates'],
+		['its title', '<a href="/one" title="Tickets"><i class="icon"></i></a>', 'Tickets'],
+		['the image that has an alt text', '<a href="/one"><img alt=""><img alt="Tickets"></a>', 'Tickets'],
+		['its text, before its label', '<a href="/one" aria-label="Label">Tickets</a>', 'Tickets'],
+		['a later link to the same page', '<a href="/one"><img></a><a href="/one">Tickets</a><a href="/one">Again</a>', 'Tickets'],
+		['its text, also without an end tag', '<a href="/one">Tickets<a href="/one">Again</a>', 'Tickets'],
+	])('names a link after %s', async (_what, body, text) => {
+		expect((await links(body)).links).toEqual([{ text, url: 'https://a.example.com/one' }]);
+	});
+
+	it.each([
+		['not that of an icon', '<head></head><svg><title>Menu</title></svg>', ''],
+		['after an icon', '<svg><title>Menu</title></svg><title lang="en">Tour\n dates</title><title>Second</title>', 'Tour dates'],
+		['not one in a comment or a script', `<!-- <title>Old</title> --><script>'<title>No</title>'</script><title>Tour</title>`, 'Tour'],
+	])('gives the title of the page: %s', async (_what, body, title) => {
+		expect((await links(body)).title).toBe(title);
 	});
 
 	it('says that the links were cut', async () => {

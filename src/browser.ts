@@ -3,7 +3,7 @@
 // The scheduled checks and the pages that Claude asks for share that time.
 
 import { dayOf } from './reading';
-import { PUBLIC_PATTERN, publicUrl, USER_AGENT } from './web';
+import { MAX_PAGE, PUBLIC_PATTERN, publicUrl, USER_AGENT } from './web';
 
 /** The browser time of one UTC day. */
 const DAY_MS = 6 * 60_000;
@@ -17,16 +17,15 @@ const CALL_MS = 20_000;
 const LOAD_MS = 12_000;
 /** How often one page is opened in one day, so that "Read again" cannot use up the time of the others. */
 export const PAGE_CALLS = 3;
-/** Longer pages are cut, as in the normal fetch. */
-const MAX_LENGTH = 2_000_000;
 
 /** The browser gave nothing, the time of the day is used up, this page was opened too often, or it is busy for some seconds. */
 export type NoAnswer = 'unrendered' | 'used_up' | 'too_often' | 'busy';
 /**
  * `answered` is false when the browser does not know that the page itself answered without an error. `url` is
- * where the browser ended up, when it says so. `image` is a screenshot, as a base64 JPEG.
+ * where the browser ended up, when it says so. `cut` is whether the page was longer, as in the normal fetch.
+ * `image` is a screenshot, as a base64 JPEG.
  */
-type Answer = { html: string; answered: boolean; url?: string; image?: string };
+type Answer = { html: string; answered: boolean; cut: boolean; url?: string; image?: string };
 
 /** Opens a page, and gives its HTML after its scripts have run, and with `screenshot` also a picture of it. */
 export async function render(env: Env, source: number, url: string, now: number, screenshot = false): Promise<Answer | NoAnswer> {
@@ -103,5 +102,5 @@ async function ask(env: Env, call: number, url: string, screenshot: boolean, log
 	// Such as the page of a bot check. The app does not try to get past one.
 	if (status >= 400 || (meta?.finalUrl && !publicUrl(meta.finalUrl))) return 'unrendered';
 	const { content, screenshot: image } = typeof result === 'string' ? { content: result, screenshot: undefined } : result;
-	return { html: content.slice(0, MAX_LENGTH), answered: status >= 200, url: meta?.finalUrl, image };
+	return { html: content.slice(0, MAX_PAGE), cut: content.length > MAX_PAGE, answered: status >= 200, url: meta?.finalUrl, image };
 }

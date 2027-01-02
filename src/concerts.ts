@@ -8,10 +8,8 @@ import { MAX_ATTEMPTS } from './jobs';
 import { dayOf, fromEvents, save, type Input } from './reading';
 import { approvedPages, type ApprovedPage } from './sources';
 import { daysBetweenChecks } from './volume';
-import { openPage } from './web';
+import { MAX_PAGE, openPage } from './web';
 
-/** Longer pages are cut. Mostly they are long because of their scripts, which cost little to skip. */
-const MAX_BYTES = 2_000_000;
 const HOUR = 60 * 60 * 1000;
 
 /** A page of the band itself. Any other page can list concerts of other bands too. */
@@ -146,7 +144,7 @@ async function readPage(env: Env, page: ApprovedPage, { now, next, browser, last
 			etag = headers.get('etag');
 			modified = headers.get('last-modified');
 		};
-		if ((await openPage(page.url, read, MAX_BYTES, since)) !== 'opened') return failed('unopened');
+		if ((await openPage(page.url, read, MAX_PAGE, since)) !== 'opened') return failed('unopened');
 		if (same) return unchanged(saved.etag, saved.modified);
 	}
 

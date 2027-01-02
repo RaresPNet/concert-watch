@@ -81,20 +81,22 @@ type Piece = { text: string; gap: number; line: boolean; rank?: number; depth?: 
 /** Whether a character can be part of a tag's name. Numbers, because a page can have a hundred thousand tags. */
 const isNamed = (code: number) => (code > 96 && code < 123) || (code > 47 && code < 58) || (code > 64 && code < 91) || code === 45;
 
-/** A link, with the first piece of its text and the first piece after it. `alt` is that of its first image. */
-type Link = { href: string; from: number; to: number; alt?: string };
-/** The links of a page, and the address that they start from when the page names one. */
-type Links = { all: Link[]; base?: string };
-const HREF = /\shref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/i;
-const ALT = /\salt\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/i;
-/** The value of an attribute, by one of the patterns above. */
-const attribute = (pattern: RegExp, attributes: string) => {
-	const found = pattern.exec(attributes);
-	return found ? decode(found[1] ?? found[2] ?? found[3]) : undefined;
-};
+/** A link with what its tag says, the first piece of its text and the first piece after it. `alt` is that of its first image with one. */
+type Link = { href: string; attributes: string; from: number; to: number; alt?: string };
+/** What only Claude gets of a page: its title, its links, and the address that they start from when the page names one. */
+type Extras = { title?: string; links: Link[]; base?: string };
+/** One attribute of a tag. All of them are read in order, because the value of one can look like another. */
+const ATTRIBUTE = /([^\s"'>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>][^\s>]*)))?/g;
+function attribute(name: string, attributes: string): string | undefined {
+	for (const [, found, double, single, bare] of attributes.matchAll(ATTRIBUTE)) {
+		if (found.toLowerCase() !== name) continue;
+		const value = double ?? single ?? bare;
+		return value === undefined ? undefined : decode(value);
+	}
+}
 
-/** Splits a page into its pieces of text and its event data. `broken` is when tags do not match. With `links`, they are added to it. */
-function scan(html: string, links?: Links): { pieces: Piece[]; data: string[]; broken: boolean } {
+/** Splits a page into its pieces of text and its event data. `broken` is when tags do not match. With `extras`, they are added to it. */
+function scan(html: string, extras?: Extras): { pieces: Piece[]; data: string[]; broken: boolean } {
 	let link: Link | undefined;
 	const pieces: Piece[] = [];
 	const data: string[] = [];
@@ -153,16 +155,17 @@ function scan(html: string, links?: Links): { pieces: Piece[]; data: string[]; b
 		at = end + 1;
 		if (!name) continue;
 		if (!tag.inline) line = true;
-		if (links && !closing && name === 'base') links.base ??= attribute(HREF, html.slice(attributes, end));
-		if (link && !closing && name === 'img') link.alt ??= attribute(ALT, html.slice(attributes, end));
+		if (extras && !closing && name === 'base') extras.base ??= attribute('href', html.slice(attributes, end));
+		if (link && !closing && name === 'img') link.alt ||= attribute('alt', html.slice(attributes, end));
+		// A link also ends where the next one starts.
+		if (link && name === 'a') {
+			link.to = pieces.length;
+			link = undefined;
+		}
 		if (name === 'br' || name === 'hr') {
 			breaks = name === 'hr' ? 2 : Math.min(breaks + 1, 2);
 			gap = Math.min(gap, open.length - breaks / 4);
 		} else if (closing) {
-			if (name === 'a' && link) {
-				link.to = pieces.length;
-				link = undefined;
-			}
 			if (/^h[1-6]$/.test(name)) heading = undefined;
 			let index = open.length - 1;
 			while (index >= 0 && open[index].name !== name) index--;
@@ -177,12 +180,14 @@ function scan(html: string, links?: Links): { pieces: Piece[]; data: string[]; b
 			if (stop < 0) stop = (lower ??= html.toLowerCase()).indexOf(`</${name}`, at);
 			if (stop < 0) stop = html.length;
 			if (name === 'script' && /application\/ld\+json/i.test(html.slice(attributes, end))) data.push(html.slice(at, stop));
+			// Not that of an icon, which is inside its svg and so was skipped with it.
+			if (extras && name === 'title') extras.title ??= decode(html.slice(at, stop));
 			at = html.indexOf('>', stop) + 1 || html.length;
 		} else if (!tag.empty) {
-			if (links && name === 'a') {
-				const href = attribute(HREF, html.slice(attributes, end));
-				link = href === undefined ? undefined : { href, from: pieces.length, to: pieces.length };
-				if (link) links.all.push(link);
+			if (extras && name === 'a') {
+				const said = html.slice(attributes, end);
+				const href = attribute('href', said);
+				if (href !== undefined) extras.links.push((link = { href, attributes: said, from: pieces.length, to: pieces.length }));
 			}
 			if (tag.ends) {
 				let first = open.length;
@@ -193,6 +198,7 @@ function scan(html: string, links?: Links): { pieces: Piece[]; data: string[]; b
 			open.push(tag);
 		}
 	}
+	if (link) link.to = pieces.length;
 	return { pieces, data, broken: broken || open.some((left) => !left.optional) };
 }
 
@@ -200,31 +206,40 @@ function scan(html: string, links?: Links): { pieces: Piece[]; data: string[]; b
 export const MIN_TEXT = 200;
 const MAX_READABLE = 50_000;
 const MAX_LINKS = 200;
+const MAX_NAME = 200;
+/** A title or the name of a link, on one line. */
+const oneLine = (text: string) => {
+	const line = text.replace(/\s+/g, ' ').trim();
+	return line.length > MAX_NAME ? `${line.slice(0, MAX_NAME - 1)}…` : line;
+};
 
-/** The title, the text and the public links of a page at `address`, as Claude gets them. `note` says what was cut. */
-export function readable(html: string, address: string): { title: string; text: string; links: { text: string; url: string }[]; note?: string } {
-	const anchors: Links = { all: [] };
-	const { pieces } = scan(html, anchors);
+/**
+ * The title, the text and the public links of a page at `address`, as Claude gets them. `note` says what was cut,
+ * also when the HTML already was: then `cut` is true.
+ */
+export function readable(html: string, address: string, cut: boolean): { title: string; text: string; links: { text: string; url: string }[]; note?: string } {
+	const extras: Extras = { links: [] };
+	const { pieces } = scan(html, extras);
 	const joined = (from: number, to: number) => pieces.slice(from, to).map((piece, index) => (index ? (piece.line ? '\n' : ' ') : '') + piece.text).join('');
-	const base = anchors.base !== undefined && URL.canParse(anchors.base, address) ? new URL(anchors.base, address).href : address;
+	const base = extras.base !== undefined && URL.canParse(extras.base, address) ? new URL(extras.base, address).href : address;
 	const page = publicUrl(address);
 	const links = new Map<string, string>();
-	const notes: string[] = [];
+	const notes = cut ? ['The page is longer than the app reads: text and links from its end may be missing.'] : [];
 	const text = joined(0, pieces.length);
 	if (text.length > MAX_READABLE) notes.push('The text is cut: the page has more.');
-	for (const { href, from, to, alt } of anchors.all) {
+	for (const { href, attributes, from, to, alt } of extras.links) {
 		const url = URL.canParse(href, base) ? publicUrl(new URL(href, base).href) : null;
 		// A link to a place on the same page is no other page.
-		if (!url || url === page || links.has(url)) continue;
-		if (links.size === MAX_LINKS) {
+		// A later link to the same page only counts when the first had no name, such as one around an image.
+		if (!url || url === page || links.get(url)) continue;
+		if (links.size === MAX_LINKS && !links.has(url)) {
 			notes.push('The links are cut: the page has more.');
 			break;
 		}
-		links.set(url, (joined(from, to) || (alt ?? '')).replace(/\s+/g, ' ').trim().slice(0, 100));
+		links.set(url, oneLine(joined(from, to) || alt || attribute('aria-label', attributes) || attribute('title', attributes) || ''));
 	}
-	const title = /<title(?:\s[^<>]*)?>([^<]*)/i.exec(html)?.[1] ?? '';
 	return {
-		title: decode(title).replace(/\s+/g, ' ').trim().slice(0, 200),
+		title: oneLine(extras.title ?? ''),
 		text: text.slice(0, MAX_READABLE),
 		links: [...links].map(([url, text]) => ({ text, url })),
 		...(notes.length && { note: notes.join(' ') }),

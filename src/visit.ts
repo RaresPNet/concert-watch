@@ -4,7 +4,7 @@
 import { CLAUDE, render, type NoAnswer } from './browser';
 import { MIN_TEXT, readable } from './extract';
 import { JOB_PAGES, takePage } from './jobs';
-import { openPage, publicUrl } from './web';
+import { MAX_PAGE, openPage, publicUrl } from './web';
 
 export type Visit = { job_id: number; url: string; browser?: boolean; screenshot?: boolean };
 type Page = ReturnType<typeof readable> & { url: string; read_with: 'plain fetch' | 'full browser' };
@@ -31,16 +31,21 @@ export async function visit(env: Env, { job_id, url, browser, screenshot }: Visi
 	// Always first, so that a site that refuses the app is not tried again with the browser.
 	let html = '';
 	let end = address;
-	const opened = await openPage(address, (text, _headers, at) => {
-		[html, end] = [text, at];
-	});
+	let cut = false;
+	const read = (text: string, _headers: Headers, at: string, longer: boolean) => {
+		[html, end, cut] = [text, at, longer];
+	};
+	const opened = await openPage(address, read, MAX_PAGE);
 	if (opened === 'refused') return NOT_PUBLIC;
 	if (opened !== 'opened') return 'The app could not open this page either: the site refused it, did not answer or gave no web page. Do not try to get round that.';
-	const plain: Page = { url: end, read_with: 'plain fetch', ...readable(html, end) };
+	const plain: Page = { url: end, read_with: 'plain fetch', ...readable(html, end, cut) };
 	if (!browser && !screenshot && plain.text.length >= MIN_TEXT) return { page: plain };
 
 	const answer = await render(env, CLAUDE, end, Date.now(), screenshot);
-	if (typeof answer === 'string') return { page: { ...plain, note: [NO_BROWSER[answer], plain.note].filter(Boolean).join(' ') } };
+	const noting = (page: Page, note: string): Page => ({ ...page, note: [note, page.note].filter(Boolean).join(' ') });
+	if (typeof answer === 'string') return { page: noting(plain, NO_BROWSER[answer]) };
 	const final = answer.url ?? end;
-	return { page: { url: final, read_with: 'full browser', ...readable(answer.html, final) }, image: answer.image };
+	const page: Page = { url: final, read_with: 'full browser', ...readable(answer.html, final, answer.cut) };
+	if (screenshot && !answer.image) return { page: noting(page, 'The full browser gave no screenshot.') };
+	return { page, image: answer.image };
 }
