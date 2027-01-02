@@ -190,6 +190,24 @@ describe('a job', () => {
 		expect((await nextJob()).job_id).toBe(first);
 		expect((await nextJob()).job_id).toBe(second);
 	});
+
+	/** A job of a kind the app does not know, such as one added by hand with a typo. */
+	const addUnknown = async () =>
+		(await env.DB.prepare("INSERT INTO jobs (type, input) VALUES ('tset', '{}') RETURNING id").first<number>('id'))!;
+
+	it('passes over an unknown kind, which uses up no try, and hands out the next', async () => {
+		const unknown = await addUnknown();
+		const next = await addJob();
+		expect((await nextJob()).job_id).toBe(next);
+		expect(await nextJob()).toBeNull();
+		expect(await jobRow(unknown)).toMatchObject({ attempts: 0, taken_at: null });
+	});
+
+	it('does not start Claude for an unknown kind', async () => {
+		await addUnknown();
+		await tick();
+		expect(fired).toEqual([]);
+	});
 });
 
 describe('starting Claude', () => {

@@ -13,9 +13,6 @@ const START_AGAIN_MS = 24 * 60 * 60 * 1000;
 /** This long after the last job was taken or finished, with none held, a run has ended. */
 const RUN_ENDED_MS = 2 * 60 * 1000;
 
-// ?1 is the time now.
-const WAITING = `finished_at IS NULL AND attempts < ${MAX_ATTEMPTS} AND (expires_at IS NULL OR expires_at <= ?1)`;
-
 type Input = Record<string, unknown>;
 
 type Kind = {
@@ -51,6 +48,13 @@ const KINDS: Record<string, Kind> = {
 		(input, { word }) => (word === input.word ? null : 'The word is not the one in the input.'),
 	),
 };
+
+/**
+ * A job that can be handed out. ?1 is the time now. A kind that is not above, such as a typo in a
+ * job added by hand, never is: it would use up its tries and stop the run that met it.
+ */
+const WAITING = `finished_at IS NULL AND attempts < ${MAX_ATTEMPTS} AND (expires_at IS NULL OR expires_at <= ?1)
+	AND type IN (${Object.keys(KINDS).map((type) => `'${type}'`)})`;
 
 /**
  * Creates the research job of each watched band that has none, loudest first. One statement, so

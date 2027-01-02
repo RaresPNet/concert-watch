@@ -24,6 +24,9 @@ let searches: URL[];
 let following: { id: string; name: string }[];
 let refusal: number;
 let searchAnswer: () => Response;
+// The releases of each artist, by ID. An artist that is not here is refused.
+let releases: Record<string, { name: string; release_date: string }[]>;
+let releasesAsked: string[];
 const found = (...items: { id: string; name: string }[]) => () => Response.json({ artists: { items } });
 
 beforeEach(async () => {
@@ -31,6 +34,8 @@ beforeEach(async () => {
 	following = [followed];
 	refusal = 0;
 	searchAnswer = found();
+	releases = {};
+	releasesAsked = [];
 	for (const table of ['users', 'sessions', 'imports', 'spotify_artists', 'offered', 'artists', 'watches']) {
 		await env.DB.prepare(`DELETE FROM ${table}`).run();
 	}
@@ -46,6 +51,11 @@ beforeEach(async () => {
 		if (url.pathname === '/v1/search') {
 			searches.push(url);
 			return searchAnswer();
+		}
+		const artist = /^\/v1\/artists\/(\w+)\/albums$/.exec(url.pathname)?.[1];
+		if (artist) {
+			releasesAsked.push(artist);
+			return releases[artist] ? Response.json({ items: releases[artist] }) : new Response('', { status: 500 });
 		}
 		if (refusal) return new Response('', { status: refusal });
 		return Response.json({ items: [{ track: { artists: [saved, followed] } }], total: 1, next: null });
@@ -336,6 +346,111 @@ describe('adding a band by name', () => {
 		searchAnswer = () => new Response('', { status: 401 });
 		expect(await add(headers, 'Anything')).toEqual({ goto: '/concerts?problem=expired' });
 		expect((await post('/choose/add', headers, [['name', 'Anything']])).status).toBe(401);
+	});
+});
+
+describe('two artists with the same name', () => {
+	const add = async (headers: Browser, name: string) => (await post('/choose/add', headers, [['name', name]])).json();
+	const first = { id: 'paper1', name: 'Paper Satellites' };
+	const second = { id: 'paper2', name: 'Paper Satellites' };
+	const both = () => {
+		searchAnswer = found(first, second, { id: 'tribute', name: 'Paper Satellites Tribute' });
+		releases = {
+			paper1: [
+				{ name: 'Older One', release_date: '2019' },
+				{ name: 'Night Tide', release_date: '2024-05-03' },
+			],
+			paper2: [{ name: 'Salt Road', release_date: '2016-11' }],
+		};
+	};
+	const choices = [
+		{ ...first, volume: 50, release: 'Night Tide (2024)' },
+		{ ...second, volume: 50, release: 'Salt Road (2016)' },
+	];
+
+	it('are both offered, each with a release, and no artist of another name', async () => {
+		const headers = await connected();
+		both();
+		expect(await add(headers, 'paper satellites')).toEqual({
+			message: 'Spotify has 2 artists called Paper Satellites. Which one?',
+			choices,
+		});
+		expect(releasesAsked).toEqual(['paper1', 'paper2']);
+	});
+
+	it.each([
+		['the first', [first]],
+		['the second', [second]],
+		['both together', [first, second]],
+	])('can be added: %s', async (_, picked) => {
+		const headers = await connected();
+		await post(
+			'/choose',
+			headers,
+			picked.flatMap((artist) => pick(artist, 50)),
+		);
+		expect((await watches()).map((row) => row.spotify_id).sort()).toEqual(picked.map((artist) => artist.id));
+	});
+
+	it('leaves the other one to add when one is watched', async () => {
+		const headers = await connected();
+		both();
+		await post('/choose', headers, pick(first, 50));
+		expect(await add(headers, 'Paper Satellites')).toEqual({
+			message: 'You already watch one Paper Satellites. Spotify has another artist of that name.',
+			choices: [choices[1]],
+		});
+		await post('/choose', headers, pick(second, 50));
+		expect(await watches()).toHaveLength(2);
+		expect(await add(headers, 'Paper Satellites')).toEqual({ message: 'You already watch Paper Satellites.' });
+	});
+
+	it('offers both when one is listed as a suggestion', async () => {
+		const headers = await connected();
+		const other = { id: 'year2', name: year.name };
+		searchAnswer = found(year, other);
+		expect(await add(headers, year.name)).toMatchObject({ choices: [{ id: 'year1' }, { id: 'year2' }] });
+		await post('/choose', headers, [...pick(year, 68), ...pick(other, 50)]);
+		expect(await watches()).toHaveLength(2);
+	});
+
+	it('are offered without a release when Spotify does not give it', async () => {
+		const headers = await connected();
+		searchAnswer = found(first, second);
+		expect(await add(headers, 'Paper Satellites')).toMatchObject({
+			choices: [
+				{ id: 'paper1', name: 'Paper Satellites', volume: 50 },
+				{ id: 'paper2', name: 'Paper Satellites', volume: 50 },
+			],
+		});
+	});
+
+	it('does not count an accent as the same name', async () => {
+		const headers = await connected();
+		searchAnswer = found({ id: 'accent', name: 'Maná' }, { id: 'plain', name: 'Mana' });
+		expect(await add(headers, 'mana')).toEqual({ add: { id: 'plain', name: 'Mana', volume: 50 } });
+		await post('/choose', headers, pick({ id: 'plain', name: 'Mana' }, 50));
+		expect(await add(headers, 'Maná')).toEqual({ add: { id: 'accent', name: 'Maná', volume: 50 } });
+		expect(releasesAsked).toEqual([]);
+	});
+});
+
+describe('the choose screen with nothing left to suggest', () => {
+	it('says so, and still adds a band by name', async () => {
+		const headers = await connected();
+		expect(await show('/choose', headers)).not.toContain('Nothing left to suggest.');
+		await post('/choose', headers, [...pick(year, 68), ...pick(half, 59), ...pick(followed, 38)]);
+		const html = await show('/choose', headers);
+		expect(rows(html)).toEqual([]);
+		expect(html).toContain('<p id="none">Nothing left to suggest.');
+		expect(html).toContain('<form id="add">');
+		expect(html).toContain('<template id="row">');
+
+		const added = { id: 'paper', name: 'Paper Satellites' };
+		searchAnswer = found(added);
+		expect(await (await post('/choose/add', headers, [['name', added.name]])).json()).toEqual({ add: { ...added, volume: 50 } });
+		await post('/choose', headers, pick(added, 50));
+		expect(await watches()).toHaveLength(4);
 	});
 });
 

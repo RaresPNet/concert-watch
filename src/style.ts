@@ -73,6 +73,34 @@ input[type=search], input[type=url], #add input {
 	margin: 8px 0;
 	color: var(--muted);
 }
+.choices {
+	margin: 8px 0 0;
+	padding: 0;
+	list-style: none;
+}
+.choices li {
+	display: flex;
+	align-items: center;
+	gap: 16px;
+	padding-block: 6px;
+}
+.choices button {
+	flex: none;
+	max-width: 50%;
+	color: var(--text);
+}
+/* What tells one artist from another. On a narrow screen the link goes under it. */
+.choices li > :last-child {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px 16px;
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+/* With no row there is nothing to head or to search. A band added by name brings both back. */
+#choose:not(:has(.row)) .columns, main:not(:has(.bands .row)) #find, main:has(.bands .row) #none {
+	display: none;
+}
 .columns, .row {
 	display: grid;
 	grid-template-columns: minmax(0, 4fr) minmax(0, 3fr) minmax(0, 4fr);

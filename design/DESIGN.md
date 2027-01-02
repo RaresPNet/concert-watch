@@ -39,7 +39,7 @@ Spotify is the only login. The app knows two people, Rareș and Paula, by their 
 2. The app lists the artists they **follow** and their **most played** ones (the top 100 of the last year or of the last six months), each once, loudest first. An artist known only from saved songs is not listed. Each has a volume already set from their listening (section 4).
 3. Artists known to have split up or died go in a separate "Probably not touring" list. They can still be picked, because bands reunite.
 4. The user removes any they do not want, adjusts sliders, and presses "Start watching". Expect to pick about 50 artists per person, so up to 100 distinct artists.
-5. An artist that is not listed can be added by name. The app looks the name up on Spotify.
+5. An artist that is not listed can be added by name. The app looks the name up on Spotify. When several artists have that name, it offers each with its photo, a release and a link to its Spotify page. An accent makes another name.
 
 A later sync only suggests newly followed or most played artists. It never removes an artist or changes a volume the user set.
 
