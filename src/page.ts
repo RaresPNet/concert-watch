@@ -24,8 +24,8 @@ export function page(view: View, { name, other }: Person, content: string): stri
 	return shell(view, `${header(name, `<nav>${links.join('')}</nav>`)}\n<main>\n${content}</main>`);
 }
 
-export const header = (name: Name, right: string) => `<header>
-<p class="greeting"><a id="home" href="/concerts"><span class="concert-eye" data-eye-logo data-sprite="${MOTION}" aria-hidden="true"><img src="${LOGO}" width="48" height="32" alt=""><canvas width="144" height="96"></canvas></span><span>Hello, ${name}</span></a></p>
+export const header = (name: Name, right: string, greeting = `Hello, ${name}`) => `<header>
+<p class="greeting"><a id="home" href="/concerts"><span class="concert-eye" data-eye-logo data-sprite="${MOTION}" aria-hidden="true"><img src="${LOGO}" width="48" height="32" alt=""><canvas width="144" height="96"></canvas></span><span>${greeting}</span></a></p>
 ${right}
 </header>
 <script>${EYE_SCRIPT}</script>`;

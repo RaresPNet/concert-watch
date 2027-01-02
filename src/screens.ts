@@ -65,7 +65,7 @@ export function welcomePage(env: Env, state: Import | null, preview = false): st
 	return shell(
 		'Welcome',
 		`<main class="welcome">
-${header('Paula', '')}
+${header('Paula', '', 'Dragă iubito,')}
 ${message}
 ${loading}<p id="continue"${done ? '' : ' hidden'}><a class="button" href="/concerts/choose">Continue</a></p>
 ${script}${preview ? `<p class="status">Preview of what Paula sees. ${other}</p>\n` : ''}</main>`,

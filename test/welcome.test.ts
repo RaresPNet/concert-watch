@@ -81,7 +81,7 @@ describe("Paula's first visit", () => {
 		const { paula } = await both();
 		expect(paula.location).toBe('/concerts');
 		const start = await read('', paula.cookie);
-		expect(start).toContain('<span>Hello, Paula</span>');
+		expect(start).toContain('<span>Dragă iubito,</span>');
 		expect(start).toContain(`<p class="message">${MESSAGE}</p>`);
 		expect(start).toContain('<progress id="bar" aria-label="Reading from Spotify"></progress>');
 		expect(start).toContain(WAITING);
@@ -153,7 +153,7 @@ describe('the preview', () => {
 		const loading = await read('/paula', rares.cookie);
 		const done = await read('/paula?done', rares.cookie);
 		for (const page of [loading, done]) {
-			expect(page).toContain('<span>Hello, Paula</span>');
+			expect(page).toContain('<span>Dragă iubito,</span>');
 			expect(page).toContain(`<p class="message">${MESSAGE}</p>`);
 			expect(page).not.toContain('spotify/import');
 		}
