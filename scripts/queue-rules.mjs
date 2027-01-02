@@ -14,13 +14,39 @@ export function dependencies(body) {
 	return numbers;
 }
 
-/** The lowest-numbered approved issue that can start now, and why the others cannot. */
-export function pickNext(openIssues, owner) {
+/**
+ * The issues that wait in a night's stack: those that a PR's first lines close or refer to. Only an open PR
+ * of the owner's, from this repository and ready for review, counts.
+ */
+export function stackedIssues(prs, owner) {
+	const issues = new Set();
+	const ignored = [];
+	for (const pr of prs) {
+		let reason;
+		if (pr.author?.login !== owner || pr.isCrossRepository) reason = "not the owner's branch";
+		else if (pr.state !== 'OPEN') reason = pr.state.toLowerCase();
+		else if (pr.isDraft) reason = 'a draft';
+		else if (!pr.headRefName.startsWith('issue-') || pr.baseRefName !== 'main') reason = 'not an issue branch that goes to main';
+		if (reason) {
+			ignored.push({ number: pr.number, reason });
+			continue;
+		}
+		const top = pr.body.replace(/\r/g, '').replace(/<!--[\s\S]*?-->/g, '').split(/^## /m)[0];
+		for (const match of top.matchAll(/^(?:Closes|Refs) #(\d+)/gm)) issues.add(Number(match[1]));
+	}
+	return { issues, ignored };
+}
+
+/**
+ * The lowest-numbered approved issue that can start now, and why the others cannot. At night `stacked` holds
+ * the issues in the stack: a dependency on one of them is met.
+ */
+export function pickNext(openIssues, owner, stacked = new Set()) {
 	const open = new Set(openIssues.map((issue) => issue.number));
 	const waiting = [];
 	let next = null;
 	for (const issue of [...openIssues].sort((a, b) => a.number - b.number)) {
-		if (issue.author.login !== owner) continue;
+		if (issue.author.login !== owner || stacked.has(issue.number)) continue;
 		const labels = labelNames(issue);
 		const wait = (reason) => waiting.push({ number: issue.number, title: issue.title, reason });
 		const excluded = labels.find((label) => NOT_FOR_THE_LOOP.includes(label));
@@ -37,7 +63,7 @@ export function pickNext(openIssues, owner) {
 			wait('its "Depends on" section is missing or unclear');
 			continue;
 		}
-		const unmet = needs.filter((number) => open.has(number));
+		const unmet = needs.filter((number) => open.has(number) && !stacked.has(number));
 		if (unmet.length > 0) wait(`waits for ${unmet.map((number) => `#${number}`).join(', ')}`);
 		else next ??= issue;
 	}
@@ -47,6 +73,28 @@ export function pickNext(openIssues, owner) {
 /** What the owner wrote after a moment in time. Everyone else is left out. */
 export function ownerTextSince(items, owner, since) {
 	return items.filter((item) => item.login === owner && item.at > since && item.text.trim() !== '').map((item) => item.text);
+}
+
+/** What ends a wait: each PR that was merged, closed or commented on by the owner. Undefined while there is none. */
+export function waitNews(prs, owner, since) {
+	const news = [];
+	for (const { number, state, items } of prs) {
+		const text = ownerTextSince(items, owner, since);
+		if (state !== 'OPEN') news.push(`PR ${number} is ${state}`);
+		else if (text.length > 0) news.push(`The owner commented on PR ${number}:\n${text.join('\n---\n')}`);
+	}
+	return news.length > 0 ? news.join('\n\n') : undefined;
+}
+
+/** `[--since <time>] <pr>...`, with the time as `date -u +%Y-%m-%dT%H:%M:%SZ` prints it. */
+export function waitArguments(args) {
+	const since = args[0] === '--since' ? args[1] : undefined;
+	const numbers = args[0] === '--since' ? args.slice(2) : args;
+	const badTime = args[0] === '--since' && !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(since ?? '');
+	if (badTime || numbers.length === 0 || !numbers.every((number) => /^\d+$/.test(number))) {
+		throw new Error('Use: wait [--since <time like 2027-01-02T22:00:00Z>] <pr>...');
+	}
+	return { since, numbers };
 }
 
 /** 'success', 'pending' or 'failure' for the required check. Skipped and missing are never a success. */

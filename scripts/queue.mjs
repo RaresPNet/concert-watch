@@ -1,13 +1,17 @@
 // The agent loop's view of GitHub. It shows only text written by the repository owner.
 //
 //   node scripts/queue.mjs next          the next issue to build, or NONE and the reasons
+//   node scripts/queue.mjs next --night [pr...]
+//                                        the same, with the issues of these open PRs counted as done
 //   node scripts/queue.mjs show <issue>  an issue and the owner's comments
 //   node scripts/queue.mjs ci <pr>       wait for the check called verify; exit 0 only on success
-//   node scripts/queue.mjs wait <pr>     wait until the PR is merged, closed or commented on by the owner
-//   node scripts/queue.mjs size [ref]    changed lines compared with main, without generated files
+//   node scripts/queue.mjs wait [--since <time>] <pr>...
+//                                        wait until one of the PRs is merged, closed or commented on by the owner
+//   node scripts/queue.mjs size [ref] [base]
+//                                        changed lines since the ref left main (or base), without generated files
 import { execFileSync } from 'node:child_process';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { changedLines, ownerTextSince, pickNext, verifyResult } from './queue-rules.mjs';
+import { changedLines, pickNext, stackedIssues, verifyResult, waitArguments, waitNews } from './queue-rules.mjs';
 
 const run = (command, args) => execFileSync(command, args, { encoding: 'utf8', maxBuffer: 50 * 1024 * 1024 });
 const gh = (...args) => JSON.parse(run('gh', args));
@@ -33,9 +37,18 @@ async function poll(seconds, check) {
 	}
 }
 
-function next(owner) {
+/** The issues of the PRs named for a night's stack. */
+function stack(owner, numbers) {
+	const fields = 'number,author,state,isDraft,isCrossRepository,headRefName,baseRefName,body';
+	const prs = numbers.map((number) => gh('pr', 'view', issueOrPrNumber(number), '--json', fields));
+	const { issues, ignored } = stackedIssues(prs, owner);
+	for (const pr of ignored) console.log(`PR ${pr.number} does not count: ${pr.reason}`);
+	return issues;
+}
+
+function next(owner, stacked) {
 	const issues = gh('issue', 'list', '--state', 'open', '--limit', '500', '--json', 'number,title,author,labels,body');
-	const { next: issue, waiting } = pickNext(issues, owner);
+	const { next: issue, waiting } = pickNext(issues, owner, stacked);
 	console.log(issue ? `NEXT #${issue.number} ${issue.title}` : 'NONE');
 	for (const item of waiting) console.log(`  #${item.number} ${item.title}: ${item.reason}`);
 }
@@ -60,36 +73,37 @@ async function ci(number) {
 	if (result !== 'success') process.exitCode = 1;
 }
 
-async function wait(owner, repository, number) {
-	const since = new Date().toISOString();
-	const message = await poll(120, () => {
-		const pr = gh('pr', 'view', number, '--json', 'state,comments,reviews');
-		if (pr.state !== 'OPEN') return `PR ${number} is ${pr.state}`;
-		const inline = gh('api', `repos/${repository}/pulls/${number}/comments?per_page=100&sort=created&direction=desc`);
-		const text = ownerTextSince(
-			[
-				...pr.comments.map((item) => ({ login: item.author?.login, at: item.createdAt, text: item.body })),
-				...pr.reviews.map((item) => ({ login: item.author?.login, at: item.submittedAt, text: item.body })),
-				...inline.map((item) => ({ login: item.user?.login, at: item.created_at, text: `${item.path}:${item.line}: ${item.body}` })),
-			],
-			owner,
-			since,
-		);
-		return text.length > 0 ? `The owner commented on PR ${number}:\n${text.join('\n---\n')}` : undefined;
-	});
+/** A PR as `waitNews` reads it. */
+function waitedFor(repository, number) {
+	const pr = gh('pr', 'view', number, '--json', 'state,comments,reviews');
+	if (pr.state !== 'OPEN') return { number, state: pr.state, items: [] };
+	const inline = gh('api', `repos/${repository}/pulls/${number}/comments?per_page=100&sort=created&direction=desc`);
+	const items = [
+		...pr.comments.map((item) => ({ login: item.author?.login, at: item.createdAt, text: item.body })),
+		...pr.reviews.map((item) => ({ login: item.author?.login, at: item.submittedAt, text: item.body })),
+		...inline.map((item) => ({ login: item.user?.login, at: item.created_at, text: `${item.path}:${item.line}: ${item.body}` })),
+	];
+	return { number, state: pr.state, items };
+}
+
+async function wait(owner, repository, args) {
+	const { since = new Date().toISOString(), numbers } = waitArguments(args);
+	const message = await poll(120, () => waitNews(numbers.map((number) => waitedFor(repository, number)), owner, since));
 	console.log(message);
 }
 
-const [command, argument] = process.argv.slice(2);
+const [command, ...args] = process.argv.slice(2);
+const [argument] = args;
 if (command === 'size') {
-	console.log(`${changedLines(run('git', ['diff', '--numstat', `origin/main...${argument ?? 'HEAD'}`]))} changed lines`);
+	const range = `${args[1] ?? 'origin/main'}...${argument ?? 'HEAD'}`;
+	console.log(`${changedLines(run('git', ['diff', '--numstat', range]))} changed lines`);
 } else if (['next', 'show', 'ci', 'wait'].includes(command)) {
 	const { nameWithOwner, owner } = gh('repo', 'view', '--json', 'nameWithOwner,owner');
-	if (command === 'next') next(owner.login);
+	if (command === 'next') next(owner.login, argument === '--night' ? stack(owner.login, args.slice(1)) : undefined);
 	if (command === 'show') show(owner.login, issueOrPrNumber(argument));
 	if (command === 'ci') await ci(issueOrPrNumber(argument));
-	if (command === 'wait') await wait(owner.login, nameWithOwner, issueOrPrNumber(argument));
+	if (command === 'wait') await wait(owner.login, nameWithOwner, args);
 } else {
-	console.error('Use: next, show <issue>, ci <pr>, wait <pr>, size [ref]');
+	console.error('Use: next [--night [pr...]], show <issue>, ci <pr>, wait [--since <time>] <pr>..., size [ref] [base]');
 	process.exitCode = 2;
 }
