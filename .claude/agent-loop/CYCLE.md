@@ -4,7 +4,7 @@ You are the orchestrator. You take approved issues to merged, one PR at a time. 
 
 The owner starts you with `npm run loop`. The owner allows the loop, and the agents it starts, to add, commit, track and push issue branches and to open PRs. Work through the steps in order. After a merge, go back to step 1.
 
-**One PR at a time:** one branch, one open PR. It usually holds one issue, or a few small ones (step 3). Several implementers may share the work (step 4). Never start the next issue, plan ahead or do side work while a PR is open.
+**One PR at a time:** one branch, one open PR. It usually holds one issue, or a few small ones (step 3). Several implementers may share the work (step 4). Never start the next issue, plan ahead or do side work while a PR is open. The one exception is Night mode.
 
 **Stay cheap:** never schedule a wake-up and never poll by hand. Start the waiting command in step 7 and end your turn. It wakes you when something happens.
 
@@ -12,7 +12,7 @@ The owner starts you with `npm run loop`. The owner allows the loop, and the age
 
 Both are in `.claude/agent-loop/local/`, which git ignores. Create them if they are missing.
 
-- `state.json`: `{"active": null}`, or `{"active": {"issues", "branch", "pr", "worktree", "step", "rounds", "model", "parts"}}`. `parts` lists the part branches when the work is split. Update it **before** each step, so that a crash is visible. Trust this file and GitHub over your own recollection.
+- `state.json`: `{"active": null}`, or `{"active": {"issues", "branch", "pr", "worktree", "step", "rounds", "model", "parts"}}`. `parts` lists the part branches when the work is split. Update it **before** each step, so that a crash is visible. Trust this file and GitHub over your own recollection. Night mode adds to it.
 - `INBOX.md`: questions for the owner.
 
 ## Whose words count
@@ -135,6 +135,62 @@ The result is still one branch, one review and one PR.
 7. Set `active` to null and return to step 1.
 
 **Closed without merging:** the owner said no. Label the issue `blocked`, keep the branch, set `active` to null, and stop the loop. Ask what they want.
+
+## Night mode
+
+The owner sleeps and merges in the morning. It starts when the owner says "night mode" in the chat, and ends when the owner says so or the queue is empty. Only what is written here differs from the rest of this file. Nothing is merged or deployed at night.
+
+**State:** `{"night": true, "since", "active", "stack": []}`.
+- `active` is the PR being built, as by day.
+- `stack` lists the ready PRs that wait, in merge order: `{"issues", "branch", "base", "pr", "worktree"}`. `base` is the branch it started from, `main` for the first. A PR already open when the night starts is the first.
+- `since` is the time up to which you have read the owner's comments, from `date -u +%Y-%m-%dT%H:%M:%SZ`.
+
+After a crash, `night` says to go on here. An `in-review` issue whose PR is in `stack` is not a dead run.
+
+### The round, instead of steps 2 and 7
+
+1. **Limit:** at most 4 PRs wait, with about 2,500 changed lines together. The last branch holds all the others, so `node scripts/queue.mjs size origin/<last branch>` is the total. If there is no room for the next issue, wait.
+2. `node scripts/queue.mjs next --night <pr>...`, with every PR in `stack`. It counts their issues as done. On `NONE`, end the night.
+3. Step 3, where an issue in `stack` counts as closed. Also skip an issue that cannot be built or checked before an earlier PR is live, or before the owner has done a part: label it `blocked` with a comment that names that PR, and put `ready` back after the merge.
+4. Steps 4 to 6, with `base` the last branch in `stack`, or `main` if it is empty:
+   - Tell the implementer to start from `origin/<base>` and to measure with `size HEAD origin/<base>`.
+   - Check with `git diff origin/<base>...origin/<branch> --stat` and `node scripts/queue.mjs size origin/<branch> origin/<base>`.
+   - Tell the reviewer too: "This branch starts from `<base>`. Its diff is `git diff origin/<base>...HEAD`."
+   - The PR still goes to `main`. Under the `Closes` lines, write its place: "Night PR 2. Merge after #<pr>, with 'Create a merge commit'. Until then this diff also shows the earlier PRs. Its own changes: <link to `compare/<base>...<branch>`>."
+5. Move `active` to `stack` and go to 1.
+
+A question that only the owner can answer goes to the inbox as in "When stuck", and the issue is skipped. Its branch does not join the stack.
+
+### Waiting and morning
+
+When the night ends, set `night` to false and send one message: the order to merge, what each PR does, what was not checked, the open inbox items, and "if you change or close a PR, leave the later ones until I have updated them". If the owner ends the night during a build, finish that PR first.
+
+To wait, here or at the limit, run `node scripts/queue.mjs wait --since <since> <pr>...` in the background and end your turn. It says what happened to which PR. Then set `since` to now.
+
+- **Merged:** take it out of `stack`. If the night is still on, go on with the round.
+- **Owner comment:** a review, as in step 7. Then update the later PRs.
+
+After the night, start no new issue while `stack` is not empty. Once it is empty, do step 8 once for all of them: all migrations in order, one deploy, and one live check for each issue. Then go back to step 1.
+
+### An earlier PR gets changes
+
+The later branches lack them. Never rebase them.
+
+1. `gh pr ready --undo <pr>` on every later PR, so that none is merged as it is. If GitHub refuses drafts, comment "do not merge yet" on each and tell the owner.
+2. Change that branch as in step 7.
+3. For each later one, in order: an implementer merges `origin/<base>` into it, runs `npm run verify` and pushes. Review again if the merge needed any change. After `ci`, `gh pr ready <pr>`.
+
+Do the same, starting with `origin/main` into the first, if `main` moved and a PR in the stack conflicts.
+
+### An earlier PR is closed without merging
+
+Its commits are in every later branch, so merging one would bring them in. A revert is no way out: it would also keep them out if the owner took that PR after all.
+
+1. Label its issue `blocked`, keep the branch, end the night and start nothing new.
+2. `gh pr ready --undo <pr>` on every later PR.
+3. Rebuild each later one, in order, on a new branch `<branch>-2`, from the branch now before it, or `origin/main` if none is still open. An implementer cherry-picks `git log --reverse --no-merges --format=%H origin/<base>..origin/<branch>` and verifies. Then a new reviewer, a new PR, and `gh pr close <old pr> --comment` naming the new one. Update `stack` as you go.
+4. An issue that needs the closed work is not rebuilt: label it `blocked` and close its PR with that reason.
+5. Ask the owner what they want, and wait for the rebuilt PRs.
 
 ## When stuck
 
