@@ -301,12 +301,13 @@ function tick(row) {
 	added.textContent = row.querySelector('.name').textContent + ' is ticked.';
 	count();
 }
-function insert({ id, name, volume, photo, shared }) {
+function insert({ id, name, volume, photo, shared, release }) {
 	const listed = [...list.children].find((row) => row.dataset.id === id);
 	if (listed) return tick(listed);
 	const row = document.getElementById('row').content.firstElementChild.cloneNode(true);
 	row.dataset.id = id;
 	row.querySelector('.name').textContent = name;
+	if (release) row.querySelector('.why').textContent += ': ' + release;
 	const box = row.querySelector('input[type=checkbox]');
 	row.querySelector('.heart').hidden = !shared;
 	box.value = id;
@@ -328,14 +329,46 @@ function insert({ id, name, volume, photo, shared }) {
 	watchPhoto(tile);
 	tick(row);
 }
+// One artist to choose from, with what tells it apart from another of the same name.
+function choiceItem(choice) {
+	const item = document.createElement('li');
+	const tile = document.createElement('span');
+	tile.className = 'photo none';
+	if (choice.photo) {
+		tile.className = 'photo';
+		tile.dataset.photo = choice.photo;
+		watchPhoto(tile);
+	}
+	const button = document.createElement('button');
+	button.type = 'button';
+	button.className = 'plain';
+	button.textContent = choice.name;
+	button.addEventListener('click', () => {
+		document.getElementById('add').elements.name.value = '';
+		insert(choice);
+	});
+	const about = document.createElement('span');
+	const listed = [...list.children].some((row) => row.dataset.id === choice.id);
+	about.textContent = [choice.release, listed && 'In your list'].filter(Boolean).join(' · ');
+	const link = document.createElement('a');
+	link.href = 'https://open.spotify.com/artist/' + encodeURIComponent(choice.id);
+	link.target = '_blank';
+	link.rel = 'noreferrer';
+	link.textContent = 'Open on Spotify';
+	link.setAttribute('aria-label', 'Open ' + [choice.name, choice.release].filter(Boolean).join(', ') + ' on Spotify');
+	const beside = document.createElement('span');
+	if (choice.shared) {
+		const heart = document.getElementById('row').content.querySelector('.heart').cloneNode(true);
+		heart.hidden = false;
+		beside.append(heart);
+	}
+	beside.append(about, link);
+	item.append(tile, button, beside);
+	return item;
+}
 document.getElementById('add').addEventListener('submit', async (event) => {
 	event.preventDefault();
 	const field = event.target.elements.name;
-	const listed = [...list.children].find((row) => plain(row.querySelector('.name').textContent) === plain(field.value));
-	if (listed) {
-		field.value = '';
-		return tick(listed);
-	}
 	added.textContent = 'Asking Spotify';
 	try {
 		const answer = await (await fetch('/concerts/choose/add', { method: 'POST', body: new URLSearchParams({ name: field.value }) })).json();
@@ -344,19 +377,12 @@ document.getElementById('add').addEventListener('submit', async (event) => {
 			field.value = '';
 			return insert(answer.add);
 		}
-		if (answer.message) return void (added.textContent = answer.message);
-		added.textContent = 'Did you mean ';
-		for (const choice of answer.choices) {
-			const button = document.createElement('button');
-			button.type = 'button';
-			button.className = 'plain';
-			button.textContent = choice.name;
-			button.addEventListener('click', () => {
-				field.value = '';
-				insert(choice);
-			});
-			added.append(button, ' ');
-		}
+		if (!answer.choices) return void (added.textContent = answer.message);
+		added.textContent = answer.message || 'Did you mean';
+		const choices = document.createElement('ul');
+		choices.className = 'choices';
+		choices.append(...answer.choices.map(choiceItem));
+		added.append(choices);
 	} catch {
 		added.textContent = 'That did not work. Please try again.';
 	}

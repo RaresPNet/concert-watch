@@ -18,8 +18,8 @@ export type Suggestion = {
 	photo: string | null;
 };
 export type Band = { id: number; spotify_id: string | null; name: string; volume: number; muted: number; photo: string | null; photo_after: number };
-/** `shared`: the other person watches it. */
-export type Candidate = { id: string; name: string; volume: number; photo?: string; shared?: true };
+/** `shared`: the other person watches it. `release`: its newest, which tells artists of one name apart. */
+export type Candidate = { id: string; name: string; volume: number; photo?: string; shared?: true; release?: string };
 
 const byLoudness = (a: { volume: number; name: string }, b: { volume: number; name: string }) =>
 	b.volume - a.volume || a.name.localeCompare(b.name);
@@ -158,18 +158,38 @@ export async function unwatch(env: Env, userId: string, id: string): Promise<voi
 
 const same = (a: string, b: string) => a.localeCompare(b, undefined, { sensitivity: 'accent' }) === 0;
 
-/** What to do about a typed name: add one artist, choose among several, or say why not. */
+/** Each artist with its newest release, as "Title (year)". One that Spotify does not give is left out. */
+function withReleases(token: string, artists: Candidate[]): Promise<Candidate[]> {
+	return Promise.all(
+		artists.map(async (artist) => {
+			try {
+				// Spotify gives at most 10. Albums and singles only: the others are mostly other people's.
+				const { items } = await read<{ items: { name: string; release_date: string }[] }>(
+					token,
+					`/artists/${artist.id}/albums?include_groups=album,single&limit=10`,
+				);
+				const [newest] = items.sort((a, b) => b.release_date.localeCompare(a.release_date));
+				return newest ? { ...artist, release: `${newest.name} (${newest.release_date.slice(0, 4)})` } : artist;
+			} catch {
+				// The choice is still offered, with its photo and its link.
+				return artist;
+			}
+		}),
+	);
+}
+
+/**
+ * What to do about a typed name: add one artist, choose among several, or say why not. Names that
+ * differ in an accent are different names.
+ */
 export async function findArtist(
 	env: Env,
 	userId: string,
 	typed: string,
-): Promise<{ add: Candidate } | { choices: Candidate[] } | { message: string }> {
+): Promise<{ add: Candidate } | { choices: Candidate[]; message?: string } | { message: string }> {
 	const name = typed.trim().slice(0, 100);
 	if (!name) return { message: 'Type the name of a band.' };
 	const bands = await watched(env, userId);
-	const known = bands.find((band) => same(band.name, name));
-	if (known) return { message: `You already watch ${known.name}.` };
-
 	const token = await accessToken(env, userId);
 	// Spotify gives at most 10 results for a search.
 	const query = new URLSearchParams({ q: name, type: 'artist', limit: '10' });
@@ -183,8 +203,16 @@ export async function findArtist(
 			const photo = photoOf(artist.images);
 			return { id: artist.id, name: artist.name, volume: ADDED_VOLUME, ...(photo && { photo }), ...(theirs.has(artist.id) && { shared: true }) };
 		});
-	const exact = candidates.find((candidate) => same(candidate.name, name));
-	if (exact) return { add: exact };
+	const known = bands.find((band) => same(band.name, name));
+	const exact = candidates.filter((candidate) => same(candidate.name, name));
+	if (exact.length === 1 && !known) return { add: exact[0] };
+	if (exact.length) {
+		const message = known
+			? `You already watch one ${known.name}. Spotify has another artist of that name.`
+			: `Spotify has ${exact.length} artists called ${exact[0].name}. Which one?`;
+		return { message, choices: await withReleases(token, exact) };
+	}
+	if (known) return { message: `You already watch ${known.name}.` };
 	if (candidates.length) return { choices: candidates.slice(0, 5) };
 	const [first] = artists.items;
 	return { message: first ? `You already watch ${watchedAs.get(first.id)}.` : 'Spotify knows no artist by that name.' };

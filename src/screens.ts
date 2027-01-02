@@ -323,8 +323,8 @@ ${since}<div class="tools">
 <form id="add"><input name="name" maxlength="100" placeholder="Not listed? Type a name" aria-label="Name of a band to add" autocomplete="off" required><button class="plain">+ Add band</button></form>
 <button type="button" class="link" id="all"></button>
 </div>
-<p id="added" role="status"></p>
-<form id="choose" method="post" action="/concerts/choose">
+<div id="added" role="status"></div>
+${artists.length ? '' : '<p id="none">Nothing left to suggest. To watch another band, type its name and press Add band.</p>\n'}<form id="choose" method="post" action="/concerts/choose">
 ${columns('', ['Artist', 'Tick the bands you want to watch.'], ['Why'], ['Starting volume'])}
 <ul class="bands">
 ${artists.map((artist) => chooseRow(other.name, artist, theirs.has(artist.spotify_id))).join('\n')}
